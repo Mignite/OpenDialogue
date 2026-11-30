@@ -196,7 +196,7 @@ jobs:
           }
 
           $zip = Join-Path (Resolve-Path release-artifacts) "OpenDialogue-$ver-win-x64.zip"
-          pwsh packaging/windows/empaquetar.ps1 -ConservarStaging -Out $zip
+          pwsh packaging/windows/empaquetar.ps1 -ConservarStaging -Version $ver -Out $zip
 
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
           if (-not $makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }

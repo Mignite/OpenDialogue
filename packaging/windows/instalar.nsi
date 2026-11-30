@@ -12,7 +12,7 @@
   !error "Falta /DSTAGING=<carpeta con rod-app.exe y las DLLs>"
 !endif
 !ifndef VERSION
-  !define VERSION "2.0.0"
+  !define VERSION "2.0.7"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "OpenDialogue-${VERSION}-win-x64-setup.exe"

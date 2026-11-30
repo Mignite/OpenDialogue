@@ -12,17 +12,30 @@ param(
     [string]$ReleaseDir,
     [string]$Out,
     [string]$MpvZip,
+    [string]$Version,
     [switch]$ConservarStaging
 )
 
 $ErrorActionPreference = 'Stop'
 
 $raiz = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+
+# Sin -Version se toma la del manifiesto: así el LEEME y el nombre por defecto
+# no se quedan en una versión vieja cuando se sube la del workspace.
+if (-not $Version) {
+    $manifiesto = Get-Content (Join-Path $raiz 'Cargo.toml') -Raw
+    if ($manifiesto -match '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') {
+        $Version = $Matches[1]
+    } else {
+        throw 'No encuentro [workspace.package] version en Cargo.toml'
+    }
+}
+
 if (-not $ReleaseDir) {
     $ReleaseDir = Join-Path $raiz 'target\release'
 }
 if (-not $Out) {
-    $Out = Join-Path $ReleaseDir 'OpenDialogue-2.0.0-win-x64.zip'
+    $Out = Join-Path $ReleaseDir "OpenDialogue-$Version-win-x64.zip"
 }
 
 $linea = (Get-Content (Join-Path $PSScriptRoot 'libmpv-lgpl.sha256') -TotalCount 1).Trim()
@@ -88,8 +101,8 @@ Copy-Item (Join-Path $PSScriptRoot 'THIRD_PARTY_NOTICES.md') $staging
 New-Item -ItemType Directory -Path (Join-Path $staging 'testdata') -Force | Out-Null
 Copy-Item (Join-Path $raiz 'testdata\clip-15s-2audio.mp4') (Join-Path $staging 'testdata')
 
-@'
-OpenDialogue 2.0.0 (Windows x64)
+@"
+OpenDialogue $Version (Windows x64)
 
 Doble clic en rod-app.exe. No necesita instalar mpv ni tener vcpkg en el PATH:
 todas las DLLs van en esta carpeta. Al abrir, el proyecto de ejemplo apunta a
@@ -98,7 +111,7 @@ exportación sin descargar nada.
 
 Este paquete usa libmpv LGPL (mpv v0.42.0). Lee THIRD_PARTY_NOTICES.md y
 LICENSE-libmpv-LGPL-2.1.txt antes de redistribuirlo.
-'@ | Set-Content -Encoding UTF8 (Join-Path $staging 'LEEME.txt')
+"@ | Set-Content -Encoding UTF8 (Join-Path $staging 'LEEME.txt')
 
 if (Test-Path $Out) {
     Remove-Item $Out -Force
