@@ -28,6 +28,7 @@ modules:
     config-opts:
       - -Ddemos=false
       - -Dtests=false
+      - -Dopengl=disabled
     sources:
       - type: archive
         url: https://code.videolan.org/videolan/libplacebo/-/archive/v7.349.0/libplacebo-v7.349.0.tar.gz
