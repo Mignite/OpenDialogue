@@ -10,6 +10,11 @@ env:
   # vcpkg guarda aquí los binarios que ya compiló. Sin esto reconstruye libass
   # y sus 11 dependencias en cada run (~8 min). El directorio se cachea abajo.
   VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-archives,readwrite
+  # Los artefactos de test no necesitan información de depuración. Con ella,
+  # el target/debug de Linux pesaba 4,9 GB comprimido y desalojaba la caché del
+  # SDK de Flatpak; sin ella baja a ~1 GB. Las ubicaciones de los panic siguen
+  # apareciendo: vienen del Location del hook, no de la debuginfo.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -35,14 +40,20 @@ jobs:
       - name: Cache Cargo
         uses: actions/cache@v4
         with:
+          # Solo lo que cargo reutiliza de verdad: los rlibs, los build scripts
+          # y las huellas de frescura. Quedan fuera `incremental` (desactivado
+          # en CI) y los binarios sueltos de target/debug.
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          # -v2: cambia la clave para que la caché gorda anterior no se reutilice.
+          key: ${{ runner.os }}-cargo-v2-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-v2-
 
       - name: Dependencias de sistema (Linux)
         if: runner.os == 'Linux'
