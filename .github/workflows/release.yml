@@ -61,6 +61,7 @@ jobs:
 
           # Instalar libass con el triplet personalizado usando --overlay-triplets.
           & $vcpkg install libass `
+            '--classic' `
             "--x-install-root=$installRoot" `
             '--x-buildtrees-root=C:\vb' `
             "--triplet=$env:VCPKG_DEFAULT_TRIPLET" `
