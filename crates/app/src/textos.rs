@@ -42,11 +42,14 @@ pub struct Textos {
     pub guardado: &'static str,
     pub sin_guardar: &'static str,
     pub seccion_archivo: &'static str,
+    pub seccion_importar: &'static str,
     pub seccion_edicion: &'static str,
     pub seccion_ver: &'static str,
     pub seccion_exportar: &'static str,
     pub seccion_estilos: &'static str,
     pub seccion_ayuda: &'static str,
+    pub confirmar_importar_titulo: &'static str,
+    pub confirmar_importar: &'static str,
     pub nombre: &'static str,
     pub tecla: &'static str,
     pub color_identidad: &'static str,
@@ -145,6 +148,9 @@ pub struct Textos {
     pub cuadro_siguiente: &'static str,
     pub fin_transporte: &'static str,
     pub volumen: &'static str,
+    pub sin_audio: &'static str,
+    pub silenciar: &'static str,
+    pub activar_sonido: &'static str,
 }
 
 pub const ES: Textos = Textos {
@@ -158,11 +164,14 @@ pub const ES: Textos = Textos {
     guardado: "Guardado",
     sin_guardar: "Sin guardar",
     seccion_archivo: "Archivo",
+    seccion_importar: "Importar",
     seccion_edicion: "Edición",
     seccion_ver: "Ver",
     seccion_exportar: "Exportar",
     seccion_estilos: "Estilos",
     seccion_ayuda: "Ayuda",
+    confirmar_importar_titulo: "Reemplazar subtítulos",
+    confirmar_importar: "Reemplazar",
     nombre: "Nombre",
     tecla: "Tecla",
     color_identidad: "Color de identidad",
@@ -260,6 +269,9 @@ pub const ES: Textos = Textos {
     cuadro_siguiente: "Cuadro siguiente",
     fin_transporte: "Fin",
     volumen: "Volumen",
+    sin_audio: "Sin audio",
+    silenciar: "Silenciar",
+    activar_sonido: "Activar sonido",
 };
 
 pub const EN: Textos = Textos {
@@ -273,11 +285,14 @@ pub const EN: Textos = Textos {
     guardado: "Saved",
     sin_guardar: "Unsaved",
     seccion_archivo: "File",
+    seccion_importar: "Import",
     seccion_edicion: "Edit",
     seccion_ver: "View",
     seccion_exportar: "Export",
     seccion_estilos: "Styles",
     seccion_ayuda: "Help",
+    confirmar_importar_titulo: "Replace subtitles",
+    confirmar_importar: "Replace",
     nombre: "Name",
     tecla: "Key",
     color_identidad: "Identity color",
@@ -375,6 +390,9 @@ pub const EN: Textos = Textos {
     cuadro_siguiente: "Next frame",
     fin_transporte: "End",
     volumen: "Volume",
+    sin_audio: "No audio",
+    silenciar: "Mute",
+    activar_sonido: "Unmute",
 };
 
 impl Textos {
@@ -390,13 +408,14 @@ impl Textos {
     fn comando_es(comando: Comando) -> &'static str {
         match comando {
             Comando::NuevoProyecto => "Nuevo proyecto",
+            Comando::VolverAlInicio => "Volver al menú",
             Comando::AbrirProyecto => "Abrir proyecto",
             Comando::AbrirVideo => "Abrir video",
             Comando::Guardar => "Guardar",
             Comando::GuardarComo => "Guardar como…",
-            Comando::CargarSrt => "Cargar SRT",
-            Comando::CargarAss => "Cargar ASS",
-            Comando::ImportarAutosubs => "Importar autosubs",
+            Comando::CargarSrt => "Importar SRT…",
+            Comando::CargarAss => "Importar ASS…",
+            Comando::ImportarAutosubs => "Importar auto-subs…",
             Comando::ExportarSrt => "Exportar SRT",
             Comando::ExportarJson => "Exportar JSON",
             Comando::ExportarAss => "Exportar ASS",
@@ -476,6 +495,31 @@ impl Textos {
             "1 speaker".into()
         } else {
             format!("{n} speakers")
+        }
+    }
+
+    /// Aviso del modal de importación: cuántos subtítulos hay y que el import
+    /// los reemplaza todos. `Ctrl+Z` lo deshace, así que se dice.
+    pub fn confirmar_reemplazo(&self, actuales: usize) -> String {
+        let sustantivo = if self.es {
+            if actuales == 1 {
+                "subtítulo"
+            } else {
+                "subtítulos"
+            }
+        } else if actuales == 1 {
+            "subtitle"
+        } else {
+            "subtitles"
+        };
+        if self.es {
+            format!(
+                "El proyecto ya tiene {actuales} {sustantivo}. Importar reemplaza todos los subtítulos actuales; puedes deshacerlo con Ctrl+Z."
+            )
+        } else {
+            format!(
+                "The project already has {actuales} {sustantivo}. Importing replaces every current subtitle; you can undo it with Ctrl+Z."
+            )
         }
     }
 
@@ -561,13 +605,14 @@ impl Textos {
     fn comando_en(comando: Comando) -> &'static str {
         match comando {
             Comando::NuevoProyecto => "New project",
+            Comando::VolverAlInicio => "Back to menu",
             Comando::AbrirProyecto => "Open project",
             Comando::AbrirVideo => "Open video",
             Comando::Guardar => "Save",
             Comando::GuardarComo => "Save as…",
-            Comando::CargarSrt => "Load SRT",
-            Comando::CargarAss => "Load ASS",
-            Comando::ImportarAutosubs => "Import autosubs",
+            Comando::CargarSrt => "Import SRT…",
+            Comando::CargarAss => "Import ASS…",
+            Comando::ImportarAutosubs => "Import auto-subs…",
             Comando::ExportarSrt => "Export SRT",
             Comando::ExportarJson => "Export JSON",
             Comando::ExportarAss => "Export ASS",

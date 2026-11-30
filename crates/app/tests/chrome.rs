@@ -1,6 +1,6 @@
 use egui_kittest::kittest::Queryable;
-use rod_app::comandos::MapaAtajos;
-use rod_app::textos::ES;
+use rod_app::comandos::{Comando, MapaAtajos};
+use rod_app::textos::{EN, ES};
 use rod_app::ui::chrome::{self, EstadoCabecera};
 
 fn cabecera() -> egui_kittest::Harness<'static, ()> {
@@ -59,7 +59,73 @@ fn el_menu_muestra_los_atajos_en_la_columna_derecha() {
     // Columna de atajos a la derecha, alineada con la etiqueta.
     harness.get_by_label("Guardar");
     assert_eq!(harness.query_all_by_label("Ctrl+S").count(), 1);
-    harness.get_by_label("Cargar SRT");
+}
+
+#[test]
+fn el_menu_importar_ofrece_srt_ass_y_autosubs() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui(|ui| {
+            rod_app::ui::chrome::mostrar_menu_para_test(ui, &ES, &MapaAtajos::por_defecto());
+        });
+    harness.get_by_label("Importar").click();
+    harness.run();
+    for etiqueta in ["Importar SRT…", "Importar ASS…", "Importar auto-subs…"] {
+        harness.get_by_label(etiqueta);
+    }
+}
+
+#[test]
+fn el_menu_archivo_ofrece_volver_al_inicio_en_ambos_idiomas() {
+    for (textos, seccion, etiqueta) in [
+        (&ES, ES.seccion_archivo, "Volver al menú"),
+        (&EN, EN.seccion_archivo, "Back to menu"),
+    ] {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1440.0, 900.0))
+            .build_ui(|ui| {
+                rod_app::ui::chrome::mostrar_menu_para_test(ui, textos, &MapaAtajos::por_defecto());
+            });
+        harness.get_by_label(seccion).click();
+        harness.run();
+        harness.get_by_label(etiqueta);
+    }
+}
+
+#[test]
+fn el_menu_archivo_ofrece_nuevo_proyecto_en_ambos_idiomas() {
+    for (textos, seccion, etiqueta) in [
+        (&ES, ES.seccion_archivo, "Nuevo proyecto"),
+        (&EN, EN.seccion_archivo, "New project"),
+    ] {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1440.0, 900.0))
+            .build_ui(|ui| {
+                rod_app::ui::chrome::mostrar_menu_para_test(ui, textos, &MapaAtajos::por_defecto());
+            });
+        harness.get_by_label(seccion).click();
+        harness.run();
+        harness.get_by_label(etiqueta);
+    }
+}
+
+#[test]
+fn el_menu_importar_devuelve_el_comando_elegido() {
+    let elegido = std::cell::Cell::new(false);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui(|ui| {
+            if rod_app::menu::mostrar(ui, false, &ES, &MapaAtajos::por_defecto())
+                == Some(Comando::CargarSrt)
+            {
+                elegido.set(true);
+            }
+        });
+    harness.get_by_label("Importar").click();
+    harness.run();
+    harness.get_by_label("Importar SRT…").click();
+    harness.run();
+    assert!(elegido.get(), "el clic debe publicar CargarSrt");
 }
 
 #[test]

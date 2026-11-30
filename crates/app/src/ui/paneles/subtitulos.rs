@@ -126,9 +126,15 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
             )
             .ui(ui, |ui| {
                 ui.set_min_width(tema::ANCHO_FILTRO);
-                if ui.button(textos.importar_subtitulos).clicked() {
-                    mensajes.push(MensajeEditor::Comando(Comando::CargarSrt));
-                    ui.close();
+                for comando in [
+                    Comando::CargarSrt,
+                    Comando::CargarAss,
+                    Comando::ImportarAutosubs,
+                ] {
+                    if ui.button(textos.comando(comando)).clicked() {
+                        mensajes.push(MensajeEditor::Comando(comando));
+                        ui.close();
+                    }
                 }
                 if ui.button(textos.exportar_subtitulos).clicked() {
                     mensajes.push(MensajeEditor::Comando(Comando::ExportarSrt));

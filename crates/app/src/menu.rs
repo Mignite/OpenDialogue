@@ -7,20 +7,25 @@ use crate::textos::Textos;
 use crate::ui::kit;
 use crate::ui::tema::{self, Estilo};
 
-/// Solo cuatro menús: lo demás está en atajos, pestañas y Ajustes.
-const SECCIONES: [Seccion; 4] = [
+/// Cinco menús: lo demás está en atajos, pestañas y Ajustes.
+const SECCIONES: [Seccion; 5] = [
     Seccion::Archivo,
+    Seccion::Importar,
     Seccion::Edicion,
     Seccion::Exportar,
     Seccion::Ayuda,
 ];
 
 const TODOS: &[Comando] = &[
+    Comando::NuevoProyecto,
+    Comando::VolverAlInicio,
     Comando::AbrirVideo,
     Comando::AbrirProyecto,
     Comando::Guardar,
     Comando::GuardarComo,
     Comando::CargarSrt,
+    Comando::CargarAss,
+    Comando::ImportarAutosubs,
     Comando::Deshacer,
     Comando::Rehacer,
     Comando::Dividir,
@@ -45,6 +50,7 @@ pub fn comandos_de(seccion: Seccion) -> Vec<Comando> {
 fn nombre_seccion(seccion: Seccion, textos: &Textos) -> &'static str {
     match seccion {
         Seccion::Archivo => textos.seccion_archivo,
+        Seccion::Importar => textos.seccion_importar,
         Seccion::Edicion => textos.seccion_edicion,
         Seccion::Ver => textos.seccion_ver,
         Seccion::Exportar => textos.seccion_exportar,
@@ -210,14 +216,29 @@ mod tests {
     }
 
     #[test]
+    fn el_menu_importar_ofrece_srt_ass_y_autosubs() {
+        let comandos = comandos_de(Seccion::Importar);
+        assert_eq!(
+            comandos,
+            vec![
+                Comando::CargarSrt,
+                Comando::CargarAss,
+                Comando::ImportarAutosubs
+            ]
+        );
+    }
+
+    #[test]
     fn en_inicio_hay_acciones_de_archivo_ayuda_y_ajustes() {
         let habilitadas: Vec<_> = TODOS
             .iter()
             .copied()
             .filter(|comando| comandos::disponible_en_inicio(*comando))
             .collect();
-        assert_eq!(habilitadas.len(), 4);
+        assert_eq!(habilitadas.len(), 5);
         assert!(habilitadas.contains(&Comando::Ajustes));
         assert!(habilitadas.contains(&Comando::AbrirProyecto));
+        assert!(comandos_de(Seccion::Archivo).contains(&Comando::NuevoProyecto));
+        assert!(comandos_de(Seccion::Archivo).contains(&Comando::VolverAlInicio));
     }
 }

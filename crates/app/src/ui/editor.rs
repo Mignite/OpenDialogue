@@ -4,15 +4,17 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Frame, Margin, Ui};
+use egui::{Frame, Margin, RichText, Ui};
 
 use crate::comandos::MapaAtajos;
 use crate::editor_app::{EditorApp, MensajeEditor, Panel};
 use crate::preferencias::Preferencias;
 use crate::textos::Textos;
 use crate::ui::kit;
+use crate::ui::kit::Icono;
 use crate::ui::paneles::{estilos, hablantes, subtitulos};
-use crate::ui::{tema, transporte};
+use crate::ui::tema::{self, Estilo};
+use crate::ui::transporte;
 use crate::video::Gpu;
 
 /// Altura de los carriles del timeline, elegible en su barra de herramientas.
@@ -301,7 +303,58 @@ pub fn show(
             mensajes.extend(mostrar(ui, state, formato, gpu, textos));
         });
 
+    modal_importacion(ctx, state, textos, &mut mensajes);
     mensajes
+}
+
+/// Confirmación de una importación que reemplaza subtítulos existentes. Se
+/// dibuja como modal sobre todo lo demás y solo emite mensajes: aplicar o
+/// descartar es decisión de `editor_app`.
+fn modal_importacion(
+    ctx: &egui::Context,
+    state: &EditorApp,
+    textos: &Textos,
+    mensajes: &mut Vec<MensajeEditor>,
+) {
+    if state.importacion_pendiente.is_none() {
+        return;
+    }
+    let actuales = state.editor.proyecto().captions.len();
+    let marco = egui::Frame {
+        inner_margin: egui::Margin::same(tema::ESP_16 as i8),
+        corner_radius: egui::CornerRadius::same(tema::RADIO_SUPERFICIE as u8),
+        fill: tema::PANEL,
+        stroke: egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
+        ..egui::Frame::NONE
+    };
+    let modal = egui::Modal::new(egui::Id::new("rod.confirmar-importacion"))
+        .frame(marco)
+        .show(ctx, |ui| {
+            ui.set_max_width(tema::ANCHO_PANEL_DEFECTO * 1.6);
+            ui.label(
+                RichText::new(textos.confirmar_importar_titulo)
+                    .font(tema::fuente(Estilo::Subtitulo))
+                    .color(tema::TEXTO),
+            );
+            ui.add_space(tema::ESP_8);
+            ui.label(
+                RichText::new(textos.confirmar_reemplazo(actuales))
+                    .font(tema::fuente(Estilo::Base))
+                    .color(tema::TEXTO_2),
+            );
+            ui.add_space(tema::ESP_16);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::boton_primario(ui, textos.confirmar_importar, Icono::Subir).clicked() {
+                    mensajes.push(MensajeEditor::ConfirmarImportacion);
+                }
+                if kit::boton_secundario(ui, textos.cancelar, Icono::Cerrar).clicked() {
+                    mensajes.push(MensajeEditor::CancelarImportacion);
+                }
+            });
+        });
+    if modal.should_close() {
+        mensajes.push(MensajeEditor::CancelarImportacion);
+    }
 }
 
 pub fn mostrar(
@@ -387,7 +440,13 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../testdata/clip-15s-2audio.mp4"
         );
-        EditorApp::desde_video(video).expect("video de prueba")
+        EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba")
     }
 
     #[test]
@@ -413,6 +472,60 @@ mod tests {
         assert_eq!(editor.editor.texto_de("cap-prueba"), Some("texto nuevo"));
         assert!(editor.editor.puede_deshacer());
         assert!(!editor.texto_inline_activo());
+    }
+
+    #[test]
+    fn el_modal_de_importacion_confirma_y_cancela() {
+        use crate::editor_app::ImportacionPendiente;
+        use crate::project_io::{Documento, FormatoSubtitulo};
+        use crate::ui::kit::{self, Icono};
+        use egui_kittest::kittest::Queryable;
+        use std::cell::RefCell;
+
+        let mut estado = editor();
+        estado.importacion_pendiente = Some(ImportacionPendiente {
+            documento: Documento {
+                proyecto: estado.editor.proyecto().clone(),
+                formato: FormatoSubtitulo::Srt,
+                estilos_ass: Vec::new(),
+            },
+            preset_desde_archivo: None,
+            resumen: String::new(),
+        });
+        let mensajes = RefCell::new(Vec::new());
+        let mostrar = std::cell::Cell::new(false);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 600.0))
+            .build_ui(|ui| {
+                if mostrar.get() {
+                    super::modal_importacion(
+                        ui.ctx(),
+                        &estado,
+                        &crate::textos::ES,
+                        &mut mensajes.borrow_mut(),
+                    );
+                }
+            });
+        // `set_fonts` solo se activa en el frame siguiente, y el modal pide
+        // `inter-medium` al pintar: se instala antes de dibujarlo.
+        crate::ui::tipografia::instalar(&harness.ctx);
+        harness.run();
+        mostrar.set(true);
+        harness.run();
+        let etiqueta = format!(
+            "{}  {}",
+            kit::glifo(Icono::Subir),
+            crate::textos::ES.confirmar_importar
+        );
+        harness.get_by_label(&etiqueta).click();
+        harness.run();
+        let emitidos = mensajes.borrow().clone();
+        assert!(
+            emitidos
+                .iter()
+                .any(|mensaje| matches!(mensaje, MensajeEditor::ConfirmarImportacion)),
+            "el clic en Reemplazar debe confirmar: {emitidos:?}"
+        );
     }
 
     #[test]

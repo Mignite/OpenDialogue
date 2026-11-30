@@ -147,6 +147,7 @@ pub fn mostrar(
 fn nombre_seccion(seccion: Seccion, textos: &Textos) -> &'static str {
     match seccion {
         Seccion::Archivo => textos.seccion_archivo,
+        Seccion::Importar => textos.seccion_importar,
         Seccion::Edicion => textos.seccion_edicion,
         Seccion::Ver => textos.seccion_ver,
         Seccion::Exportar => textos.seccion_exportar,

@@ -69,6 +69,20 @@ pub enum Panel {
     Estilos,
 }
 
+/// Importación ya leída y parseada que espera confirmación: reemplaza todos
+/// los subtítulos del proyecto, y eso no puede pasar por un clic accidental
+/// en el menú. El diálogo nativo ya cerró cuando esto existe, así que el
+/// contenido tiene que vivir en el estado de la app.
+#[derive(Debug)]
+pub(crate) struct ImportacionPendiente {
+    pub documento: Documento,
+    /// Nombre con el que crear el preset desde el `Style Default` del archivo.
+    /// Solo lo trae un `.ass`; `None` no crea preset.
+    pub preset_desde_archivo: Option<String>,
+    /// Lo que dirá la barra de estado al aplicar.
+    pub resumen: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum MensajeEditor {
     /// Un comando del menú o del teclado. Un solo manejador para los dos.
@@ -76,6 +90,10 @@ pub enum MensajeEditor {
     Tick,
     AbrirVideo,
     AudioTrack(AudioTrack),
+    /// Volumen 0..100. Se escribe en mpv, que es la fuente del valor.
+    Volumen(f64),
+    /// Alterna el mute de mpv.
+    Silenciar,
     Velocidad(Velocidad),
     PlayPause,
     /// El usuario mueve el slider pero todavía no suelta: solo se mueve el
@@ -182,6 +200,10 @@ pub enum MensajeEditor {
     DialogoAssExportar(Option<PathBuf>),
     DialogoAutosubsSrt(Option<PathBuf>),
     DialogoAutosubsTxt(Option<PathBuf>),
+    /// El usuario acepta reemplazar los subtítulos con la importación pendiente.
+    ConfirmarImportacion,
+    /// El usuario descarta la importación pendiente.
+    CancelarImportacion,
 }
 
 /// Estado de la única barra de edición de texto (bajo el video).
@@ -322,6 +344,10 @@ pub struct EditorApp {
     pub(crate) audio_tracks: Vec<AudioTrack>,
     pub(crate) selected_audio: Option<AudioTrack>,
     pub(crate) velocidad: Velocidad,
+    /// Espejo de mpv: consultar `volume`/`mute` en cada frame costaba 4 ms en
+    /// release con 543 líneas. mpv sigue siendo la fuente al abrir y al escribir.
+    pub(crate) volumen: f64,
+    pub(crate) silenciado: bool,
     /// Lo que hay en el `text_input` del caption seleccionado.
     pub(crate) borrador: String,
     /// Fila en edición inline: (id del caption, borrador).
@@ -420,6 +446,9 @@ pub struct EditorApp {
     pub(crate) portapapeles: String,
     /// Contenido del SRT leído mientras se pide el TXT gemelo del autosubs.
     pub(crate) pendiente_srt: Option<String>,
+    /// Importación leída que espera confirmación porque el proyecto ya tiene
+    /// subtítulos. Ver [`solicitar_importacion`].
+    pub(crate) importacion_pendiente: Option<ImportacionPendiente>,
     /// Borradores de nombre de hablante: la vista no muta el proyecto antes del
     /// historial, así que renombrar sigue siendo deshacible en un paso.
     pub(crate) borradores_hablante: HashMap<String, String>,
@@ -477,22 +506,48 @@ impl EditorApp {
     }
 
     /// Abre un `.cdp` ya cargado. `posicion` es su `playhead` guardado.
+    /// Usa la salida de audio del sistema: es la ruta de la app real.
     pub fn desde_proyecto(
         proyecto: Proyecto,
         ruta: Option<PathBuf>,
         posicion: f64,
     ) -> Result<Self, String> {
-        Self::desde_proyecto_en(proyecto, ruta, posicion, &thumbnail::carpeta_cache())
+        Self::desde_proyecto_con(
+            proyecto,
+            ruta,
+            posicion,
+            &thumbnail::carpeta_cache(),
+            rod_player::SalidaAudio::Sistema,
+        )
     }
 
+    /// Igual que [`Self::desde_proyecto`] pero con carpeta de miniaturas propia
+    /// y salida de audio nula: es el arnés de tests y capturas, que no debe
+    /// sonar ni depender de una tarjeta de sonido.
     pub fn desde_proyecto_en(
         proyecto: Proyecto,
         ruta: Option<PathBuf>,
         posicion: f64,
         base_thumbs: &Path,
     ) -> Result<Self, String> {
+        Self::desde_proyecto_con(
+            proyecto,
+            ruta,
+            posicion,
+            base_thumbs,
+            rod_player::SalidaAudio::Nula,
+        )
+    }
+
+    fn desde_proyecto_con(
+        proyecto: Proyecto,
+        ruta: Option<PathBuf>,
+        posicion: f64,
+        base_thumbs: &Path,
+        salida: rod_player::SalidaAudio,
+    ) -> Result<Self, String> {
         let video_path = proyecto.ruta_video.clone();
-        let player = rod_player::Player::open(&video_path)
+        let player = rod_player::Player::open_con_salida(&video_path, salida)
             .map_err(|error| format!("no se pudo abrir {video_path}: {error}"))?;
         let documento = Documento {
             proyecto,
@@ -505,6 +560,8 @@ impl EditorApp {
         let audio_tracks = player.audio_tracks();
         let selected_audio = audio_tracks.first().cloned();
         let velocidad = Velocidad(player.speed() as f32);
+        let volumen = player.volume();
+        let silenciado = player.muted();
         // Los presets se leen del archivo que comparte el oráculo. El panel de
         // estilos escribe en esa misma ruta, así que la próxima sesión arranca
         // con lo que el usuario dejó guardado.
@@ -535,6 +592,8 @@ impl EditorApp {
             audio_tracks,
             selected_audio,
             velocidad,
+            volumen,
+            silenciado,
             borrador: String::new(),
             inline: None,
             borrador_inicio: String::new(),
@@ -572,6 +631,7 @@ impl EditorApp {
             miniatura_pendiente,
             portapapeles: String::new(),
             pendiente_srt: None,
+            importacion_pendiente: None,
             borradores_hablante: HashMap::new(),
             scrub_ui_time: None,
             busqueda_subtitulos: String::new(),
@@ -639,9 +699,15 @@ fn reemplazar_player(
     state.position = position.clamp(0.0, state.duration.max(0.0));
     state.paused = player.paused();
     state.video_path = ruta_video.to_owned();
+    // El `.cdp` se escribe desde el proyecto del editor, no desde `video_path`.
+    // Sin esto, abrir otro video y guardar dejaba la ruta vieja en el archivo
+    // y al reabrir cargaba el video anterior.
+    state.editor.proyecto_mut().ruta_video = state.video_path.clone();
     state.audio_tracks = player.audio_tracks();
     state.selected_audio = state.audio_tracks.first().cloned();
     state.velocidad = Velocidad(player.speed() as f32);
+    state.volumen = player.volume();
+    state.silenciado = player.muted();
     state.player = player;
     state.layers = Arc::new(Vec::new());
     // La waveform del video anterior no sirve para el nuevo.
@@ -657,6 +723,17 @@ fn reemplazar_player(
     {
         eprintln!("no se pudo buscar el playhead guardado: {error}");
     }
+}
+
+/// Prepara el editor para volver al inicio: aplica el texto que se estaba
+/// tecleando y fuerza la copia de recuperación si hay cambios sin guardar.
+/// El intervalo de autosave no puede dejar fuera los últimos segundos de
+/// trabajo solo porque el usuario haya cerrado la pantalla.
+pub fn cerrar(state: &mut EditorApp) {
+    EstadoTexto::cerrar_sesion(state);
+    state.ultimo_chequeo = 0.0;
+    state.ultima_escritura = None;
+    autosave(state);
 }
 
 /// ¿El proyecto en memoria difiere del que está en disco? Solo cuentan los
@@ -1091,8 +1168,8 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             state.mensaje = Some("Usa el menú de inicio para abrir un proyecto".into());
             Tarea::Ninguna
         }
-        // El enrutador abre la capa de Ajustes antes de llegar aquí.
-        C::Ajustes => Tarea::Ninguna,
+        // El enrutador abre Ajustes y vuelve al inicio antes de llegar aquí.
+        C::Ajustes | C::VolverAlInicio => Tarea::Ninguna,
     }
 }
 
@@ -1120,11 +1197,15 @@ fn importar_autosubs_srt(state: &mut EditorApp, ruta_srt: Option<PathBuf>) -> Ta
         return Tarea::Ninguna;
     }
 
+    // El texto se guarda antes de buscar el gemelo: `importar_autosubs_txt`
+    // lo necesita tanto si el TXT ya está al lado como si hay que pedirlo en
+    // un segundo diálogo. Guardarlo solo en la segunda rama hacía que un par
+    // SRT+TXT completo importara cero captions sin ningún mensaje de error.
+    state.pendiente_srt = Some(texto_srt);
     let gemelo = ruta_srt.with_extension("txt");
     if gemelo.is_file() {
         return importar_autosubs_txt(state, Some(gemelo));
     }
-    state.pendiente_srt = Some(texto_srt);
     Tarea::ImportarTxt
 }
 
@@ -1150,22 +1231,19 @@ fn importar_autosubs_txt(state: &mut EditorApp, ruta_txt: Option<PathBuf>) -> Ta
         .filter(|caption| caption.hablante_id.is_some())
         .count();
 
-    state.editor.registrar_historial();
     let mut proyecto = state.editor.proyecto().clone();
     proyecto.hablantes = hablantes;
     proyecto.captions = captions;
-    state.editor = EstadoEditor::nuevo(Documento {
+    let documento = Documento {
         proyecto,
-        formato: crate::project_io::FormatoSubtitulo::Srt,
+        formato: FormatoSubtitulo::Srt,
         estilos_ass: Vec::new(),
-    });
-    state.limpio = state.editor.proyecto().clone();
-    refrescar_preview(state);
-    state.mensaje = Some(format!(
-        "Auto-subs importados: {} captions, {} con hablante",
-        state.editor.proyecto().captions.len(),
-        asignados
-    ));
+    };
+    let resumen = format!(
+        "Auto-subs importados: {} subtítulos, {asignados} con hablante",
+        documento.proyecto.captions.len(),
+    );
+    solicitar_importacion(state, documento, None, resumen);
     Tarea::Ninguna
 }
 
@@ -1463,21 +1541,110 @@ fn aplicar_subtitulos_cargados(state: &mut EditorApp, ruta: Option<PathBuf>) -> 
     let Some(ruta) = ruta else {
         return Tarea::Ninguna;
     };
-    let Ok(texto) = std::fs::read_to_string(ruta) else {
+    let Ok(texto) = std::fs::read_to_string(&ruta) else {
         state.mensaje = Some("No se pudo leer el archivo de subtítulos".into());
         return Tarea::Ninguna;
     };
-    match crate::project_io::cargar(&texto, &state.video_path) {
-        Ok(documento) => {
-            state.editor = EstadoEditor::nuevo(documento);
-            state.limpio = state.editor.proyecto().clone();
-            refrescar_preview(state);
-        }
+    let documento = match crate::project_io::cargar(&texto, &state.video_path) {
+        Ok(documento) => documento,
         Err(error) => {
-            state.mensaje = Some(format!("No se pudieron cargar los subtítulos: {error}"))
+            state.mensaje = Some(format!("No se pudieron cargar los subtítulos: {error}"));
+            return Tarea::Ninguna;
         }
+    };
+    let captions = documento.proyecto.captions.len();
+    if captions == 0 {
+        state.mensaje = Some("El archivo no tiene subtítulos".into());
+        return Tarea::Ninguna;
     }
+    // El import de `.ass` crea un preset con el `Style Default` del archivo:
+    // la vía para traer estilos de un `.ass` de Premiere sin tipearlos
+    // (oráculo `handleCargarAss`). El nombre es el del archivo, sin extensión.
+    let nombre_preset = nombre_desde_ruta(&ruta);
+    let preset = (documento.formato == FormatoSubtitulo::Ass).then(|| nombre_preset.clone());
+    let resumen = match documento.formato {
+        FormatoSubtitulo::Ass => format!(
+            "ASS importado: {captions} subtítulos, {} hablantes. Estilo «{nombre_preset}» agregado",
+            documento.proyecto.hablantes.len(),
+        ),
+        FormatoSubtitulo::Srt => format!("SRT importado: {captions} subtítulos"),
+    };
+    solicitar_importacion(state, documento, preset, resumen);
     Tarea::Ninguna
+}
+
+/// Nombre del estilo importado: el del archivo sin la extensión.
+fn nombre_desde_ruta(ruta: &Path) -> String {
+    ruta.file_stem()
+        .and_then(|nombre| nombre.to_str())
+        .unwrap_or("Importado")
+        .to_string()
+}
+
+/// Aplica el import sin preguntar cuando el proyecto no tiene subtítulos; si
+/// ya los tiene, lo deja pendiente y la UI muestra la confirmación. No devuelve
+/// `Tarea`: el modal se pinta desde el estado, no pide otro diálogo nativo.
+fn solicitar_importacion(
+    state: &mut EditorApp,
+    documento: Documento,
+    preset_desde_archivo: Option<String>,
+    resumen: String,
+) {
+    if state.editor.proyecto().captions.is_empty() {
+        aplicar_importacion(state, documento, preset_desde_archivo, resumen);
+    } else {
+        state.importacion_pendiente = Some(ImportacionPendiente {
+            documento,
+            preset_desde_archivo,
+            resumen,
+        });
+    }
+}
+
+fn aplicar_importacion(
+    state: &mut EditorApp,
+    documento: Documento,
+    preset_desde_archivo: Option<String>,
+    resumen: String,
+) {
+    let error_preset = preset_desde_archivo
+        .and_then(|nombre| crear_preset_importado(state, &nombre, &documento.estilos_ass));
+    // Un solo paso de historial: Ctrl+Z devuelve lo que había antes.
+    state.editor.reemplazar(documento);
+    // Misma semántica que `limpiarBanderasTrasCarga` del oráculo: con un
+    // `.cdp` guardado el import deja cambios sin guardar; sin ruta, el
+    // proyecto arranca limpio.
+    if state.ruta_proyecto.is_none() {
+        state.limpio = state.editor.proyecto().clone();
+    }
+    refrescar_preview(state);
+    state.mensaje = Some(match error_preset {
+        Some(error) => format!("{resumen}. {error}"),
+        None => resumen,
+    });
+}
+
+/// Agrega un preset con los valores del `Style Default` del `.ass`. Se guarda
+/// al instante, como cualquier cambio del panel de estilos; si el archivo no
+/// trae `Default` se usa el preset de fábrica con el nombre del archivo.
+/// Devuelve el error de escritura, si lo hubo, para no tapar el resumen.
+fn crear_preset_importado(
+    state: &mut EditorApp,
+    nombre: &str,
+    estilos: &[rod_core::EstiloAss],
+) -> Option<String> {
+    let id = rod_core::nuevo_preset().id;
+    let nuevo = rod_core::preset_desde_estilos(estilos, nombre, &id).unwrap_or_else(|| {
+        rod_core::PresetAss {
+            id: id.clone(),
+            nombre: nombre.to_string(),
+            ..rod_core::preset_por_defecto()
+        }
+    });
+    state.presets.push(nuevo);
+    presets_io::escribir(&state.ruta_presets, &state.presets)
+        .err()
+        .map(|error| format!("No se pudo guardar el estilo importado: {error}"))
 }
 
 fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
@@ -1685,6 +1852,19 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::DialogoSubtitulos(ruta, _ass) => {
             aplicar_subtitulos_cargados(state, ruta);
         }
+        MensajeEditor::ConfirmarImportacion => {
+            if let Some(pendiente) = state.importacion_pendiente.take() {
+                aplicar_importacion(
+                    state,
+                    pendiente.documento,
+                    pendiente.preset_desde_archivo,
+                    pendiente.resumen,
+                );
+            }
+        }
+        MensajeEditor::CancelarImportacion => {
+            state.importacion_pendiente = None;
+        }
         MensajeEditor::DialogoAutosubsSrt(ruta) => {
             return importar_autosubs_srt(state, ruta);
         }
@@ -1717,6 +1897,20 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             }
             Err(error) => eprintln!("no se pudo cambiar la pista de audio: {error}"),
         },
+        MensajeEditor::Volumen(volumen) => {
+            let destino = volumen.clamp(0.0, 100.0);
+            state.volumen = destino;
+            if let Err(error) = state.player.set_volume(destino) {
+                eprintln!("no se pudo cambiar el volumen: {error}");
+            }
+        }
+        MensajeEditor::Silenciar => {
+            let destino = !state.silenciado;
+            state.silenciado = destino;
+            if let Err(error) = state.player.set_muted(destino) {
+                eprintln!("no se pudo cambiar el silencio: {error}");
+            }
+        }
         MensajeEditor::Velocidad(velocidad) => match state.player.set_speed(velocidad.0 as f64) {
             // Se relee de mpv, que acota la velocidad a su rango.
             Ok(()) => state.velocidad = Velocidad(state.player.speed() as f32),
@@ -2241,7 +2435,7 @@ mod tests {
 
     use super::{
         CampoTiempo, EditorApp, MensajeEditor, VELOCIDADES, Velocidad, duracion_texto,
-        etiqueta_caption, resumen_srt, update,
+        etiqueta_caption, guardar_en, reemplazar_player, resumen_srt, update,
     };
     use crate::comandos::Comando;
     use crate::tarea::Tarea;
@@ -2276,7 +2470,8 @@ mod tests {
             playhead: 0.0,
         };
         let mut app =
-            super::EditorApp::desde_proyecto(proyecto, None, 0.0).expect("abre el video de prueba");
+            super::EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
+                .expect("abre el video de prueba");
         let _ = super::update(&mut app, MensajeEditor::Seleccionar("c1".into()));
         app
     }
@@ -2349,13 +2544,190 @@ mod tests {
         assert_ne!(hablantes[0].id, hablantes[1].id);
     }
 
+    /// Copia del clip con otro nombre: abre un "video nuevo" sin depender de
+    /// un segundo archivo versionado.
+    fn video_renombrado(prueba: &str) -> (String, std::path::PathBuf) {
+        let original = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        // Cada test usa su nombre: corren en paralelo y Windows no deja copiar
+        // encima de un archivo que otro mpv tiene abierto.
+        let copia = std::env::temp_dir().join(format!(
+            "rod-video-nuevo-{}-{prueba}.mp4",
+            std::process::id()
+        ));
+        std::fs::copy(original, &copia).expect("copia del clip");
+        (copia.to_str().expect("ruta UTF-8").to_owned(), copia)
+    }
+
+    #[test]
+    fn cambiar_de_video_actualiza_la_ruta_del_proyecto() {
+        let (nuevo, copia) = video_renombrado("ruta");
+        let original = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut app = EditorApp::desde_proyecto_en(
+            Proyecto::nuevo(original),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el video inicial");
+        let player = rod_player::Player::open_sin_audio(&nuevo).expect("abre el video nuevo");
+        reemplazar_player(&mut app, &nuevo, player, 0.0);
+
+        assert_eq!(
+            app.proyecto().ruta_video,
+            nuevo,
+            "el proyecto debe apuntar al video que está abierto"
+        );
+        let _ = std::fs::remove_file(copia);
+    }
+
+    #[test]
+    fn guardar_tras_cambiar_de_video_persiste_la_ruta_nueva() {
+        let (nuevo, copia) = video_renombrado("guardar");
+        let original = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut app = EditorApp::desde_proyecto_en(
+            Proyecto::nuevo(original),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el video inicial");
+        let player = rod_player::Player::open_sin_audio(&nuevo).expect("abre el video nuevo");
+        reemplazar_player(&mut app, &nuevo, player, 0.0);
+        let cdp = std::env::temp_dir().join(format!(
+            "rod-video-nuevo-{}-guardar.cdp",
+            std::process::id()
+        ));
+        guardar_en(&mut app, cdp.clone());
+
+        let guardado = crate::project_io::abrir_proyecto(&cdp).expect("lee el .cdp guardado");
+        assert_eq!(guardado.ruta_video, nuevo);
+        let _ = std::fs::remove_file(cdp);
+        let _ = std::fs::remove_file(copia);
+    }
+
+    #[test]
+    fn al_cambiar_de_video_el_espejo_de_audio_vuelve_al_del_player() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut app = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        app.volumen = 12.0;
+        app.silenciado = true;
+        let player = rod_player::Player::open_sin_audio(video).expect("abre el video");
+        super::reemplazar_player(&mut app, video, player, 0.0);
+        assert_eq!(app.volumen, 100.0);
+        assert!(!app.silenciado);
+    }
+
+    #[test]
+    fn el_mensaje_de_volumen_cambia_el_volumen_de_mpv() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut app = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        update(&mut app, MensajeEditor::Volumen(35.0));
+        assert_eq!(app.volumen, 35.0, "el espejo de la UI sigue a mpv");
+        assert_eq!(app.player.volume(), 35.0);
+    }
+
+    #[test]
+    fn el_mensaje_de_silenciar_alterna_el_mute_de_mpv() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut app = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        update(&mut app, MensajeEditor::Silenciar);
+        assert!(app.silenciado, "el espejo de la UI sigue a mpv");
+        assert!(app.player.muted());
+        update(&mut app, MensajeEditor::Silenciar);
+        assert!(!app.silenciado);
+        assert!(!app.player.muted());
+    }
+
+    #[test]
+    fn importar_autosubs_con_el_txt_gemelo_carga_captions_y_hablantes() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        let carpeta = std::env::temp_dir().join(format!("rod-autosubs-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("carpeta temporal");
+        let srt = carpeta.join("subs.srt");
+        let txt = carpeta.join("subs.txt");
+        std::fs::write(
+            &srt,
+            "1\n00:00:01,000 --> 00:00:02,000\nHola.\n\n\
+             2\n00:00:03,000 --> 00:00:04,000\nAdiós.\n",
+        )
+        .expect("escribe SRT");
+        std::fs::write(&txt, "Speaker 1:\nHola.\n\nSpeaker 2:\nAdiós.\n").expect("escribe TXT");
+
+        update(
+            &mut editor,
+            MensajeEditor::DialogoAutosubsSrt(Some(srt.clone())),
+        );
+
+        assert_eq!(editor.proyecto().captions.len(), 2, "se cargaron los cues");
+        assert_eq!(
+            editor.proyecto().hablantes.len(),
+            2,
+            "se crearon los speakers"
+        );
+        std::fs::remove_file(&srt).expect("limpia SRT");
+        std::fs::remove_file(&txt).expect("limpia TXT");
+        std::fs::remove_dir(&carpeta).expect("limpia carpeta");
+    }
+
     #[test]
     fn pegar_inserta_fragmento_y_no_reemplaza_el_proyecto() {
         let ruta = format!(
             "{}/../../testdata/clip-15s-2audio.mp4",
             env!("CARGO_MANIFEST_DIR")
         );
-        let mut editor = super::EditorApp::desde_video(&ruta).expect("abre el video de prueba");
+        let mut editor = super::EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(&ruta),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el video de prueba");
         let antes = editor.editor.proyecto().captions.len();
         editor.portapapeles = "1\n00:00:01,000 --> 00:00:02,000\nHola\n".into();
         let _ = super::pegar(&mut editor);
@@ -2369,7 +2741,13 @@ mod tests {
             "{}/../../testdata/clip-15s-2audio.mp4",
             env!("CARGO_MANIFEST_DIR")
         );
-        let mut editor = super::EditorApp::desde_video(&ruta).expect("abre el video de prueba");
+        let mut editor = super::EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(&ruta),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el video de prueba");
         editor.portapapeles.clear();
         let _ = super::pegar(&mut editor);
         assert!(editor.editor.proyecto().captions.is_empty());
@@ -2418,8 +2796,9 @@ mod tests {
             captions: Vec::new(),
             playhead: 3.25,
         };
-        let editor = super::EditorApp::desde_proyecto(proyecto, None, 3.25)
-            .expect("abre el video de prueba");
+        let editor =
+            super::EditorApp::desde_proyecto_en(proyecto, None, 3.25, &std::env::temp_dir())
+                .expect("abre el video de prueba");
         // `seek` es asíncrono: en equipos lentos `time-pos` sigue en 0 justo
         // después de abrir. Se espera hasta 3 s a que mpv informe del instante.
         let limite = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -2533,8 +2912,132 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../testdata/clip-15s-2audio.mp4"
         );
-        let mut editor = EditorApp::desde_video(video).expect("video de prueba");
+        let mut editor = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
         let tarea = update(&mut editor, MensajeEditor::Comando(Comando::GuardarComo));
         assert_eq!(tarea, Tarea::DialogoGuardar);
+    }
+
+    fn documento_de(texto: &str) -> crate::project_io::Documento {
+        crate::project_io::cargar(
+            texto,
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../testdata/clip-15s-2audio.mp4"
+            ),
+        )
+        .expect("el documento carga")
+    }
+
+    #[test]
+    fn importar_sin_subtitulos_aplica_directo() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        super::solicitar_importacion(
+            &mut editor,
+            documento_de("1\n00:00:01,000 --> 00:00:02,000\nNuevo"),
+            None,
+            "resumen".into(),
+        );
+        assert!(editor.importacion_pendiente.is_none());
+        assert_eq!(editor.editor.proyecto().captions[0].texto, "Nuevo");
+    }
+
+    #[test]
+    fn importar_ass_crea_un_preset_con_el_style_default() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        // Archivo propio: la ruta real de presets es la que comparte el usuario.
+        editor.ruta_presets = std::env::temp_dir().join(format!(
+            "rod-presets-{}-import-ass.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&editor.ruta_presets);
+        let antes = editor.presets.len();
+
+        super::solicitar_importacion(
+            &mut editor,
+            documento_de(
+                "[Script Info]\nScriptType: v4.00+\n\n\
+                 [V4+ Styles]\n\
+                 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+                 Style: Default,Arial,64,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n\
+                 [Events]\n\
+                 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hola",
+            ),
+            Some("mi-estilo".into()),
+            "resumen".into(),
+        );
+
+        assert_eq!(editor.presets.len(), antes + 1);
+        let nuevo = editor.presets.last().expect("hay preset");
+        assert_eq!(nuevo.nombre, "mi-estilo");
+        assert!(editor.ruta_presets.is_file(), "el preset se persiste solo");
+        let _ = std::fs::remove_file(&editor.ruta_presets);
+    }
+
+    #[test]
+    fn importar_con_subtitulos_pide_confirmacion_y_es_deshacible() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        editor.editor.agregar(Caption {
+            id: "c1".into(),
+            inicio: 1.0,
+            fin: 2.0,
+            texto: "Original".into(),
+            hablante_id: None,
+        });
+        let srt = "1\n00:00:05,000 --> 00:00:06,000\nNuevo";
+
+        // Con subtítulos, el import espera confirmación y no toca el proyecto.
+        super::solicitar_importacion(&mut editor, documento_de(srt), None, "resumen".into());
+        assert!(editor.importacion_pendiente.is_some());
+        assert_eq!(editor.editor.proyecto().captions[0].texto, "Original");
+
+        // Cancelar descarta el import sin tocar los subtítulos actuales.
+        let _ = update(&mut editor, MensajeEditor::CancelarImportacion);
+        assert!(editor.importacion_pendiente.is_none());
+        assert_eq!(editor.editor.proyecto().captions[0].texto, "Original");
+
+        // Confirmar aplica y el Ctrl+Z devuelve lo que había.
+        super::solicitar_importacion(&mut editor, documento_de(srt), None, "resumen".into());
+        let _ = update(&mut editor, MensajeEditor::ConfirmarImportacion);
+        assert!(editor.importacion_pendiente.is_none());
+        assert_eq!(editor.editor.proyecto().captions[0].texto, "Nuevo");
+        assert!(editor.editor.deshacer());
+        assert_eq!(editor.editor.proyecto().captions[0].texto, "Original");
     }
 }

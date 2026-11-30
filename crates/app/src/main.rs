@@ -209,6 +209,15 @@ impl RustyDialogue {
             self.panel_atajos.abierto = true;
             return;
         }
+        if comando == Comando::VolverAlInicio {
+            if let Pantalla::Editor(editor) = &mut self.pantalla {
+                editor_app::cerrar(editor);
+            }
+            // `nuevo()` vuelve a leer recientes y el recovery que acabamos de
+            // escribir: el aviso para recuperar el trabajo aparece en el inicio.
+            self.pantalla = nuevo();
+            return;
+        }
         match &mut self.pantalla {
             Pantalla::Inicio(estado) => {
                 let mensaje = match comando {
@@ -478,15 +487,9 @@ impl eframe::App for RustyDialogue {
 }
 
 fn main() -> eframe::Result<()> {
-    let opciones = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1600.0, 900.0])
-            .with_decorations(false),
-        ..Default::default()
-    };
     eframe::run_native(
         "RustyDialogue",
-        opciones,
+        rod_app::opciones_ventana(),
         Box::new(|cc| {
             ui::tema::aplicar(&cc.egui_ctx);
             let formato = cc
@@ -501,7 +504,7 @@ fn main() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pantalla, RustyDialogue};
+    use super::{Comando, EditorApp, Pantalla, RustyDialogue};
     use rod_app::inicio::Salida;
 
     fn app_de_prueba() -> RustyDialogue {
@@ -516,6 +519,27 @@ mod tests {
     #[test]
     fn arranca_en_inicio_sin_abrir_player() {
         assert!(matches!(app_de_prueba().pantalla, Pantalla::Inicio(_)));
+    }
+
+    #[test]
+    fn volver_al_inicio_cierra_el_editor() {
+        let mut app = app_de_prueba();
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let editor = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el video de prueba");
+        app.pantalla = Pantalla::Editor(Box::new(editor));
+
+        app.aplicar_comando(Comando::VolverAlInicio);
+
+        assert!(matches!(app.pantalla, Pantalla::Inicio(_)));
     }
 
     #[test]

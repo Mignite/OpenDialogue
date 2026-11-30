@@ -630,54 +630,86 @@ pub fn drag_value_con_sufijo(
     respuesta
 }
 
-/// Logotipo OpenDialogue: dos burbujas superpuestas, calcado del SVG que
-/// aportó el usuario. Se dibuja con shapes para no depender de un decoder SVG.
+/// Logotipo OpenDialogue: solo las dos burbujas superpuestas. El círculo
+/// oscuro del SVG se deja a los iconos del sistema; aquí la cabecera ya pinta
+/// ese fondo y dibujarlo encima deja un aro gris. Se dibuja con shapes para no
+/// depender de un decoder SVG.
 pub fn logo(ui: &mut Ui, tamaño: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(tamaño), Sense::hover());
-    let pintor = ui.painter();
+    for forma in formas_logo(rect, tamaño) {
+        ui.painter().add(forma);
+    }
+}
+
+/// Las cuatro formas del logotipo en el rect dado, sin el círculo de fondo.
+fn formas_logo(rect: egui::Rect, tamaño: f32) -> Vec<egui::Shape> {
     let escala = tamaño / tema::ESCALA_LOGO;
     let punto = |x: f32, y: f32| egui::pos2(rect.min.x + x * escala, rect.min.y + y * escala);
-    let fondo = tema::LOGO_FONDO;
     let ambar = tema::LOGO_AMBAR;
     let violeta = tema::LOGO_VIOLETA;
 
-    pintor.circle_filled(rect.center(), tamaño * 0.5, fondo);
     let radio_ambar = egui::CornerRadius::same((tema::RADIO_LOGO * escala).round() as u8);
-    pintor.rect_filled(
-        egui::Rect::from_min_max(punto(85.0, 96.0), punto(330.0, 277.0)),
-        radio_ambar,
-        ambar,
-    );
-    pintor.add(egui::Shape::convex_polygon(
-        vec![
-            punto(128.0, 256.0),
-            punto(107.0, 336.0),
-            punto(197.0, 267.0),
-        ],
-        ambar,
-        egui::Stroke::NONE,
-    ));
     let radio_violeta = egui::CornerRadius::same((tema::RADIO_LOGO * escala).round() as u8);
-    let borde = egui::Stroke::new(tema::BORDE_LOGO * escala, fondo);
-    pintor.rect(
-        egui::Rect::from_min_max(punto(181.0, 192.0), punto(426.0, 373.0)),
-        radio_violeta,
-        violeta,
-        borde,
-        egui::StrokeKind::Inside,
-    );
-    pintor.add(egui::Shape::convex_polygon(
-        vec![
-            punto(384.0, 352.0),
-            punto(405.0, 432.0),
-            punto(315.0, 363.0),
-        ],
-        violeta,
-        borde,
-    ));
+    let borde = egui::Stroke::new(tema::BORDE_LOGO * escala, tema::LOGO_FONDO);
+
+    vec![
+        egui::Shape::rect_filled(
+            egui::Rect::from_min_max(punto(85.0, 96.0), punto(330.0, 277.0)),
+            radio_ambar,
+            ambar,
+        ),
+        egui::Shape::convex_polygon(
+            vec![
+                punto(128.0, 256.0),
+                punto(107.0, 336.0),
+                punto(197.0, 267.0),
+            ],
+            ambar,
+            egui::Stroke::NONE,
+        ),
+        egui::Shape::rect_filled(
+            egui::Rect::from_min_max(punto(181.0, 192.0), punto(426.0, 373.0)),
+            radio_violeta,
+            violeta,
+        ),
+        egui::Shape::rect_stroke(
+            egui::Rect::from_min_max(punto(181.0, 192.0), punto(426.0, 373.0)),
+            radio_violeta,
+            borde,
+            egui::StrokeKind::Inside,
+        ),
+        egui::Shape::convex_polygon(
+            vec![
+                punto(384.0, 352.0),
+                punto(405.0, 432.0),
+                punto(315.0, 363.0),
+            ],
+            violeta,
+            borde,
+        ),
+    ]
 }
 
 /// Separador de un píxel.
 pub fn separador(ui: &mut Ui) {
     ui.add(egui::Separator::default().spacing(tema::ESP_4));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::formas_logo;
+
+    #[test]
+    fn el_logo_de_la_interfaz_no_lleva_circulo_de_fondo() {
+        let tamaño = 32.0;
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(tamaño));
+        let formas = formas_logo(rect, tamaño);
+        assert!(
+            formas
+                .iter()
+                .all(|forma| !matches!(forma, egui::Shape::Circle(_))),
+            "el fondo de la cabecera ya hace de círculo: solo van las burbujas"
+        );
+        assert_eq!(formas.len(), 5, "dos burbujas, dos colas y el borde");
+    }
 }

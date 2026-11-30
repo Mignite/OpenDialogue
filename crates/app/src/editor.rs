@@ -2,10 +2,6 @@ use rod_core::{Caption, Hablante, Historial, Instantanea, Proyecto, clamp_captio
 
 use crate::project_io::Documento;
 
-/// El oráculo tope a 9 hablantes porque `9` es la última tecla de acceso
-/// directo (`useHablantes.ts`).
-pub const MAX_HABLANTES: usize = 9;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct EstadoEditor {
     pub documento: Documento,
@@ -26,6 +22,16 @@ impl EstadoEditor {
 
     pub fn proyecto(&self) -> &Proyecto {
         &self.documento.proyecto
+    }
+
+    /// Sustituye el documento entero (importación de SRT/ASS/auto-subs) como
+    /// **un** paso de historial. `EstadoEditor::nuevo` reiniciaba el historial y
+    /// el import no se podía deshacer, a diferencia del oráculo
+    /// (`pushHistorial` antes de `setCaptions`).
+    pub fn reemplazar(&mut self, documento: Documento) {
+        self.registrar_historial();
+        self.documento = documento;
+        self.seleccion.clear();
     }
 
     pub fn seleccionar_uno(&mut self, id: &str) {
@@ -155,17 +161,15 @@ impl EstadoEditor {
             .find(|hablante| hablante.id == id)
     }
 
-    /// Añade un hablante con la primera tecla libre. `None` si ya hay 9: el
-    /// oráculo ignora el clic en ese caso, aquí además se apaga el botón.
+    /// Añade un hablante con la primera tecla libre. No hay tope: `1`–`9` y
+    /// después `0`; a partir del undécimo la tecla queda vacía, pero el slot
+    /// existe y se puede personalizar igual que cualquier otro.
     ///
     /// El id es `sp-N` secuencial en vez del `sp-<Date.now()>` del oráculo: con
     /// proyectos guardados en JSON (slice 7) un id reproducible hace que el
     /// archivo no cambie de una sesión a otra sin que el usuario toque nada.
     pub fn agregar_hablante(&mut self) -> Option<String> {
-        if self.proyecto().hablantes.len() >= MAX_HABLANTES {
-            return None;
-        }
-        let tecla = self.tecla_libre()?;
+        let tecla = self.tecla_libre();
         let id = self.id_hablante_libre();
         self.registrar_historial();
         self.documento.proyecto.hablantes.push(Hablante {
@@ -286,14 +290,20 @@ impl EstadoEditor {
         cambian
     }
 
-    fn tecla_libre(&self) -> Option<String> {
-        (1..=MAX_HABLANTES).map(|n| n.to_string()).find(|tecla| {
-            !self
-                .proyecto()
-                .hablantes
-                .iter()
-                .any(|hablante| &hablante.tecla == tecla)
-        })
+    /// Primera tecla libre entre `1`–`9` y `0`. Sin tecla libre devuelve la
+    /// cadena vacía: el hablante se crea de todos modos, sin atajo asignado.
+    fn tecla_libre(&self) -> String {
+        (1..=9)
+            .map(|numero| numero.to_string())
+            .chain(std::iter::once("0".to_owned()))
+            .find(|tecla| {
+                !self
+                    .proyecto()
+                    .hablantes
+                    .iter()
+                    .any(|hablante| &hablante.tecla == tecla)
+            })
+            .unwrap_or_default()
     }
 
     fn id_hablante_libre(&self) -> String {
@@ -405,7 +415,7 @@ pub fn normalizar_tecla(texto: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{EstadoEditor, MAX_HABLANTES};
+    use super::EstadoEditor;
     use crate::project_io::cargar;
     use rod_core::Caption;
 
@@ -575,6 +585,26 @@ mod tests {
     }
 
     #[test]
+    fn reemplazar_el_documento_es_un_paso_y_deshacer_lo_devuelve() {
+        let mut editor = editor();
+        editor.seleccionar_uno("cap-1");
+        let documento = cargar(
+            "1\n00:00:05,000 --> 00:00:06,000\nNuevo\n\n2\n00:00:06,000 --> 00:00:07,000\nOtro",
+            "video.mp4",
+        )
+        .expect("document loads");
+
+        editor.reemplazar(documento);
+
+        assert_eq!(editor.proyecto().captions.len(), 2);
+        assert_eq!(editor.proyecto().captions[0].texto, "Nuevo");
+        assert!(editor.seleccion.is_empty(), "el import limpia la selección");
+        assert!(editor.deshacer());
+        assert_eq!(editor.proyecto().captions.len(), 2);
+        assert_eq!(editor.texto_de("cap-1"), Some("Dos"));
+    }
+
+    #[test]
     fn agregar_hablante_toma_la_primera_tecla_libre() {
         let mut editor = editor();
         let primero = editor.agregar_hablante().expect("hay espacio");
@@ -586,13 +616,21 @@ mod tests {
     }
 
     #[test]
-    fn con_nueve_hablantes_no_se_puede_agregar() {
+    fn despues_de_nueve_hablantes_se_puede_seguir_agregando() {
         let mut editor = editor();
-        for _ in 0..MAX_HABLANTES {
+        for _ in 0..12 {
             assert!(editor.agregar_hablante().is_some());
         }
-        assert!(editor.agregar_hablante().is_none());
-        assert_eq!(editor.proyecto().hablantes.len(), MAX_HABLANTES);
+        let teclas: Vec<&str> = editor
+            .proyecto()
+            .hablantes
+            .iter()
+            .map(|hablante| hablante.tecla.as_str())
+            .collect();
+        assert_eq!(
+            teclas,
+            vec!["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "", ""]
+        );
     }
 
     #[test]

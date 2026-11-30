@@ -864,3 +864,109 @@ cara.
 - **Evidencia:** `docs/checklists/slice-16-inicio-egui.png`, captura real de la
   ventana de arranque a 1600×900. El editor con video y Linux siguen pendientes.
 
+## 2026-11-30 — el import de auto-subs no cargaba con el TXT al lado
+
+- **Problema:** el usuario eligió el `.srt` de auto-subs, el diálogo cerró y no
+  aparecía nada. Tenía el `.txt` de turnos con el mismo nombre al lado, así que
+  `importar_autosubs_srt` encontraba el gemelo y llamaba a
+  `importar_autosubs_txt` **antes** de guardar `state.pendiente_srt`. Esa
+  función lee el SRT de ahí, no recibe el texto como argumento: devolvía
+  `Tarea::Ninguna` sin importar ni escribir mensaje de error.
+- **Cómo lo encontré:** probé con los archivos reales del usuario
+  (`replay-…031a4eeb.srt/.txt`). El parser puro asignaba bien los 5 speakers a
+  los 10 cues; el mismo par por `MensajeEditor::DialogoAutosubsSrt` daba 0
+  captions. Eso separó el parseo del cableado y señaló la rama del gemelo.
+- **Alternativa descartada:** pasar el texto del SRT como argumento a
+  `importar_autosubs_txt`. Cambia la firma y deja dos fuentes de verdad para el
+  mismo dato; guardar el texto antes de buscar el gemelo es un movimiento de
+  una línea y mantiene un solo sitio.
+- **Decisión:** `state.pendiente_srt = Some(texto_srt)` antes de mirar si
+  existe el `.txt` hermano. Regresión cubierta por un test con un par SRT+TXT
+  temporal: 2 captions y 2 hablantes.
+- **Evidencia:** con los archivos reales, `AUTOSUBS captions=10 hablantes=5`
+  (antes `0/0`). 568 tests del workspace en verde, clippy y fmt limpios.
+
+### Secuelas: tope de 9 hablantes
+
+- **Decisión del usuario:** sin límite de hablantes, pero `1`–`9` y `0` son los
+  únicos atajos; desde el undécimo el slot existe con tecla vacía y se puede
+  personalizar. Antes `((indice % 9) + 1)` repetía la tecla `1` en el décimo.
+- **Cambio:** `hablantes_desde_nombres` asigna `1`..`9`, `0` y `""`;
+  `EstadoEditor::tecla_libre` busca entre esas diez y cae a `""`;
+  `Comando::Hablante(0)` se agregó al mapa de atajos con la tecla `0`.
+
+## 2026-11-30 — port del fix de Linux perdido al hacer el UI en egui
+
+- **Problema:** el trabajo de campo del 27-nov en CachyOS vivía en el commit
+  `d76abbd` de `C:\Dev\RustyOpenDialogue`. Ese repo se convirtió después en una
+  rama (`main`) de la app principal, y el port a egui arrancó de un punto más
+  antiguo: el commit **no** es ancestro de `rust-native-ui`. El port heredó los
+  tres síntomas: config en `/tmp`, `ao=null` en todo Linux y volumen decorativo.
+- **Cómo lo encontré:** `git log --all --grep` en el otro checkout y
+  `git merge-base --is-ancestor d76abbd HEAD` (salida 1). Los diffs del commit
+  son la especificación; se portaron pieza por pieza con TDD.
+- **Decisión:** `rutas.rs` centraliza config/caché (APPDATA en Windows, XDG en
+  Linux) y los cinco módulos que repetían el `match APPDATA` delegan en él.
+  `rod-player` distingue `SalidaAudio::Sistema` de `Nula`: la app usa la real y
+  el arnés de tests (`desde_proyecto_en`) la nula. `EditorApp` guarda un espejo
+  de `volumen`/`silenciado` para no consultar mpv dos veces por frame. El
+  transporte cambia el segundo botón de follow por el selector de pista y mete
+  el slider vertical dentro del popup del altavoz.
+- **Alternativas descartadas:** el crate `dirs` para cinco rutas (dependencia
+  nueva sin necesidad); detectar `DISPLAY`/`WAYLAND_DISPLAY` para decidir la
+  salida (heurística que confunde tests con producto); aflojar el gate de 8 ms
+  en vez de evitar las lecturas de mpv.
+- **Evidencia:** tests nuevos que fallaron antes de implementar — 9 de rutas,
+  uno de volumen en mpv, tres mensajes de `EditorApp` (incluido el refresco al
+  cambiar de video), el del transporte con dos ComboBox y sin follow duplicado,
+  y el de la reserva de ancho (128 → 156 px). Los tests que abrían video usan
+  ahora `desde_proyecto_en` con salida nula.
+
+## 2026-11-30 — guardar escribía el video viejo
+
+- **Problema:** al abrir otro video desde el editor y guardar, el `.cdp`
+  conservaba la `ruta_video` anterior. Al reabrir, cargaba el video viejo.
+- **Causa:** `reemplazar_player` actualizaba `state.video_path`, pero
+  `guardar_en` clona `state.editor.proyecto()`, que seguía con la ruta inicial.
+- **Alternativa descartada:** parchear solo `guardar_en` copiando `video_path`
+  al proyecto allí. Dejaría el proyecto en memoria apuntando a otro video hasta
+  el momento de guardar, con lo que cualquier otra lectura seguiría viendo la
+  ruta vieja.
+- **Decisión:** `reemplazar_player` escribe la ruta nueva en
+  `editor.proyecto_mut().ruta_video`, el mismo sitio del que se clona al
+  guardar. Dos tests: uno sobre el proyecto en memoria y otro sobre el `.cdp`
+  leído de disco.
+- **Menú:** «Nuevo proyecto» vuelve a `TODOS` del menú de la cabecera, con sus
+  textos ES/EN que ya existían; el test de menú pasa a 5 acciones en Inicio y
+  hay un test de kittest que abre Archivo en ambos idiomas.
+
+## 2026-11-30 — icono de ventana y dos variantes del logo
+
+- **Problema:** la app no ponía icono en la ventana: `NativeOptions` solo
+  definía `inner_size` y `with_decorations(false)`. Windows mostraba el icono
+  genérico y Wayland no tenía `app_id` con el que asociar uno.
+- **Alternativa descartada:** añadir un crate para leer SVG en runtime. El
+  SVG se convierte una vez a PNG con ImageMagick y se embute con
+  `include_bytes!`; el binario no depende de archivos sueltos.
+- **Decisión:** `rod_app::opciones_ventana` construye el `ViewportBuilder` con
+  `with_icon` (PNG de 512×512) y `with_app_id("com.migue.opendialogue")`.
+  El usuario pidió además que el logo dentro de la app no lleve el círculo
+  oscuro: `kit::formas_logo` pinta solo las cinco formas de las burbujas y
+  deja el fondo a la cabecera. El PNG del sistema **sí** conserva el círculo,
+  que es el borde que quieren los iconos del SO.
+- **Evidencia:** tests nuevos que fallaron antes de implementar — opciones con
+  icono y `app_id`, PNG cuadrado de 512×512 con píxeles opacos, y formas del
+  logo sin `Shape::Circle`. El SVG fuente queda en `crates/app/assets/`.
+
+## 2026-11-30 — «Volver al menú» en Archivo
+
+- **Decisión:** nueva orden `Comando::VolverAlInicio` en `Seccion::Archivo`,
+  deshabilitada en el inicio; etiquetas ES/EN en el registro de textos.
+  `main.rs` cierra el editor y reconstruye la pantalla de inicio con `nuevo()`.
+- **Alternativa descartada:** dejar que `editor_app` tratara la orden. El
+  cambio de pantalla es del enrutador; el editor solo prepara el estado.
+- **Detalle no obvio:** `editor_app::cerrar` aplica el texto en edición y fuerza
+  la copia de recuperación (`ultimo_chequeo`/`ultima_escritura` a cero) antes
+  de soltar el editor. Sin eso, salir en los primeros segundos de una edición
+  podía perder el trabajo: el autosave de 1 s / 15 s no había corrido.
+

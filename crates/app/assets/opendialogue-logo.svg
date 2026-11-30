@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>OpenDialogue</title>
+  <path d="M256 0C456 0 512 56 512 256S456 512 256 512 0 456 0 256 56 0 256 0Z" fill="#232323"/>
+  <polygon points="128,256 107,336 197,267" fill="#FFB020"/>
+  <rect x="85" y="96" width="245" height="181" rx="64" fill="#FFB020"/>
+  <polygon points="384,352 405,432 315,363" fill="#8F6BFF" stroke="#232323" stroke-width="16" stroke-linejoin="round"/>
+  <rect x="181" y="192" width="245" height="181" rx="64" fill="#8F6BFF" stroke="#232323" stroke-width="16"/>
+  <polygon points="384,352 405,432 315,363" fill="#8F6BFF"/>
+</svg>

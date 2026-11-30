@@ -147,10 +147,11 @@ pub fn asignar_hablantes_por_texto(
         .collect()
 }
 
-/// Hablantes con la convención de la app: nombre `Hablante N`, tecla dígito y
-/// color blanco (el color efectivo sale del preset `.ass`). El orden es
-/// **numérico**: el llamador suele pasar un set ordenado lexicográficamente,
-/// donde `"10"` va antes que `"2"`.
+/// Hablantes con la convención de la app: nombre `Hablante N` y color blanco
+/// (el color efectivo sale del preset `.ass`). El orden es **numérico**: el
+/// llamador suele pasar un set ordenado lexicográficamente, donde `"10"` va
+/// antes que `"2"`. Las teclas son `1`–`9`, la décima es `0` y las demás van
+/// vacías: antes `((indice % 9) + 1)` repetía la tecla `1` en un import de 10.
 pub fn hablantes_desde_nombres(numeros: &[String]) -> Vec<Hablante> {
     let marca = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -168,7 +169,13 @@ pub fn hablantes_desde_nombres(numeros: &[String]) -> Vec<Hablante> {
         .map(|(indice, numero)| Hablante {
             id: format!("sp-autosubs-{marca}-{indice}"),
             nombre: format!("Hablante {numero}"),
-            tecla: ((indice % 9) + 1).to_string(),
+            // 1–9 tienen atajo, el décimo usa la tecla `0` y los siguientes
+            // quedan sin atajo: el slot existe y se personaliza igual.
+            tecla: match indice {
+                0..=8 => (indice + 1).to_string(),
+                9 => "0".into(),
+                _ => String::new(),
+            },
             color: "#FFFFFF".into(),
             preset_id: None,
         })
@@ -308,6 +315,20 @@ mod tests {
         let teclas: Vec<&str> = hablantes.iter().map(|h| h.tecla.as_str()).collect();
         assert_eq!(teclas, vec!["1", "2"]);
         assert!(hablantes[0].id.starts_with("sp-autosubs-"));
+    }
+
+    #[test]
+    fn hablante_diez_usa_la_tecla_cero_y_los_demas_no_tienen_atajo() {
+        let numeros: Vec<String> = (1..=12).map(|numero| numero.to_string()).collect();
+        let hablantes = hablantes_desde_nombres(&numeros);
+        let teclas: Vec<&str> = hablantes
+            .iter()
+            .map(|hablante| hablante.tecla.as_str())
+            .collect();
+        assert_eq!(
+            teclas,
+            vec!["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "", ""]
+        );
     }
 
     #[test]

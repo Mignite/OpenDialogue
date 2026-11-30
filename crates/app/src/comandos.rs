@@ -6,6 +6,8 @@ use egui::{Key, Modifiers};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comando {
     NuevoProyecto,
+    /// Cierra el editor y vuelve a la pantalla de inicio.
+    VolverAlInicio,
     AbrirProyecto,
     AbrirVideo,
     Guardar,
@@ -56,6 +58,7 @@ impl Comando {
     pub fn todas() -> &'static [Comando] {
         &[
             Comando::NuevoProyecto,
+            Comando::VolverAlInicio,
             Comando::AbrirProyecto,
             Comando::AbrirVideo,
             Comando::Guardar,
@@ -103,6 +106,7 @@ impl Comando {
             Comando::Hablante(7),
             Comando::Hablante(8),
             Comando::Hablante(9),
+            Comando::Hablante(0),
             Comando::PanelSubtitulos,
             Comando::PanelHablantes,
             Comando::PanelEstilos,
@@ -114,6 +118,7 @@ impl Comando {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seccion {
     Archivo,
+    Importar,
     Edicion,
     Ver,
     Exportar,
@@ -123,14 +128,13 @@ pub enum Seccion {
 
 pub fn seccion(comando: Comando) -> Seccion {
     match comando {
+        Comando::CargarSrt | Comando::CargarAss | Comando::ImportarAutosubs => Seccion::Importar,
         Comando::NuevoProyecto
+        | Comando::VolverAlInicio
         | Comando::AbrirProyecto
         | Comando::AbrirVideo
         | Comando::Guardar
-        | Comando::GuardarComo
-        | Comando::CargarSrt
-        | Comando::CargarAss
-        | Comando::ImportarAutosubs => Seccion::Archivo,
+        | Comando::GuardarComo => Seccion::Archivo,
         Comando::ExportarSrt | Comando::ExportarJson | Comando::ExportarAss => Seccion::Exportar,
         Comando::Estilos => Seccion::Estilos,
         Comando::PanelSubtitulos | Comando::PanelHablantes | Comando::PanelEstilos => Seccion::Ver,
@@ -337,7 +341,7 @@ impl MapaAtajos {
             Self::fila(Comando::VelocidadMas, Key::Equals, false, true, false),
             Self::fila(Comando::VelocidadMenos, Key::Minus, false, false, false),
         ];
-        for n in 1..=9 {
+        for n in 0..=9 {
             if let Some(tecla) = Key::from_name(&n.to_string()) {
                 filas.push(Self::fila(Comando::Hablante(n), tecla, false, false, false));
             }
@@ -502,6 +506,26 @@ mod tests {
     }
 
     #[test]
+    fn los_imports_tienen_su_propia_seccion() {
+        for comando in [
+            Comando::CargarSrt,
+            Comando::CargarAss,
+            Comando::ImportarAutosubs,
+        ] {
+            assert_eq!(seccion(comando), Seccion::Importar, "{comando:?}");
+        }
+        // Abrir y guardar siguen en Archivo: solo lo que lee subtítulos se movió.
+        assert_eq!(seccion(Comando::AbrirProyecto), Seccion::Archivo);
+    }
+
+    #[test]
+    fn volver_al_inicio_es_de_archivo_y_solo_del_editor() {
+        assert_eq!(seccion(Comando::VolverAlInicio), Seccion::Archivo);
+        assert!(!disponible_en_inicio(Comando::VolverAlInicio));
+        assert!(Comando::todas().contains(&Comando::VolverAlInicio));
+    }
+
+    #[test]
     fn ctrl_z_se_mapea_a_deshacer() {
         assert_eq!(
             desde_input(key("z"), mods(true, false, false)),
@@ -538,6 +562,10 @@ mod tests {
         assert_eq!(
             desde_input(key("7"), mods(false, false, false)),
             Some(Comando::Hablante(7))
+        );
+        assert_eq!(
+            desde_input(key("0"), mods(false, false, false)),
+            Some(Comando::Hablante(0))
         );
         assert_eq!(
             desde_input(key("s"), mods(false, false, false)),

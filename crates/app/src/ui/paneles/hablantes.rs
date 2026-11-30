@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use egui::{RichText, Stroke, Vec2};
 
-use crate::editor::MAX_HABLANTES;
 use crate::editor_app::{CampoHablante, EditorApp, MensajeEditor};
 use crate::textos::Textos;
 use crate::ui::kit::{self, Icono};
@@ -71,8 +70,7 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
     let conteos = contadores(ui, state);
 
     if ui
-        .add_enabled(
-            state.editor.proyecto().hablantes.len() < MAX_HABLANTES,
+        .add(
             egui::Button::new(
                 RichText::new(format!(
                     "{}  {}",
