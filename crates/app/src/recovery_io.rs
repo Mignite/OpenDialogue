@@ -176,8 +176,8 @@ mod tests {
 
     #[test]
     fn la_ruta_es_un_recovery_json() {
-        // Sin `APPDATA` (Linux) la ruta cae al temporal pero conserva el
-        // nombre: el test no puede asumir la carpeta de Windows.
+        // La carpeta depende del sistema (rutas::carpeta_config); el nombre
+        // es el contrato con el oráculo.
         let ruta = ruta();
         assert!(
             ruta.to_string_lossy().ends_with("recovery.json"),
