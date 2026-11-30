@@ -206,7 +206,7 @@ jobs:
           }
           $staging = Join-Path ([System.IO.Path]::GetTempPath()) 'rod-paquete\staging'
           $exe = Join-Path (Resolve-Path release-artifacts) "OpenDialogue-$ver-win-x64-setup.exe"
-          & $makensis "/DSTAGING=$staging" "/DOUTFILE=$exe" packaging/windows/instalar.nsi
+          & $makensis "/DSTAGING=$staging" "/DOUTFILE=$exe" "/DVERSION=$ver" packaging/windows/instalar.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis falló con $LASTEXITCODE" }
 
       - name: Compilar y empaquetar Flatpak (Linux)
