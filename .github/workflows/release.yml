@@ -89,12 +89,26 @@ jobs:
 
       - name: Compilar release
         run: cargo build --release -p rod-app
+        env:
+          # build.rs de rod-subs necesita ASS_DIR para saber de dónde copiar las DLLs.
+          ASS_DIR: ${{ env.ASS_DIR }}
 
       - name: Empaquetar ZIP y NSIS (libmpv LGPL)
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           New-Item -ItemType Directory -Path release-artifacts -Force | Out-Null
+
+          # Copiar DLLs de libass al target/release para que empaquetar.ps1 las encuentre.
+          # build.rs las copia en debug, pero en release con triplet personalizado
+          # puede que no lleguen si el profile no coincide exactamente.
+          if ($env:ASS_DIR) {
+            $assbin = Join-Path $env:ASS_DIR 'bin'
+            Get-ChildItem $assbin -Filter '*.dll' | ForEach-Object {
+              Copy-Item $_.FullName "target\release\$($_.Name)" -Force
+            }
+          }
+
           $zip = Join-Path (Resolve-Path release-artifacts) "OpenDialogue-$ver-win-x64.zip"
           pwsh packaging/windows/empaquetar.ps1 -ConservarStaging -Out $zip
 
