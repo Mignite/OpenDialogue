@@ -12,6 +12,10 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+      VCPKG_DEFAULT_TRIPLET: x64-windows-rel
+      VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/triplets
     steps:
       - uses: actions/checkout@v4
 
@@ -26,18 +30,26 @@ jobs:
       - name: Toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache vcpkg (Windows)
-        uses: actions/cache@v4
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
         with:
-          path: ${{ env.VCPKG_INSTALLATION_ROOT }}/installed
-          key: vcpkg-libass-x64-windows-v1
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgGitCommitId: 0a9c2fbb81bd5340c3bbc361af1212ad2bef3aa4
+          doNotCache: false
 
       - name: Dependencias de sistema (Windows)
         shell: pwsh
         run: |
-          if (-not (Test-Path "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\lib\ass.lib")) {
-            vcpkg install libass:x64-windows
-          }
+          $installRoot = Join-Path $env:GITHUB_WORKSPACE 'vcpkg_installed'
+          & "$env:GITHUB_WORKSPACE\vcpkg\vcpkg.exe" install `
+            "--x-install-root=$installRoot" `
+            '--x-buildtrees-root=C:\vb' `
+            "--triplet=$env:VCPKG_DEFAULT_TRIPLET"
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install falló con $LASTEXITCODE" }
+          $env:ASS_DIR = Join-Path $installRoot $env:VCPKG_DEFAULT_TRIPLET
+          "ASS_DIR=$env:ASS_DIR" >> $env:GITHUB_ENV
+          "$env:ASS_DIR\bin" >> $env:GITHUB_PATH
+
           $headers = @{ Authorization = "Bearer ${{ github.token }}"; 'User-Agent' = 'rod-ci' }
           $release = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
           $url = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1 -ExpandProperty browser_download_url
@@ -49,7 +61,6 @@ jobs:
           $dll = Get-ChildItem -Recurse "$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -Filter 'libmpv-2.dll' | Select-Object -First 1
           if (-not $dll) { throw 'libmpv-2.dll no aparece en el paquete descargado' }
           Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll" -Force
-          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
 
       - name: Compilar release
         run: cargo build --release -p rod-app

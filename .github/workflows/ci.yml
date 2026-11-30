@@ -59,7 +59,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\lib\ass.lib")) {
-            vcpkg install libass:x64-windows
+            vcpkg install --classic libass:x64-windows
           }
           # La DLL de mpv no se versiona (116 MB, SourceForge bloquea agentes).
           # El release de shinchiro en GitHub sí es descargable desde el CI.
