@@ -30,6 +30,28 @@ jobs:
       - name: Toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      # ── Cachés ────────────────────────────────────────────────────────────
+      - name: Cache Cargo (Windows)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: windows-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            windows-cargo-release-
+
+      - name: Cache MPV DLL (Windows)
+        id: cache-mpv
+        uses: actions/cache@v4
+        with:
+          path: third_party/mpv/libmpv-2.dll
+          # Cambia el sufijo -v1 para forzar una descarga nueva de mpv.
+          key: mpv-dll-x64-windows-v1
+      # ──────────────────────────────────────────────────────────────────────
+
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@v11
         with:
@@ -50,17 +72,20 @@ jobs:
           "ASS_DIR=$env:ASS_DIR" >> $env:GITHUB_ENV
           "$env:ASS_DIR\bin" >> $env:GITHUB_PATH
 
-          $headers = @{ Authorization = "Bearer ${{ github.token }}"; 'User-Agent' = 'rod-ci' }
-          $release = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
-          $url = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1 -ExpandProperty browser_download_url
-          if (-not $url) { throw 'no encuentro el paquete mpv-dev en GitHub' }
-          Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
-          $7z = (Get-Command 7z -ErrorAction SilentlyContinue).Source
-          if (-not $7z) { $7z = 'C:\Program Files\7-Zip\7z.exe' }
-          & $7z x mpv-dev.7z -o"$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -y | Out-Null
-          $dll = Get-ChildItem -Recurse "$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -Filter 'libmpv-2.dll' | Select-Object -First 1
-          if (-not $dll) { throw 'libmpv-2.dll no aparece en el paquete descargado' }
-          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll" -Force
+          # Solo descarga mpv si la caché no lo tenía ya.
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll")) {
+            $headers = @{ Authorization = "Bearer ${{ github.token }}"; 'User-Agent' = 'rod-ci' }
+            $release = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
+            $url = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1 -ExpandProperty browser_download_url
+            if (-not $url) { throw 'no encuentro el paquete mpv-dev en GitHub' }
+            Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
+            $7z = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+            if (-not $7z) { $7z = 'C:\Program Files\7-Zip\7z.exe' }
+            & $7z x mpv-dev.7z -o"$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -y | Out-Null
+            $dll = Get-ChildItem -Recurse "$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -Filter 'libmpv-2.dll' | Select-Object -First 1
+            if (-not $dll) { throw 'libmpv-2.dll no aparece en el paquete descargado' }
+            Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll" -Force
+          }
 
       - name: Compilar release
         run: cargo build --release -p rod-app
@@ -91,7 +116,7 @@ jobs:
 
   linux-flatpak:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -102,21 +127,47 @@ jobs:
           if [[ "$TAG" =~ ^v(.+)$ ]]; then VER="${BASH_REMATCH[1]}"; else VER="2.0.0"; fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
+      # ── Cachés ────────────────────────────────────────────────────────────
+      - name: Cache Flatpak SDK y runtime
+        id: cache-flatpak-sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/flatpak
+          # El SDK cambia pocas veces; versiona manualmente con el sufijo.
+          key: flatpak-sdk-freedesktop-24.08-v1
+
+      - name: Cache cargo-sources.json
+        id: cache-cargo-sources
+        uses: actions/cache@v4
+        with:
+          path: packaging/flatpak/cargo-sources.json
+          # Se regenera solo cuando cambia el lockfile.
+          key: flatpak-cargo-sources-${{ hashFiles('Cargo.lock') }}
+      # ──────────────────────────────────────────────────────────────────────
+
       - name: Instalar Flatpak y dependencias
         run: |
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder python3-aiohttp python3-tomlkit
           flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Instalar Flatpak SDK (si no estaba en caché)
+        if: steps.cache-flatpak-sdk.outputs.cache-hit != 'true'
+        run: |
           flatpak install -y --user flathub \
             org.freedesktop.Platform//24.08 \
             org.freedesktop.Sdk//24.08 \
             org.freedesktop.Sdk.Extension.rust-stable//24.08
 
-      - name: Generar fuentes Cargo offline y compilar Flatpak
+      - name: Generar cargo-sources.json (si Cargo.lock cambió)
+        if: steps.cache-cargo-sources.outputs.cache-hit != 'true'
         run: |
           curl -fsSL -o flatpak-cargo-generator.py \
             https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
           python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+
+      - name: Compilar y empaquetar Flatpak
+        run: |
           flatpak-builder --user --force-clean --repo=repo build-dir packaging/flatpak/com.migue.opendialogue.yml
           mkdir -p release-artifacts
           flatpak build-bundle repo "release-artifacts/OpenDialogue-${{ steps.ver.outputs.version }}-linux-x86_64.flatpak" com.migue.opendialogue

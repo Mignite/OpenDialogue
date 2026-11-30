@@ -25,6 +25,18 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
       - name: Dependencias de sistema (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -54,6 +66,16 @@ jobs:
           path: ${{ env.VCPKG_INSTALLATION_ROOT }}/installed
           key: vcpkg-libass-x64-windows-v1
 
+      - name: Cache MPV DLL (Windows)
+        if: runner.os == 'Windows'
+        id: cache-mpv
+        uses: actions/cache@v4
+        with:
+          path: third_party/mpv/libmpv-2.dll
+          # La clave no tiene hash de Cargo.lock porque mpv es independiente del código.
+          # Cambia el sufijo manualmente si necesitas forzar una descarga nueva.
+          key: mpv-dll-x64-windows-v1
+
       - name: Dependencias de sistema (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -63,17 +85,20 @@ jobs:
           }
           # La DLL de mpv no se versiona (116 MB, SourceForge bloquea agentes).
           # El release de shinchiro en GitHub sí es descargable desde el CI.
-          $headers = @{ Authorization = "Bearer ${{ github.token }}"; 'User-Agent' = 'rod-ci' }
-          $release = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
-          $url = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1 -ExpandProperty browser_download_url
-          if (-not $url) { throw 'no encuentro el paquete mpv-dev en GitHub' }
-          Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
-          $7z = (Get-Command 7z -ErrorAction SilentlyContinue).Source
-          if (-not $7z) { $7z = 'C:\Program Files\7-Zip\7z.exe' }
-          & $7z x mpv-dev.7z -o"$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -y | Out-Null
-          $dll = Get-ChildItem -Recurse "$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -Filter 'libmpv-2.dll' | Select-Object -First 1
-          if (-not $dll) { throw 'libmpv-2.dll no aparece en el paquete descargado' }
-          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll" -Force
+          # Solo se descarga si la caché no la tenía ya.
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll")) {
+            $headers = @{ Authorization = "Bearer ${{ github.token }}"; 'User-Agent' = 'rod-ci' }
+            $release = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
+            $url = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1 -ExpandProperty browser_download_url
+            if (-not $url) { throw 'no encuentro el paquete mpv-dev en GitHub' }
+            Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
+            $7z = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+            if (-not $7z) { $7z = 'C:\Program Files\7-Zip\7z.exe' }
+            & $7z x mpv-dev.7z -o"$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -y | Out-Null
+            $dll = Get-ChildItem -Recurse "$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -Filter 'libmpv-2.dll' | Select-Object -First 1
+            if (-not $dll) { throw 'libmpv-2.dll no aparece en el paquete descargado' }
+            Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll" -Force
+          }
 
           "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
           # Cargo 1.100 deja los binarios de test de un paquete con build script
