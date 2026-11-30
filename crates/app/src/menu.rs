@@ -35,6 +35,7 @@ const TODOS: &[Comando] = &[
     Comando::ExportarJson,
     Comando::ExportarAss,
     Comando::Ayuda,
+    Comando::AcercaDe,
 ];
 
 /// Los comandos por sección, en el orden del registro. Un solo sitio decide
@@ -57,6 +58,15 @@ fn nombre_seccion(seccion: Seccion, textos: &Textos) -> &'static str {
         Seccion::Estilos => textos.seccion_estilos,
         Seccion::Ayuda => textos.seccion_ayuda,
     }
+}
+
+/// Separador antes de cada grupo lógico, no entre todas las filas: los menús
+/// con un solo grupo no llevan líneas sueltas.
+fn separar_antes(comando: Comando) -> bool {
+    matches!(
+        comando,
+        Comando::AbrirVideo | Comando::Guardar | Comando::Dividir | Comando::Ajustes
+    )
 }
 
 /// Ancho de una cadena con la fuente dada, para alinear columnas sin estimar.
@@ -128,51 +138,48 @@ pub fn mostrar(
                     ui.set_max_width(ancho_menu);
 
                     // Hover y active de cada entrada, con el atajo en una
-                    // segunda columna alineada a la derecha.
+                    // segunda columna de ancho fijo, alineada a la derecha.
                     ui.scope(|ui| {
                         ui.visuals_mut().widgets.hovered.bg_fill = tema::CONTROL;
                         ui.visuals_mut().widgets.active.bg_fill = tema::ELEVADO;
-                        egui::Grid::new(nombre)
-                            .num_columns(2)
-                            .spacing(egui::vec2(tema::ESP_12, tema::ESP_2))
-                            .show(ui, |ui| {
-                                for comando in comandos {
-                                    let habilitado =
-                                        !en_inicio || comandos::disponible_en_inicio(comando);
-                                    let etiqueta = egui::RichText::new(tema::acortar(
-                                        textos.comando(comando),
-                                        22,
-                                    ))
-                                    .font(tema::fuente(Estilo::Base));
-                                    let respuesta = ui.add_enabled(
-                                        habilitado,
-                                        egui::Button::new(etiqueta).min_size(egui::vec2(
-                                            ancho_etiqueta,
-                                            tema::ALTO_CONTROL,
-                                        )),
-                                    );
-                                    if respuesta.has_focus() {
-                                        kit::anillo_foco(ui, &respuesta);
-                                    }
-                                    if respuesta.clicked() {
-                                        elegido = Some(comando);
-                                        ui.close();
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if let Some(atajo) = atajos.atajo(comando) {
-                                                ui.label(
-                                                    egui::RichText::new(atajo.to_string())
-                                                        .font(tema::fuente(Estilo::Mono))
-                                                        .color(tema::TEXTO_2),
-                                                );
-                                            }
-                                        },
-                                    );
-                                    ui.end_row();
+                        for comando in comandos {
+                            if separar_antes(comando) {
+                                ui.separator();
+                            }
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = tema::ESP_12;
+                                let habilitado =
+                                    !en_inicio || comandos::disponible_en_inicio(comando);
+                                let etiqueta =
+                                    egui::RichText::new(tema::acortar(textos.comando(comando), 22))
+                                        .font(tema::fuente(Estilo::Base));
+                                let respuesta = ui.add_enabled(
+                                    habilitado,
+                                    egui::Button::new(etiqueta)
+                                        .min_size(egui::vec2(ancho_etiqueta, tema::ALTO_CONTROL)),
+                                );
+                                if respuesta.has_focus() {
+                                    kit::anillo_foco(ui, &respuesta);
                                 }
+                                if respuesta.clicked() {
+                                    elegido = Some(comando);
+                                    ui.close();
+                                }
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(ancho_atajo, tema::ALTO_CONTROL),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(atajo) = atajos.atajo(comando) {
+                                            ui.label(
+                                                egui::RichText::new(atajo.to_string())
+                                                    .font(tema::fuente(Estilo::Mono))
+                                                    .color(tema::TEXTO_2),
+                                            );
+                                        }
+                                    },
+                                );
                             });
+                        }
                     });
                 });
             });
@@ -235,10 +242,25 @@ mod tests {
             .copied()
             .filter(|comando| comandos::disponible_en_inicio(*comando))
             .collect();
-        assert_eq!(habilitadas.len(), 5);
+        assert_eq!(habilitadas.len(), 6);
         assert!(habilitadas.contains(&Comando::Ajustes));
         assert!(habilitadas.contains(&Comando::AbrirProyecto));
+        assert!(habilitadas.contains(&Comando::AcercaDe));
         assert!(comandos_de(Seccion::Archivo).contains(&Comando::NuevoProyecto));
         assert!(comandos_de(Seccion::Archivo).contains(&Comando::VolverAlInicio));
+    }
+
+    #[test]
+    fn los_grupos_de_archivo_y_edicion_tienen_separador() {
+        for comando in [
+            Comando::AbrirVideo,
+            Comando::Guardar,
+            Comando::Dividir,
+            Comando::Ajustes,
+        ] {
+            assert!(separar_antes(comando), "{comando:?}");
+        }
+        assert!(!separar_antes(Comando::NuevoProyecto));
+        assert!(!separar_antes(Comando::Ayuda));
     }
 }

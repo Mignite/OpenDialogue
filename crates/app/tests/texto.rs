@@ -112,6 +112,46 @@ fn esc_revierte_y_devuelve_foco_a_timeline() {
 }
 
 #[test]
+fn punto_del_chip_usa_el_color_de_identidad_no_el_hex_del_proyecto() {
+    let mut proyecto = rod_core::Proyecto::nuevo(VIDEO);
+    proyecto.hablantes.push(rod_core::Hablante {
+        id: "h1".into(),
+        nombre: "Ana".into(),
+        tecla: "1".into(),
+        color: String::new(), // color viejo: blanco, no identidad
+        preset_id: None,
+    });
+    proyecto.captions.push(rod_core::Caption {
+        id: "cap-1".into(),
+        inicio: 1.0,
+        fin: 2.0,
+        texto: "uno".into(),
+        hablante_id: Some("h1".into()),
+    });
+    let mut app = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
+        .expect("abre el clip de prueba");
+    rod_app::editor_app::update(&mut app, MensajeEditor::Seleccionar("cap-1".into()));
+    let esperado = tema::color(rod_core::color_identidad(&app.proyecto().hablantes[0], 0));
+
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let _ = rod_app::ui::texto::mostrar(ui, editor, &ES);
+            },
+            app,
+        );
+    h.run();
+    assert!(
+        h.output().shapes.iter().any(|recorte| matches!(
+            &recorte.shape,
+            egui::Shape::Circle(circulo) if circulo.fill == esperado
+        )),
+        "el punto del chip debe usar el color de la barra de identidad"
+    );
+}
+
+#[test]
 fn campo_crece_a_tres_lineas_y_empuja_timeline() {
     let mut app = editor();
     app.texto.lineas = 3;

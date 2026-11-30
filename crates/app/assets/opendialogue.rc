@@ -1,0 +1,3 @@
+// Recurso de icono del ejecutable de Windows: el .ico multi-resolución se
+// enlaza desde build.rs con el rc.exe del Windows SDK ya instalado.
+1 ICON "opendialogue.ico"

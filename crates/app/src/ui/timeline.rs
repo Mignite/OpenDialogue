@@ -4,9 +4,9 @@
 
 use std::collections::HashSet;
 
-use egui::{Color32, Ui, Vec2};
+use egui::{Color32, FontId, RichText, Ui, Vec2};
 
-use crate::comandos::Comando;
+use crate::comandos::{Comando, MapaAtajos};
 use crate::editor_app::{EditorApp, MensajeEditor};
 use crate::textos::Textos;
 use crate::timeline::{self, ALTO_CARRIL, ALTO_REGLA, Mensaje, Vista};
@@ -27,26 +27,89 @@ pub fn slider_desde_zoom(escala: f64) -> f32 {
         / (Vista::ESCALA_MAXIMA / Vista::ESCALA_MINIMA).ln()) as f32
 }
 
-/// Botón compacto de la barra de herramientas, con tooltip y foco de 2 px.
-fn boton_toolbar(ui: &mut Ui, texto: &str, activo: bool) -> egui::Response {
-    let color = if activo { tema::ACENTO } else { tema::TEXTO_2 };
-    kit::pill(ui, texto, color).on_hover_ui(|ui| {
+/// Atajo real del registro de comandos; los controles sin comando (tamaño de
+/// pista, encajar, filtro, seguimiento, panel y zoom) no fingen uno.
+fn atajo_de(atajos: &MapaAtajos, comando: Option<Comando>, textos: &Textos) -> String {
+    comando
+        .and_then(|comando| atajos.atajo(comando))
+        .map(|atajo| atajo.to_string())
+        .unwrap_or_else(|| textos.sin_atajo.to_owned())
+}
+
+/// Divisor vertical de un píxel entre grupos de la cabecera.
+fn divisor_vertical(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(tema::GROSOR_BORDE, tema::ALTO_CHIP),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::ZERO, tema::BORDE);
+}
+
+/// Botón de la cabecera: la misma caja para iconos y texto, 24 px de alto y
+/// relleno de acento al 20 % cuando está activo. El atajo va siempre en mono.
+fn boton_toolbar(
+    ui: &mut Ui,
+    contenido: &str,
+    icono: bool,
+    tooltip: &str,
+    atajo: &str,
+    activo: bool,
+) -> egui::Response {
+    let fuente = if icono {
+        FontId::proportional(tema::TAMANO_ICONO)
+    } else {
+        tema::fuente(Estilo::Pequeno)
+    };
+    let respuesta = ui.add(
+        egui::Button::new(RichText::new(contenido).font(fuente).color(if activo {
+            tema::TEXTO
+        } else {
+            tema::TEXTO_2
+        }))
+        .fill(if activo {
+            tema::mezclar(tema::CONTROL, tema::ACENTO, 0.2)
+        } else {
+            Color32::TRANSPARENT
+        })
+        .stroke(egui::Stroke::NONE)
+        .corner_radius(tema::radio_control())
+        .min_size(Vec2::new(tema::ANCHO_BOTON_28, tema::ALTO_CHIP)),
+    );
+    if respuesta.has_focus() {
+        kit::anillo_foco(ui, &respuesta);
+    }
+    respuesta.on_hover_ui(move |ui| {
         ui.label(
-            egui::RichText::new(texto)
+            RichText::new(tooltip)
                 .font(tema::fuente(Estilo::Base))
                 .color(tema::TEXTO),
+        );
+        ui.label(
+            RichText::new(atajo)
+                .font(tema::fuente(Estilo::Mono))
+                .color(tema::TEXTO_3),
         );
     })
 }
 
-/// Barra de herramientas de 32 px: etiqueta a la izquierda y acciones a la
-/// derecha. Ratón, menú contextual y atajos emiten los mismos comandos.
+/// Qué borde del área de pistas tiene captiones fuera de vista:
+/// (ocultas arriba, ocultas abajo).
+pub fn pistas_ocultas_en_bordes(scroll: f32, max_scroll: f32) -> (bool, bool) {
+    (scroll > 0.5, max_scroll > 0.5 && scroll < max_scroll - 0.5)
+}
+
+/// Barra de herramientas de 32 px: tamaño | ajuste y filtro | edición |
+/// vista | zoom. Ratón, menú contextual y atajos emiten los mismos comandos.
 pub fn toolbar(
     ui: &mut Ui,
     state: &mut EditorApp,
     textos: &Textos,
     medidas: &mut MedidasEditor,
 ) -> Vec<MensajeEditor> {
+    // `editor::show` todavía no pasa el mapa configurable; mientras tanto el
+    // registro por defecto es la fuente de los atajos que se muestran.
+    let atajos = MapaAtajos::por_defecto();
     let mut mensajes = Vec::new();
     ui.allocate_ui_with_layout(
         Vec2::new(ui.available_width(), tema::ALTO_TOOLBAR_TIMELINE),
@@ -54,103 +117,155 @@ pub fn toolbar(
         |ui| {
             ui.spacing_mut().item_spacing.x = tema::ESP_4;
             tema::etiqueta(ui, textos.timeline.to_uppercase());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // El inspector se puede cerrar y reabrir desde aquí: el panel
-                // derecho desaparece sin perder la pestaña seleccionada.
-                if kit::icon_button(
+            ui.add_space(tema::ESP_8);
+
+            // Tamaño de pista.
+            for (altura, etiqueta) in [
+                (AlturaPista::Pequeña, "S"),
+                (AlturaPista::Mediana, "M"),
+                (AlturaPista::Grande, "L"),
+            ] {
+                if boton_toolbar(
                     ui,
-                    Icono::Ojo,
-                    medidas.panel_visible,
-                    textos.seccion_ver,
-                    None,
+                    etiqueta,
+                    false,
+                    etiqueta,
+                    textos.sin_atajo,
+                    medidas.altura_pista == altura,
                 )
                 .clicked()
                 {
-                    medidas.panel_visible = !medidas.panel_visible;
+                    medidas.altura_pista = altura;
                 }
+            }
+            divisor_vertical(ui);
 
+            // Ajuste y filtro.
+            // El ancho publicado por la timeline es el del frame anterior;
+            // antes de la primera medida se usa el ancho disponible.
+            let ancho = if state.ancho_timeline > 0.0 {
+                state.ancho_timeline
+            } else {
+                ui.available_width() - medidas.ancho_gutter - tema::ANCHO_SCROLLBAR
+            };
+            if boton_toolbar(
+                ui,
+                textos.fit_all,
+                false,
+                textos.fit_all,
+                textos.sin_atajo,
+                false,
+            )
+            .clicked()
+            {
+                state.vista = state.vista.encajar(state.duration, ancho);
+                state.scroll_pistas = 0.0;
+            }
+            if boton_toolbar(
+                ui,
+                textos.hide_empty_tracks,
+                false,
+                textos.hide_empty_tracks,
+                textos.sin_atajo,
+                medidas.ocultar_vacios,
+            )
+            .clicked()
+            {
+                medidas.ocultar_vacios = !medidas.ocultar_vacios;
+                state.scroll_pistas = 0.0;
+            }
+            let atajo_snap = atajo_de(&atajos, Some(Comando::AlternarSnap), textos);
+            if boton_toolbar(
+                ui,
+                kit::glifo(Icono::Iman),
+                true,
+                textos.comando(Comando::AlternarSnap),
+                &atajo_snap,
+                state.snap,
+            )
+            .clicked()
+            {
+                mensajes.push(MensajeEditor::Comando(Comando::AlternarSnap));
+            }
+            divisor_vertical(ui);
+
+            // Edición.
+            for (comando, icono) in [
+                (Comando::Eliminar, Icono::Papelera),
+                (Comando::Dividir, Icono::Dividir),
+                (Comando::Unir, Icono::Unir),
+            ] {
+                let atajo = atajo_de(&atajos, Some(comando), textos);
+                if boton_toolbar(
+                    ui,
+                    kit::glifo(icono),
+                    true,
+                    textos.comando(comando),
+                    &atajo,
+                    false,
+                )
+                .clicked()
+                {
+                    mensajes.push(MensajeEditor::Comando(comando));
+                }
+            }
+            divisor_vertical(ui);
+
+            // Vista. El ojo muestra/oculta el inspector derecho; no hay un
+            // `Comando` registrado para él, así que no lleva atajo fingido.
+            if boton_toolbar(
+                ui,
+                kit::glifo(Icono::Objetivo),
+                true,
+                textos.seguir,
+                textos.sin_atajo,
+                state.seguir,
+            )
+            .clicked()
+            {
+                mensajes.push(MensajeEditor::Seguir);
+            }
+            if boton_toolbar(
+                ui,
+                kit::glifo(Icono::Ojo),
+                true,
+                textos.seccion_ver,
+                textos.sin_atajo,
+                medidas.panel_visible,
+            )
+            .clicked()
+            {
+                medidas.panel_visible = !medidas.panel_visible;
+            }
+            divisor_vertical(ui);
+
+            // Zoom pegado al borde derecho.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut zoom = slider_desde_zoom(state.vista.escala);
-                let slider = ui.add(
+                let slider = ui.add_sized(
+                    Vec2::new(tema::ANCHO_SLIDER_ZOOM, tema::ALTO_CHIP),
                     egui::Slider::new(&mut zoom, 0.0..=100.0)
                         .show_value(false)
                         .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.5 }),
                 );
-                if slider.has_focus() {
-                    kit::anillo_foco(ui, &slider);
-                }
                 let nueva = zoom_desde_slider(zoom);
                 if (nueva - state.vista.escala).abs() > 1e-9 {
                     mensajes.push(MensajeEditor::Zoom(state.vista.escala / nueva));
                 }
-                if kit::icon_button(ui, Icono::Objetivo, state.seguir, textos.seguir, None)
-                    .clicked()
-                {
-                    mensajes.push(MensajeEditor::Seguir);
-                }
-                if kit::icon_button(
-                    ui,
-                    Icono::Iman,
-                    state.snap,
-                    textos.comando(Comando::AlternarSnap),
-                    None,
-                )
-                .clicked()
-                {
-                    mensajes.push(MensajeEditor::Comando(Comando::AlternarSnap));
-                }
-                if kit::icon_button(ui, Icono::Unir, false, textos.comando(Comando::Unir), None)
-                    .clicked()
-                {
-                    mensajes.push(MensajeEditor::Comando(Comando::Unir));
-                }
-                if kit::icon_button(
-                    ui,
-                    Icono::Dividir,
-                    false,
-                    textos.comando(Comando::Dividir),
-                    None,
-                )
-                .clicked()
-                {
-                    mensajes.push(MensajeEditor::Comando(Comando::Dividir));
-                }
-                if kit::icon_button(
-                    ui,
-                    Icono::Papelera,
-                    false,
-                    textos.comando(Comando::Eliminar),
-                    None,
-                )
-                .clicked()
-                {
-                    mensajes.push(MensajeEditor::Comando(Comando::Eliminar));
-                }
-
-                // El ancho publicado por la timeline es el del frame anterior;
-                // antes de la primera medida se usa el ancho disponible.
-                let ancho = if state.ancho_timeline > 0.0 {
-                    state.ancho_timeline
-                } else {
-                    ui.available_width() - medidas.ancho_gutter - tema::ANCHO_SCROLLBAR
-                };
-                if boton_toolbar(ui, textos.fit_all, false).clicked() {
-                    state.vista = state.vista.encajar(state.duration, ancho);
-                    state.scroll_pistas = 0.0;
-                }
-                if boton_toolbar(ui, textos.hide_empty_tracks, medidas.ocultar_vacios).clicked() {
-                    medidas.ocultar_vacios = !medidas.ocultar_vacios;
-                    state.scroll_pistas = 0.0;
-                }
-                // El layout es right_to_left: se inserta al revés para que en
-                // pantalla queden S, M, L de izquierda a derecha.
-                for (altura, etiqueta) in [
-                    (AlturaPista::Grande, "L"),
-                    (AlturaPista::Mediana, "M"),
-                    (AlturaPista::Pequeña, "S"),
-                ] {
-                    if boton_toolbar(ui, etiqueta, medidas.altura_pista == altura).clicked() {
-                        medidas.altura_pista = altura;
-                    }
+                let respuesta = slider.on_hover_ui(|ui| {
+                    ui.label(
+                        RichText::new("Zoom")
+                            .font(tema::fuente(Estilo::Base))
+                            .color(tema::TEXTO),
+                    );
+                    ui.label(
+                        RichText::new(textos.sin_atajo)
+                            .font(tema::fuente(Estilo::Mono))
+                            .color(tema::TEXTO_3),
+                    );
+                });
+                if respuesta.has_focus() {
+                    kit::anillo_foco(ui, &respuesta);
                 }
             });
         },
@@ -521,7 +636,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         tema::TEXTO_3,
     );
 
-    // Carriles: fondo alterno, nombre y chevron de colapso.
+    // Carriles: fondo alterno, nombre y chevron de colapso. El ancho de una
+    // cifra fija el cupo de caracteres del nombre con ellipsis.
+    let ancho_caracter = ui.fonts_mut(|f| f.glyph_width(&tema::fuente(Estilo::Pequeno), '0'));
     let mut clique_chevron = false;
     for indice in 0..filas.len() {
         let y = y_de_fila(&filas, indice, y_audio, scroll);
@@ -549,43 +666,55 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
         );
         let centro = y + fila.alto / 2.0;
+        // Chevron de 12 px, 4 px de hueco y punto de 10 px: ya no se tocan.
+        let chevron_ancho = tema::TAMANO_ICONO - tema::ESP_4;
+        let chevron_izq = gutter.min.x + tema::ESP_4;
+        let chevron_centro = egui::pos2(chevron_izq + chevron_ancho / 2.0, centro);
+        let punto_x = chevron_izq + chevron_ancho + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR / 2.0;
         painter.circle_filled(
-            gutter.min + egui::vec2(tema::ESP_16, centro - rect.min.y),
-            tema::GROSOR_SPLITTER,
+            egui::pos2(punto_x, centro),
+            tema::TAMANO_PUNTO_COLOR / 2.0,
             fila.color,
         );
-        painter.text(
-            gutter.min + egui::vec2(tema::ESP_24, centro - rect.min.y),
-            egui::Align2::LEFT_CENTER,
-            tema::acortar(&fila.nombre, 12),
-            tema::fuente(Estilo::Pequeno),
-            tema::TEXTO_2,
-        );
 
-        let angulo = egui::pos2(gutter.min.x + tema::ESP_8, centro);
+        let nombre_izq =
+            chevron_izq + chevron_ancho + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR + tema::ESP_4;
+        if nombre_izq + ancho_caracter <= gutter.max.x {
+            let disponible = gutter.max.x - nombre_izq - tema::ESP_4;
+            let max = (disponible / ancho_caracter).floor().max(3.0) as usize;
+            painter.text(
+                egui::pos2(nombre_izq, centro),
+                egui::Align2::LEFT_CENTER,
+                tema::acortar(&fila.nombre, max),
+                tema::fuente(Estilo::Pequeno),
+                tema::TEXTO_2,
+            );
+        }
+
+        let brazo = chevron_ancho / 4.0;
         let (punta, base) = if config.pistas_colapsadas.contains(&fila.id) {
             (
-                egui::pos2(angulo.x - tema::ESP_2, angulo.y - tema::ESP_4),
+                egui::pos2(chevron_centro.x + brazo, centro),
                 [
-                    egui::pos2(angulo.x - tema::ESP_2, angulo.y + tema::ESP_4),
-                    egui::pos2(angulo.x + tema::ESP_4, angulo.y),
+                    egui::pos2(chevron_centro.x - brazo, centro - brazo),
+                    egui::pos2(chevron_centro.x - brazo, centro + brazo),
                 ],
             )
         } else {
             (
-                egui::pos2(angulo.x - tema::ESP_4, angulo.y - tema::ESP_2),
+                egui::pos2(chevron_centro.x, centro + brazo),
                 [
-                    egui::pos2(angulo.x + tema::ESP_4, angulo.y - tema::ESP_2),
-                    egui::pos2(angulo.x, angulo.y + tema::ESP_4),
+                    egui::pos2(chevron_centro.x - brazo, centro - brazo),
+                    egui::pos2(chevron_centro.x + brazo, centro - brazo),
                 ],
             )
         };
         painter.add(egui::Shape::convex_polygon(
             vec![punta, base[0], base[1]],
-            tema::TEXTO_2,
+            tema::TEXTO_3,
             egui::Stroke::NONE,
         ));
-        let zona = egui::Rect::from_center_size(angulo, egui::Vec2::splat(tema::ESP_16));
+        let zona = egui::Rect::from_center_size(chevron_centro, egui::Vec2::splat(tema::ESP_16));
         let chevron = ui.interact(
             zona,
             egui::Id::new(("chevron-pista", fila.id.clone())),
@@ -738,6 +867,40 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         respuesta.context_menu(|ui| {
             menu_contexto(ui, &id, &mut mensajes, textos);
         });
+    }
+
+    // Pistas cortadas por arriba o abajo: franja de 12 px que se desvanece
+    // hacia el interior para que se vea que queda recorrido de scroll.
+    let (ocultas_arriba, ocultas_abajo) = pistas_ocultas_en_bordes(scroll, max_scroll);
+    if ocultas_arriba || ocultas_abajo {
+        let paso = tema::GROSOR_BORDE;
+        let bandas = (tema::ESP_12 / paso).round() as i32;
+        for banda in 0..bandas {
+            let t = 1.0 - banda as f32 / bandas as f32;
+            let color = tema::mezclar(tema::FONDO, tema::BORDE_CONTROL, t);
+            if ocultas_arriba {
+                let y = y_scroll + banda as f32 * paso;
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(rect.min.x, y),
+                        egui::pos2(rect.max.x, y + paso),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    color,
+                );
+            }
+            if ocultas_abajo {
+                let y = rect.max.y - (banda + 1) as f32 * paso;
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(rect.min.x, y),
+                        egui::pos2(rect.max.x, y + paso),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    color,
+                );
+            }
+        }
     }
 
     // Playhead con tirador y, si el tiempo salió del área, marcador de borde.

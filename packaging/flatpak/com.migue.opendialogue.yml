@@ -1,0 +1,62 @@
+app-id: com.migue.opendialogue
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: rod-app
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=home
+
+modules:
+  - name: libass
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.3/libass-0.17.3.tar.xz
+        sha256: eae425da50f0015c21f7b3a9c7262a910f0218af469e22e2931462fed3c50959
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+      - -Dtests=false
+    sources:
+      - type: archive
+        url: https://code.videolan.org/videolan/libplacebo/-/archive/v7.349.0/libplacebo-v7.349.0.tar.gz
+        sha256: 79120e685a1836344b51b13b6a5661622486a84e4d4a35f6c8d01679a20fbc86
+
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dtests=false
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.39.0.tar.gz
+        sha256: 74d747e77dcb903647ee669155e4d738c8d09e43987d27f929352664c0b80100
+
+  - name: opendialogue
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/opendialogue/cargo
+    build-commands:
+      - cargo build --release --offline -p rod-app
+      - install -Dm755 target/release/rod-app /app/bin/rod-app
+      - install -Dm644 packaging/flatpak/com.migue.opendialogue.desktop /app/share/applications/com.migue.opendialogue.desktop
+      - install -Dm644 packaging/flatpak/com.migue.opendialogue.metainfo.xml /app/share/metainfo/com.migue.opendialogue.metainfo.xml
+      - install -Dm644 crates/app/assets/opendialogue-logo.svg /app/share/icons/hicolor/scalable/apps/com.migue.opendialogue.svg
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json

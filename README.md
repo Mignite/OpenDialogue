@@ -10,11 +10,10 @@ Editor visual de subtítulos multihablante y compañero de
 a cada hablante un color en su carril de la timeline y exporta SRT limpio, ASS
 estilizado o JSON.
 
-**Esta rama es la rewrite 100 % Rust.** No hay WebView, React ni Tauri: la
+**OpenDialogue 2.0 es una reescritura nativa en Rust.** No hay WebView, React ni Tauri: la
 interfaz es egui/eframe nativa, el video se decodifica con libmpv y los
-subtítulos se rasterizan con libass. El nombre `RustyDialogue` se usó como
-distintivo del experimento; el nombre oficial del producto sigue siendo
-**OpenDialogue**.
+subtítulos se rasterizan con libass. El nombre `RustyDialogue` se usó durante el
+desarrollo de la reescritura; el nombre oficial del producto es **OpenDialogue**.
 
 ## Características
 

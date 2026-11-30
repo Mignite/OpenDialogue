@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=OpenDialogue
+Comment=Visual multi-speaker subtitle editor
+Comment[es]=Editor visual de subtítulos multihablante
+Exec=rod-app %F
+Icon=com.migue.opendialogue
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;AudioVideoEditing;
+StartupWMClass=com.migue.opendialogue

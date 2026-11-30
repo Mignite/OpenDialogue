@@ -501,6 +501,71 @@ fn enfocar_el_texto_no_mueve_el_playhead() {
 }
 
 #[test]
+fn degradado_solo_cuando_hay_pistas_fuera_de_vista() {
+    use rod_app::ui::timeline::pistas_ocultas_en_bordes;
+
+    assert_eq!(pistas_ocultas_en_bordes(0.0, 0.0), (false, false));
+    assert_eq!(pistas_ocultas_en_bordes(0.0, 3.0), (false, true));
+    assert_eq!(pistas_ocultas_en_bordes(1.5, 3.0), (true, true));
+    assert_eq!(pistas_ocultas_en_bordes(3.0, 3.0), (true, false));
+}
+
+#[test]
+fn cabecera_de_la_timeline_uso_botones_de_24px_y_cuatro_divisores() {
+    use egui_kittest::kittest::Queryable;
+    use rod_app::editor_app::EditorApp;
+    use rod_app::textos::ES;
+    use rod_app::ui::editor::MedidasEditor;
+    use rod_app::ui::tema;
+
+    let video = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/clip-15s-2audio.mp4"
+    );
+    let editor = EditorApp::desde_proyecto_en(
+        rod_core::Proyecto::nuevo(video),
+        None,
+        0.0,
+        &std::env::temp_dir(),
+    )
+    .expect("abre el clip de prueba");
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1200.0, 32.0))
+        .build_ui_state(
+            |ui, estado: &mut (EditorApp, MedidasEditor)| {
+                let _ = rod_app::ui::timeline::toolbar(ui, &mut estado.0, &ES, &mut estado.1);
+            },
+            (editor, MedidasEditor::default()),
+        );
+    h.run();
+
+    let botones: Vec<_> = h.query_all_by_role(egui::accesskit::Role::Button).collect();
+    assert_eq!(botones.len(), 11, "tamaño, ajuste, edición y vista");
+    for boton in botones {
+        assert!(
+            (boton.rect().height() - tema::ALTO_CHIP).abs() < 1.0,
+            "botón a {:?}, esperado {} px",
+            boton.rect(),
+            tema::ALTO_CHIP
+        );
+    }
+    let divisores = h
+        .output()
+        .shapes
+        .iter()
+        .filter(|forma| {
+            let egui::Shape::Rect(rect) = &forma.shape else {
+                return false;
+            };
+            (rect.rect.width() - tema::GROSOR_BORDE).abs() < 0.01
+                && (rect.rect.height() - tema::ALTO_CHIP).abs() < 0.01
+                && rect.fill == tema::BORDE
+        })
+        .count();
+    assert_eq!(divisores, 4, "tamaño | ajuste | edición | vista | zoom");
+}
+
+#[test]
 fn tope_respeta_la_ventana_y_el_suelo() {
     assert_eq!(rod_app::ui::editor::alto_maximo_timeline(900.0), 630.0);
     assert_eq!(rod_app::ui::editor::alto_maximo_timeline(200.0), 160.0);

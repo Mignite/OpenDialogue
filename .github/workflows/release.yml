@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versión del tag
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -match '^v(.+)$') { $ver = $Matches[1] } else { $ver = '2.0.0' }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache vcpkg (Windows)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_INSTALLATION_ROOT }}/installed
+          key: vcpkg-libass-x64-windows-v1
+
+      - name: Dependencias de sistema (Windows)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\lib\ass.lib")) {
+            vcpkg install libass:x64-windows
+          }
+          $headers = @{ Authorization = "Bearer ${{ github.token }}"; 'User-Agent' = 'rod-ci' }
+          $release = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
+          $url = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1 -ExpandProperty browser_download_url
+          if (-not $url) { throw 'no encuentro el paquete mpv-dev en GitHub' }
+          Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
+          $7z = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $7z) { $7z = 'C:\Program Files\7-Zip\7z.exe' }
+          & $7z x mpv-dev.7z -o"$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -y | Out-Null
+          $dll = Get-ChildItem -Recurse "$env:GITHUB_WORKSPACE\third_party\mpv\descarga" -Filter 'libmpv-2.dll' | Select-Object -First 1
+          if (-not $dll) { throw 'libmpv-2.dll no aparece en el paquete descargado' }
+          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll" -Force
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+
+      - name: Compilar release
+        run: cargo build --release -p rod-app
+
+      - name: Empaquetar ZIP y NSIS (libmpv LGPL)
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Path release-artifacts -Force | Out-Null
+          $zip = Join-Path (Resolve-Path release-artifacts) "OpenDialogue-$ver-win-x64.zip"
+          pwsh packaging/windows/empaquetar.ps1 -ConservarStaging -Out $zip
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          $staging = Join-Path ([System.IO.Path]::GetTempPath()) 'rod-paquete\staging'
+          $exe = Join-Path (Resolve-Path release-artifacts) "OpenDialogue-$ver-win-x64-setup.exe"
+          & $makensis "/DSTAGING=$staging" "/DOUTFILE=$exe" packaging/windows/instalar.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis falló con $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: release-artifacts/*
+
+  linux-flatpak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versión del tag
+        id: ver
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ "$TAG" =~ ^v(.+)$ ]]; then VER="${BASH_REMATCH[1]}"; else VER="2.0.0"; fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Instalar Flatpak y dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder python3-aiohttp python3-tomlkit
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --user flathub \
+            org.freedesktop.Platform//24.08 \
+            org.freedesktop.Sdk//24.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//24.08
+
+      - name: Generar fuentes Cargo offline y compilar Flatpak
+        run: |
+          curl -fsSL -o flatpak-cargo-generator.py \
+            https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
+          python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+          flatpak-builder --user --force-clean --repo=repo build-dir packaging/flatpak/com.migue.opendialogue.yml
+          mkdir -p release-artifacts
+          flatpak build-bundle repo "release-artifacts/OpenDialogue-${{ steps.ver.outputs.version }}-linux-x86_64.flatpak" com.migue.opendialogue
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-artifact
+          path: release-artifacts/*.flatpak
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux-flatpak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publicar GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

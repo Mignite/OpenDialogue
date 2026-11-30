@@ -1,8 +1,12 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use egui::Key;
 use egui_kittest::kittest::Queryable;
 use rod_app::comandos::Comando;
 use rod_app::editor_app::{EditorApp, MensajeEditor};
 use rod_app::textos::ES;
+use rod_app::ui::kit::{self, Icono};
 
 fn editor() -> EditorApp {
     let video = concat!(
@@ -22,9 +26,10 @@ fn editor() -> EditorApp {
 }
 
 #[test]
-fn lapiz_en_fila_enfoca_la_barra_y_escape_no_cambia_el_texto() {
+fn doble_clic_en_la_fila_enfoca_la_barra_y_escape_no_cambia_el_texto() {
     let mut h = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
+        .with_step_dt(0.01)
         .build_ui_state(
             |ui, editor: &mut EditorApp| {
                 for mensaje in rod_app::ui::paneles::subtitulos::mostrar(ui, editor, &ES) {
@@ -40,7 +45,20 @@ fn lapiz_en_fila_enfoca_la_barra_y_escape_no_cambia_el_texto() {
             editor(),
         );
     h.run();
-    h.get_by_label(rod_app::ui::kit::glifo(rod_app::ui::kit::Icono::Editar))
+
+    // El lápiz se retiró: doble clic y Enter cubren la edición.
+    assert!(
+        h.query_all_by_label(kit::glifo(Icono::Editar))
+            .next()
+            .is_none()
+    );
+    // Timecode compacto, compartido con el transporte; sin horas en 15 s.
+    h.get_by_label("00:01.00 → 00:02.00 · 1.00 s");
+
+    h.get_by_role_and_label(egui::accesskit::Role::Label, "texto original")
+        .click();
+    h.step();
+    h.get_by_role_and_label(egui::accesskit::Role::Label, "texto original")
         .click();
     h.run();
     assert!(h.state().texto.foco);
@@ -49,4 +67,35 @@ fn lapiz_en_fila_enfoca_la_barra_y_escape_no_cambia_el_texto() {
     h.run();
     assert_eq!(h.state().proyecto().captions[0].texto, "texto original");
     assert!(!h.state().texto.foco);
+}
+
+#[test]
+fn papelera_solo_se_dibuja_en_hover_o_seleccion_y_publica_el_borrado() {
+    let mensajes = Rc::new(RefCell::new(Vec::new()));
+    let recolector = Rc::clone(&mensajes);
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            move |ui, editor: &mut EditorApp| {
+                recolector
+                    .borrow_mut()
+                    .extend(rod_app::ui::paneles::subtitulos::mostrar(ui, editor, &ES));
+            },
+            editor(),
+        );
+    h.run();
+
+    let basura = kit::glifo(Icono::Papelera);
+    assert!(h.query_all_by_label(basura).next().is_none());
+    h.get_by_role_and_label(egui::accesskit::Role::Label, "texto original")
+        .hover();
+    h.run();
+    h.get_by_label(basura).click();
+    h.run();
+    assert!(
+        mensajes
+            .borrow()
+            .iter()
+            .any(|mensaje| matches!(mensaje, MensajeEditor::BorrarCaption(id) if id == "cap-1"))
+    );
 }

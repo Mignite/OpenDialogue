@@ -228,10 +228,20 @@ fn dibujar_lista(
                         .and_then(|id| proyecto.hablantes.iter().position(|h| h.id == id))
                         .map(|i| tema::color(rod_core::color_identidad(&proyecto.hablantes[i], i)))
                         .unwrap_or(tema::TEXTO_3);
+                    // `available_width` ya descuenta la scrollbar cuando egui
+                    // la muestra: el ESP_12 restante es el padding derecho de
+                    // la fila, simétrico al del panel por la izquierda.
                     let (fila, respuesta) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), tema::ALTO_FILA_SUB),
+                        Vec2::new(
+                            (ui.available_width() - tema::ESP_12).max(0.0),
+                            tema::ALTO_FILA_SUB,
+                        ),
                         Sense::click(),
                     );
+                    // La papelera solo aparece donde tiene sentido: fila
+                    // seleccionada o bajo el puntero. El lápiz era redundante
+                    // con el doble clic y Enter, así que se retira.
+                    let mostrar_iconos = seleccionado || ui.rect_contains_pointer(fila);
                     let pintor = ui.painter();
                     if seleccionado {
                         pintor.rect_filled(fila, tema::radio_control(), tema::SELECCION_FILA);
@@ -251,11 +261,12 @@ fn dibujar_lista(
                         color,
                     );
 
-                    // 12 px a ambos lados y hueco para la scrollbar: el lápiz
-                    // deja de quedar recortado contra el borde del inspector.
+                    // 12 px a la izquierda del texto y sitio para la papelera
+                    // a la derecha; el borde de la fila ya no se pega a la
+                    // scrollbar ni al marco del inspector.
                     let margen = tema::ESP_12;
-                    let borde_derecho = fila.max.x - margen - tema::ANCHO_SCROLLBAR;
-                    let ancho_iconos = tema::ALTO_CHIP * 2.0 + tema::ESP_4;
+                    let borde_derecho = fila.max.x;
+                    let ancho_iconos = tema::ALTO_CHIP + tema::ESP_4;
                     let interior = egui::Rect::from_min_max(
                         egui::pos2(
                             fila.min.x + tema::GROSOR_BARRA_HABLANTE + margen,
@@ -290,9 +301,10 @@ fn dibujar_lista(
                                     .add(
                                         egui::Label::new(
                                             RichText::new(format!(
-                                                "{} → {}",
+                                                "{} → {} · {}",
                                                 texto::tiempo(caption.inicio),
-                                                texto::tiempo(caption.fin)
+                                                texto::tiempo(caption.fin),
+                                                texto::duracion(caption.inicio, caption.fin)
                                             ))
                                             .font(tema::fuente(Estilo::Mono))
                                             .color(tema::TEXTO_3),
@@ -324,39 +336,26 @@ fn dibujar_lista(
                                         }
                                     });
                                 }
-                                ui.label(
-                                    RichText::new(texto::duracion(caption.inicio, caption.fin))
-                                        .font(tema::fuente(Estilo::Pequeno))
-                                        .color(tema::TEXTO_3),
-                                );
                             });
 
-                            let y = fila.max.y - tema::ALTO_CHIP - tema::ESP_2;
-                            let lapiz = egui::Rect::from_min_max(
-                                egui::pos2(borde_derecho - tema::ALTO_CHIP, y),
-                                egui::pos2(borde_derecho, y + tema::ALTO_CHIP),
-                            );
-                            let editar = tooltip_con_atajo(
-                                textos.editar,
-                                comandos::atajo(Comando::EditarTexto),
-                            );
-                            if kit::icon_button_en(ui, lapiz, Icono::Editar, &editar).clicked() {
-                                mensajes.push(MensajeEditor::Seleccionar(caption.id.clone()));
-                                mensajes.push(MensajeEditor::Comando(Comando::EditarTexto));
-                            }
-                            // Basura junto al lápiz: borra esta línea sin
-                            // cambiar la selección ni pedir confirmación.
-                            let x1 = lapiz.min.x - tema::ESP_4;
-                            let basura = egui::Rect::from_min_max(
-                                egui::pos2(x1 - tema::ALTO_CHIP, y),
-                                egui::pos2(x1, y + tema::ALTO_CHIP),
-                            );
-                            let borrar = tooltip_con_atajo(
-                                textos.comando(Comando::Eliminar),
-                                comandos::atajo(Comando::Eliminar),
-                            );
-                            if kit::icon_button_en(ui, basura, Icono::Papelera, &borrar).clicked() {
-                                mensajes.push(MensajeEditor::BorrarCaption(caption.id.clone()));
+                            if mostrar_iconos {
+                                let y = fila.max.y - tema::ALTO_CHIP - tema::ESP_2;
+                                let basura = egui::Rect::from_min_max(
+                                    egui::pos2(borde_derecho - tema::ALTO_CHIP, y),
+                                    egui::pos2(borde_derecho, y + tema::ALTO_CHIP),
+                                );
+                                let borrar = tooltip_con_atajo(
+                                    textos.comando(Comando::Eliminar),
+                                    comandos::atajo(Comando::Eliminar),
+                                );
+                                // El toast con «Deshacer» ya lo emite `main`
+                                // al procesar `BorrarCaption`: aquí solo se
+                                // publica el mensaje, sin lógica nueva.
+                                if kit::icon_button_en(ui, basura, Icono::Papelera, &borrar)
+                                    .clicked()
+                                {
+                                    mensajes.push(MensajeEditor::BorrarCaption(caption.id.clone()));
+                                }
                             }
                         });
                     });

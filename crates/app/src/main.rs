@@ -36,6 +36,7 @@ struct RustyDialogue {
     ajustes: ui::ajustes::EstadoAjustes,
     toasts: ui::toast::Toasts,
     panel_atajos: ui::atajos::EstadoAtajos,
+    acerca_de: ui::chrome::EstadoAcercaDe,
 }
 
 fn nuevo() -> Pantalla {
@@ -70,6 +71,7 @@ impl RustyDialogue {
             ajustes: Default::default(),
             toasts: Default::default(),
             panel_atajos: Default::default(),
+            acerca_de: Default::default(),
         }
     }
 
@@ -78,7 +80,12 @@ impl RustyDialogue {
         let tx = &self.tx_dialogos;
         match tarea {
             Tarea::MostrarEnCarpeta(ruta) => {
+                #[cfg(target_os = "windows")]
                 let _ = std::process::Command::new("explorer").arg(&ruta).spawn();
+                #[cfg(target_os = "linux")]
+                let _ = std::process::Command::new("xdg-open").arg(&ruta).spawn();
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&ruta).spawn();
             }
             Tarea::DialogoVideo => dialogos::pedir_video(tx.clone()),
             Tarea::DialogoProyecto => dialogos::pedir_proyecto(tx.clone()),
@@ -207,6 +214,10 @@ impl RustyDialogue {
         }
         if comando == Comando::Ayuda {
             self.panel_atajos.abierto = true;
+            return;
+        }
+        if comando == Comando::AcercaDe {
+            self.acerca_de.abrir();
             return;
         }
         if comando == Comando::VolverAlInicio {
@@ -477,6 +488,7 @@ impl eframe::App for RustyDialogue {
             &self.preferencias.atajos,
             &mut self.panel_atajos,
         );
+        ui::chrome::mostrar_acerca_de(ctx, textos, &mut self.acerca_de);
         if let Some(mensaje) = self.toasts.mostrar(ctx, textos)
             && let Pantalla::Editor(editor) = &mut self.pantalla
         {
@@ -488,7 +500,7 @@ impl eframe::App for RustyDialogue {
 
 fn main() -> eframe::Result<()> {
     eframe::run_native(
-        "RustyDialogue",
+        "OpenDialogue",
         rod_app::opciones_ventana(),
         Box::new(|cc| {
             ui::tema::aplicar(&cc.egui_ctx);

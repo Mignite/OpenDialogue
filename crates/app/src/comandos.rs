@@ -44,6 +44,8 @@ pub enum Comando {
     AlternarSnap,
     Buscar,
     Ayuda,
+    /// Abre el diálogo About desde Help. Sin atajo: solo el menú.
+    AcercaDe,
     VelocidadMas,
     VelocidadMenos,
     Hablante(u8),
@@ -95,6 +97,7 @@ impl Comando {
             Comando::AlternarSnap,
             Comando::Buscar,
             Comando::Ayuda,
+            Comando::AcercaDe,
             Comando::VelocidadMas,
             Comando::VelocidadMenos,
             Comando::Hablante(1),
@@ -138,7 +141,7 @@ pub fn seccion(comando: Comando) -> Seccion {
         Comando::ExportarSrt | Comando::ExportarJson | Comando::ExportarAss => Seccion::Exportar,
         Comando::Estilos => Seccion::Estilos,
         Comando::PanelSubtitulos | Comando::PanelHablantes | Comando::PanelEstilos => Seccion::Ver,
-        Comando::Ayuda => Seccion::Ayuda,
+        Comando::Ayuda | Comando::AcercaDe => Seccion::Ayuda,
         Comando::Ajustes => Seccion::Edicion,
         Comando::ReproducirPausa
         | Comando::CaptionAnterior
@@ -181,6 +184,7 @@ pub fn disponible_en_inicio(comando: Comando) -> bool {
             | Comando::AbrirVideo
             | Comando::Ajustes
             | Comando::Ayuda
+            | Comando::AcercaDe
     )
 }
 
@@ -516,6 +520,14 @@ mod tests {
         }
         // Abrir y guardar siguen en Archivo: solo lo que lee subtítulos se movió.
         assert_eq!(seccion(Comando::AbrirProyecto), Seccion::Archivo);
+    }
+
+    #[test]
+    fn acerca_de_es_de_ayuda_y_esta_disponible_en_inicio() {
+        assert_eq!(seccion(Comando::AcercaDe), Seccion::Ayuda);
+        assert!(disponible_en_inicio(Comando::AcercaDe));
+        assert!(Comando::todas().contains(&Comando::AcercaDe));
+        assert_eq!(atajo(Comando::AcercaDe), "");
     }
 
     #[test]

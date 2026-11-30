@@ -2,7 +2,7 @@
 
 use crate::comandos::{Comando, MapaAtajos};
 use crate::menu;
-use crate::textos::Textos;
+use crate::textos::{self, Textos};
 
 use super::kit::{self, Icono};
 use super::tema::{self, Estilo};
@@ -17,6 +17,95 @@ pub struct EstadoCabecera<'a> {
 /// Solo los menús, para pruebas de accesibilidad sin ventana.
 pub fn mostrar_menu_para_test(ui: &mut egui::Ui, textos: &Textos, atajos: &MapaAtajos) {
     menu::mostrar(ui, false, textos, atajos);
+}
+
+/// Estado del diálogo About. Lo abre el comando del menú Help.
+#[derive(Debug, Default)]
+pub struct EstadoAcercaDe {
+    pub abierto: bool,
+}
+
+impl EstadoAcercaDe {
+    pub fn abrir(&mut self) {
+        self.abierto = true;
+    }
+}
+
+/// Dibuja el diálogo modal Help → About. `Esc` o el botón cerrar lo cierran.
+pub fn mostrar_acerca_de(ctx: &egui::Context, textos: &Textos, estado: &mut EstadoAcercaDe) {
+    if !estado.abierto {
+        return;
+    }
+    let escape = ctx.input(|entrada| {
+        entrada.events.iter().any(|evento| {
+            matches!(
+                evento,
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                }
+            )
+        })
+    });
+    if escape {
+        estado.abierto = false;
+        return;
+    }
+
+    let marco = egui::Frame {
+        inner_margin: egui::Margin::same(tema::ESP_16 as i8),
+        fill: tema::PANEL,
+        stroke: egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
+        corner_radius: egui::CornerRadius::same(tema::RADIO_SUPERFICIE as u8),
+        ..egui::Frame::NONE
+    };
+    let ancho = (ctx.content_rect().width() * 0.4).clamp(320.0, 440.0);
+    egui::Window::new(textos.about)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(ancho)
+        .max_width(ancho)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(marco)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                kit::logo(ui, tema::TAMANO_LOGO);
+                ui.add_space(tema::ESP_8);
+                ui.label(
+                    egui::RichText::new(textos::NOMBRE_PRODUCTO)
+                        .font(tema::fuente(Estilo::CuerpoFuerte))
+                        .color(tema::TEXTO),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::icon_button(ui, Icono::Cerrar, false, textos.cerrar_ventana, None)
+                        .clicked()
+                    {
+                        estado.abierto = false;
+                    }
+                });
+            });
+            ui.add_space(tema::ESP_8);
+            ui.label(
+                egui::RichText::new(format!("{} {}", textos.about_version, textos::VERSION))
+                    .font(tema::fuente(Estilo::Base))
+                    .color(tema::TEXTO_2),
+            );
+            ui.add_space(tema::ESP_4);
+            ui.label(
+                egui::RichText::new(textos.about_licencia)
+                    .font(tema::fuente(Estilo::Base))
+                    .color(tema::TEXTO_2),
+            );
+            ui.add_space(tema::ESP_8);
+            ui.hyperlink_to(textos::REPOSITORIO, textos::REPOSITORIO);
+            ui.add_space(tema::ESP_8);
+            ui.label(
+                egui::RichText::new(textos.about_creditos)
+                    .font(tema::fuente(Estilo::Pequeno))
+                    .color(tema::TEXTO_3),
+            );
+        });
 }
 
 /// Color del punto de estado delante de «Saved»/«Unsaved».

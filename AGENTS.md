@@ -6,7 +6,7 @@ decisión (ver «Modo de trabajo»).
 
 - **Diseño y motivos**: `docs/superpowers/specs/2026-11-11-rustyopendialogue-design.md`.
   Leerlo antes de proponer cambios de arquitectura.
-- **Stack**: iced 0.14 + libmpv (render SW → textura wgpu) + libass por FFI propio.
+- **Stack**: egui 0.33 + eframe 0.33 (wgpu) + libmpv (render SW → textura wgpu) + libass por FFI propio.
 - **Workspace**: manifiesto virtual; directorios `crates/{core,subs,player,app}`,
   paquetes `rod-core`, `rod-subs`, `rod-player`, `rod-app`. Nunca un paquete
   llamado `core`: tapa el `core` del sysroot y rompe `core::time` y las macros

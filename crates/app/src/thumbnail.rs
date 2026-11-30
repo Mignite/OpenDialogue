@@ -7,10 +7,17 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-/// Tamaño de la miniatura. El frame del editor es 1920×1080: guardarlo tal
-/// cual costaría varios MB por proyecto en la caché.
-pub const ANCHO: u32 = 160;
-pub const ALTO: u32 = 90;
+/// Tamaño de la miniatura guardada. La tarjeta la muestra a unos 306×172, así
+/// que se guarda al menos al doble para que el escalado hacia abajo no la
+/// deje borrosa. El frame del editor es 1920×1080: guardarlo tal cual costaría
+/// varios MB por proyecto en la caché.
+pub const ANCHO: u32 = 640;
+pub const ALTO: u32 = 360;
+
+/// Versión de la clave de caché. Al subir el tamaño, las miniaturas viejas
+/// siguen en su ruta antigua: cambiar este número las deja huérfanas y la
+/// vista regenera la nueva sin que nadie borre archivos a mano.
+const VERSION_CACHE: u8 = 2;
 
 /// Carpeta de miniaturas del sistema (`rutas::carpeta_cache`): config en
 /// Windows y `$XDG_CACHE_HOME`/`~/.cache` en Linux.
@@ -23,6 +30,7 @@ pub fn carpeta_cache() -> PathBuf {
 fn hash_proyecto(proyecto: &Path) -> u64 {
     let clave = std::fs::canonicalize(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
     let mut hasher = DefaultHasher::new();
+    VERSION_CACHE.hash(&mut hasher);
     clave.hash(&mut hasher);
     hasher.finish()
 }
@@ -73,7 +81,7 @@ pub fn guardar_en(
         &original,
         ANCHO,
         ALTO,
-        image::imageops::FilterType::Triangle,
+        image::imageops::FilterType::Lanczos3,
     );
     std::fs::create_dir_all(base)?;
     image::DynamicImage::ImageRgba8(pequeno)
@@ -94,10 +102,20 @@ pub fn leer(proyecto: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use image::GenericImageView;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static CONTADOR: AtomicUsize = AtomicUsize::new(0);
+
+    /// Clave anterior a la versión 2, para comprobar que la nueva no la pisa.
+    fn hash_sin_versionar(proyecto: &Path) -> String {
+        let clave = std::fs::canonicalize(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
+        let mut hasher = DefaultHasher::new();
+        clave.hash(&mut hasher);
+        format!("{:016x}.png", hasher.finish())
+    }
 
     fn temp_dir_de_test(nombre: &str) -> PathBuf {
         let n = CONTADOR.fetch_add(1, Ordering::Relaxed);
@@ -164,12 +182,47 @@ mod tests {
     }
 
     #[test]
-    fn guardar_escribe_un_png_de_160x90() {
+    fn guardar_escribe_un_png_de_al_menos_640x360() {
         let dir = temp_dir_de_test("thumb");
         let cdp = dir.join("mi.cdp");
         let frame = vec![40u8; 1920 * 1080 * 4];
         super::guardar_en(&dir, &cdp, &frame, 1920, 1080).unwrap();
         let img = image::open(super::ruta_cache_en(&dir, &cdp)).unwrap();
-        assert_eq!(img.dimensions(), (160, 90));
+        let (ancho, alto) = img.dimensions();
+        assert!(
+            ancho >= 640 && alto >= 360,
+            "la miniatura salió a {ancho}x{alto}: al escalarla en la tarjeta se ve borrosa"
+        );
+        assert_eq!((ancho, alto), (super::ANCHO, super::ALTO));
+    }
+
+    #[test]
+    fn la_clave_de_cache_esta_versionada() {
+        let proyecto = Path::new("/p/mi.cdp");
+        let nueva = super::ruta_cache_en(Path::new("/cache"), proyecto);
+        assert_eq!(
+            nueva,
+            super::ruta_cache_en(Path::new("/cache"), proyecto),
+            "la clave debe ser determinista"
+        );
+        assert_ne!(
+            nueva.file_name().unwrap().to_string_lossy(),
+            hash_sin_versionar(proyecto),
+            "la clave nueva debe diferir de la de las miniaturas borrosas antiguas"
+        );
+    }
+
+    #[test]
+    fn la_miniatura_antigua_queda_intacta_y_se_genera_la_nueva() {
+        let dir = temp_dir_de_test("version");
+        let cdp = dir.join("mi.cdp");
+        let vieja = dir.join(hash_sin_versionar(&cdp));
+        std::fs::write(&vieja, b"vieja").unwrap();
+        let frame = vec![40u8; 1920 * 1080 * 4];
+        super::guardar_en(&dir, &cdp, &frame, 1920, 1080).unwrap();
+        let nueva = super::ruta_cache_en(&dir, &cdp);
+        assert_ne!(nueva, vieja);
+        assert_eq!(image::open(&nueva).unwrap().dimensions(), (640, 360));
+        assert_eq!(std::fs::read(&vieja).unwrap(), b"vieja");
     }
 }

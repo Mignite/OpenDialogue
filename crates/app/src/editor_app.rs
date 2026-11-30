@@ -1168,8 +1168,8 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             state.mensaje = Some("Usa el menú de inicio para abrir un proyecto".into());
             Tarea::Ninguna
         }
-        // El enrutador abre Ajustes y vuelve al inicio antes de llegar aquí.
-        C::Ajustes | C::VolverAlInicio => Tarea::Ninguna,
+        // El enrutador abre Ajustes, AcercaDe y vuelve al inicio antes de llegar aquí.
+        C::Ajustes | C::VolverAlInicio | C::AcercaDe => Tarea::Ninguna,
     }
 }
 
@@ -2777,7 +2777,10 @@ mod tests {
         editor.regenerar_miniatura_en(&dir);
         let png = crate::thumbnail::ruta_cache_en(&dir, &cdp);
         assert!(png.is_file(), "no se regeneró la miniatura");
-        assert_eq!(image::open(&png).unwrap().dimensions(), (160, 90));
+        assert_eq!(
+            image::open(&png).unwrap().dimensions(),
+            (crate::thumbnail::ANCHO, crate::thumbnail::ALTO)
+        );
         assert!(!editor.miniatura_pendiente);
     }
 

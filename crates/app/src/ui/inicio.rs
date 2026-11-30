@@ -182,8 +182,14 @@ pub fn mostrar(
                         } else {
                             1
                         };
-                        let ancho_tarjeta =
-                            (contenido.width() - gap * (columnas - 1) as f32) / columnas as f32;
+                        // `floor()` deja la suma de tarjetas y gaps por debajo
+                        // del ancho del contenedor; además el Frame no añade
+                        // su propio borde (se pinta abajo con hover), porque
+                        // ese trazo sumaba un píxel a cada lado y sacaba la
+                        // tercera tarjeta 6 px de la drop zone.
+                        let ancho_tarjeta = ((contenido.width() - gap * (columnas - 1) as f32)
+                            / columnas as f32)
+                            .floor();
                         let visibles = cantidad_visible(recientes.len(), estado.expandido);
                         let destacado = estado.destacado;
                         let tarjetas: Vec<_> =
@@ -241,22 +247,33 @@ fn fila_recientes(
             tema::etiqueta(ui, textos.recientes.to_uppercase());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if estado.recientes.len() > 3 {
-                    // A6: enlace del tema (acento + subrayado), no botón gris.
-                    let respuesta = ui.add(
-                        egui::Button::new(
-                            RichText::new(textos.ver_todos)
-                                .font(tema::fuente(Estilo::Base))
-                                .color(tema::ACENTO)
-                                .underline(),
-                        )
-                        .frame(false),
-                    );
-                    if respuesta.has_focus() {
-                        kit::anillo_foco(ui, &respuesta);
-                    }
-                    if respuesta.clicked() {
-                        *intencion = Some(MensajeInicio::VerTodos);
-                    }
+                    // A6: acción secundaria con chevron, sin acento ni
+                    // subrayado de hipervínculo. El color lo decide el estado
+                    // del widget con tokens del tema: TEXTO_2 en reposo y
+                    // TEXTO (primario) en hover.
+                    ui.scope(|ui| {
+                        let widgets = &mut ui.visuals_mut().widgets;
+                        widgets.inactive.fg_stroke.color = tema::TEXTO_2;
+                        widgets.hovered.fg_stroke.color = tema::TEXTO;
+                        widgets.active.fg_stroke.color = tema::TEXTO;
+                        let respuesta = ui.add(
+                            egui::Button::new(
+                                RichText::new(format!(
+                                    "{} {}",
+                                    textos.ver_todos,
+                                    kit::glifo(Icono::Flecha)
+                                ))
+                                .font(tema::fuente(Estilo::Base)),
+                            )
+                            .frame(false),
+                        );
+                        if respuesta.has_focus() {
+                            kit::anillo_foco(ui, &respuesta);
+                        }
+                        if respuesta.clicked() {
+                            *intencion = Some(MensajeInicio::VerTodos);
+                        }
+                    });
                     ui.add_space(tema::ESP_16);
                 }
 
@@ -386,7 +403,9 @@ fn tarjeta_reciente(
             bottom: tema::ESP_8 as i8,
         },
         fill: tema::PANEL,
-        stroke: Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
+        // El borde visible se pinta al final sobre `marco.response.rect` con
+        // hover y foco. Repetirlo aquí ensanchaba el Frame 2 px por tarjeta.
+        stroke: Stroke::NONE,
         corner_radius: tema::radio_superficie(),
         ..egui::Frame::NONE
     }
@@ -598,7 +617,11 @@ fn pintar_miniatura(
         let mut rgba = image::open(&ruta)
             .map(|imagen| imagen.to_rgba8())
             .unwrap_or_else(|_| {
-                image::RgbaImage::from_pixel(160, 90, image::Rgba([38, 38, 38, 255]))
+                image::RgbaImage::from_pixel(
+                    crate::thumbnail::ANCHO,
+                    crate::thumbnail::ALTO,
+                    image::Rgba([tema::CONTROL.r(), tema::CONTROL.g(), tema::CONTROL.b(), 255]),
+                )
             });
         for pixel in rgba.as_mut().as_chunks_mut::<4>().0.iter_mut() {
             pixel[3] = 255;

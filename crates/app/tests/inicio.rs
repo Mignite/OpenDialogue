@@ -243,3 +243,84 @@ fn el_menu_de_la_tarjeta_no_abre_el_proyecto() {
         Some(rod_app::inicio::MensajeInicio::AbrirReciente(_))
     ));
 }
+
+#[test]
+fn la_tercera_tarjeta_no_rebasa_el_borde_de_la_zona_de_arrastre() {
+    use rod_app::ui::kit::{Icono, glifo};
+    use rod_app::ui::tema;
+
+    let estado = (
+        EstadoInicio::nuevo(
+            vec![
+                reciente("uno.cdp", 1, 1),
+                reciente("dos.cdp", 2, 2),
+                reciente("tres.cdp", 3, 3),
+            ],
+            None,
+        ),
+        Preferencias::default(),
+    );
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1600.0, 900.0))
+        .build_ui_state(
+            |ui, (estado, prefs)| {
+                rod_app::ui::inicio::mostrar(ui, estado, &EN, prefs);
+            },
+            estado,
+        );
+    h.run();
+    h.get_by_label("tres.cdp").hover();
+    h.run();
+    // El botón «···» se coloca 8 px dentro del borde derecho de la miniatura,
+    // que ocupa todo el ancho de la tarjeta.
+    // Los tres botones de menú existen (el glifo se pinta solo en hover);
+    // el de la derecha es el de la tercera tarjeta.
+    let puntos = h
+        .query_all_by_label(glifo(Icono::Puntos))
+        .max_by(|a, b| a.rect().max.x.total_cmp(&b.rect().max.x))
+        .expect("el menú de la tercera tarjeta existe")
+        .rect();
+    let borde_tarjeta = puntos.max.x + tema::ESP_8;
+    let ancho_columna = (1600.0 - tema::ESP_48 * 2.0)
+        .clamp(320.0, tema::ANCHO_CONTENEDOR)
+        .min(tema::ANCHO_CONTENEDOR);
+    let borde_zona = 800.0 + ancho_columna / 2.0;
+    assert!(
+        borde_tarjeta <= borde_zona,
+        "la tercera tarjeta acaba en {borde_tarjeta}, la zona en {borde_zona}"
+    );
+}
+
+#[test]
+fn ver_todos_lleva_chevron_y_sigue_abriendo_la_lista() {
+    use rod_app::ui::kit::{Icono, glifo};
+
+    let recientes: Vec<_> = (0..4)
+        .map(|i| reciente(&format!("proyecto-{i}.cdp"), 1, 1))
+        .collect();
+    let estado: EstadoClic = (
+        EstadoInicio::nuevo(recientes, None),
+        Preferencias::default(),
+        None,
+    );
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, (estado, prefs, mensaje): &mut EstadoClic| {
+                let (intencion, _) = rod_app::ui::inicio::mostrar(ui, estado, &EN, prefs);
+                if intencion.is_some() {
+                    *mensaje = intencion;
+                }
+            },
+            estado,
+        );
+    h.run();
+    let etiqueta = format!("{} {}", EN.ver_todos, glifo(Icono::Flecha));
+    h.get_by_label(&etiqueta).click();
+    h.run();
+    assert!(
+        matches!(h.state().2, Some(rod_app::inicio::MensajeInicio::VerTodos)),
+        "«See all» dejó de pedir la lista completa: {:?}",
+        h.state().2
+    );
+}

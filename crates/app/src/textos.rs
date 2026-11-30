@@ -5,6 +5,12 @@
 
 use crate::comandos::Comando;
 
+/// Datos de release que se muestran en Help → About.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const NOMBRE_PRODUCTO: &str = "OpenDialogue";
+pub const REPOSITORIO: &str = "https://github.com/Mignite/OpenDialogue";
+pub const LICENCIA: &str = "MIT";
+
 /// Días completos entre la modificación de un reciente y ahora.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FechaRelativa {
@@ -151,6 +157,17 @@ pub struct Textos {
     pub sin_audio: &'static str,
     pub silenciar: &'static str,
     pub activar_sonido: &'static str,
+    // About (Help) y estados de error/vacío. La acción que acompaña a cada
+    // mensaje vive en la vista que lo muestra; aquí está solo la frase.
+    pub about: &'static str,
+    pub about_version: &'static str,
+    pub about_licencia: &'static str,
+    pub about_creditos: &'static str,
+    pub error_importar: &'static str,
+    pub error_proyecto_corrupto: &'static str,
+    pub error_sin_permisos: &'static str,
+    pub error_sin_lineas: &'static str,
+    pub accion_elegir_otro: &'static str,
 }
 
 pub const ES: Textos = Textos {
@@ -272,6 +289,15 @@ pub const ES: Textos = Textos {
     sin_audio: "Sin audio",
     silenciar: "Silenciar",
     activar_sonido: "Activar sonido",
+    about: "Acerca de",
+    about_version: "Versión",
+    about_licencia: "Licencia MIT · Copyright (c) 2026 Migue Echeverri.",
+    about_creditos: "Tipografías: Inter y JetBrains Mono (SIL OFL 1.1) · Iconos: Phosphor (MIT). Bibliotecas visibles: egui/eframe, wgpu, image, serde, rfd y fontdb (MIT o Apache-2.0); libmpv y libass bajo sus propias licencias.",
+    error_importar: "No se pudo importar el archivo. Comprueba el formato y vuelve a intentarlo.",
+    error_proyecto_corrupto: "No se pudo abrir el proyecto: el archivo está dañado o no es un .cdp válido.",
+    error_sin_permisos: "No hay permisos de escritura. Elige otra carpeta o cambia los permisos.",
+    error_sin_lineas: "El proyecto no tiene líneas. Importa subtítulos o añade una línea.",
+    accion_elegir_otro: "Elegir otro archivo…",
 };
 
 pub const EN: Textos = Textos {
@@ -393,6 +419,15 @@ pub const EN: Textos = Textos {
     sin_audio: "No audio",
     silenciar: "Mute",
     activar_sonido: "Unmute",
+    about: "About",
+    about_version: "Version",
+    about_licencia: "MIT license · Copyright (c) 2026 Migue Echeverri.",
+    about_creditos: "Fonts: Inter and JetBrains Mono (SIL OFL 1.1) · Icons: Phosphor (MIT). Visible libraries: egui/eframe, wgpu, image, serde, rfd and fontdb (MIT or Apache-2.0); libmpv and libass under their own licenses.",
+    error_importar: "Could not import the file. Check the format and try again.",
+    error_proyecto_corrupto: "Could not open the project: the file is damaged or is not a valid .cdp.",
+    error_sin_permisos: "No write permission. Choose another folder or change its permissions.",
+    error_sin_lineas: "The project has no lines. Import subtitles or add a line.",
+    accion_elegir_otro: "Choose another file…",
 };
 
 impl Textos {
@@ -445,6 +480,7 @@ impl Textos {
             Comando::AlternarSnap => "Ajustar al imán",
             Comando::Buscar => "Buscar",
             Comando::Ayuda => "Atajos de teclado",
+            Comando::AcercaDe => "Acerca de",
             Comando::VelocidadMas => "Aumentar velocidad",
             Comando::VelocidadMenos => "Reducir velocidad",
             Comando::Hablante(_) => "Hablante",
@@ -642,6 +678,7 @@ impl Textos {
             Comando::AlternarSnap => "Toggle snapping",
             Comando::Buscar => "Find",
             Comando::Ayuda => "Keyboard shortcuts",
+            Comando::AcercaDe => "About",
             Comando::VelocidadMas => "Increase speed",
             Comando::VelocidadMenos => "Decrease speed",
             Comando::Hablante(_) => "Speaker",
@@ -673,5 +710,15 @@ mod tests {
         assert!(EN.solapes(2).contains("overlaps"));
         assert!(ES.fecha_recuperacion("hace 3 min", 1).contains("subtítulo"));
         assert!(EN.fecha_recuperacion("3 min ago", 1).contains("subtitle"));
+        for tabla in [&ES, &EN] {
+            assert_eq!(tabla.comando(Comando::AcercaDe), tabla.about);
+            assert!(tabla.about_creditos.contains("Phosphor"));
+            assert!(!tabla.error_importar.is_empty());
+            assert!(!tabla.error_proyecto_corrupto.is_empty());
+            assert!(!tabla.error_sin_permisos.is_empty());
+            assert!(!tabla.error_sin_lineas.is_empty());
+        }
+        assert_eq!(VERSION, "2.0.0");
+        assert_eq!(NOMBRE_PRODUCTO, "OpenDialogue");
     }
 }

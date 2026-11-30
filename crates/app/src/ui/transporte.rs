@@ -13,6 +13,26 @@ pub fn ancho_dropdown() -> f32 {
     tema::ANCHO_DROPDOWN_VELOCIDAD
 }
 
+/// Ancho del grupo derecho con sus dos divisores. Se calcula con los mismos
+/// tokens que `texto::ancho_reservado_derecha`: los divisores se pagan
+/// estrechando los dropdowns para que el CPS no quede pegado al volumen.
+pub fn ancho_grupo_derecho() -> f32 {
+    (ancho_dropdown() - tema::ESP_8) * 2.0
+        + tema::ANCHO_BOTON_28
+        + (tema::ESP_4 + tema::GROSOR_BORDE) * 2.0
+        + tema::ESP_4
+}
+
+/// Divisor vertical de un píxel entre dos grupos del transporte.
+fn divisor_vertical(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(tema::GROSOR_BORDE, tema::ALTO_CONTROL),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::ZERO, tema::BORDE);
+}
+
 pub fn mostrar(
     ui: &mut egui::Ui,
     state: &mut EditorApp,
@@ -114,8 +134,11 @@ pub fn mostrar(
         mensajes.extend(crate::ui::texto::mostrar(ui, state, textos));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // 4 px a cada lado del divisor de 1 px: 8 px de separación real.
+            ui.spacing_mut().item_spacing.x = tema::ESP_4;
+            let ancho_combo = ancho_dropdown() - tema::ESP_8;
             let velocidad = egui::ComboBox::from_id_salt("velocidad")
-                .width(ancho_dropdown())
+                .width(ancho_combo)
                 .selected_text(state.velocidad.to_string())
                 .show_ui(ui, |ui| {
                     for valor in VELOCIDADES {
@@ -131,6 +154,7 @@ pub fn mostrar(
             if velocidad.has_focus() {
                 kit::anillo_foco(ui, &velocidad);
             }
+            divisor_vertical(ui);
             // Pista de audio: la lista y la activa viven en el editor, pero
             // mpv manda. El mensaje se reescribe desde mpv al volver.
             let pista_actual = state
@@ -139,7 +163,7 @@ pub fn mostrar(
                 .map(|pista| pista.label.clone())
                 .unwrap_or_else(|| textos.sin_audio.to_owned());
             let audio = egui::ComboBox::from_id_salt("pista-audio")
-                .width(ancho_dropdown())
+                .width(ancho_combo)
                 .selected_text(pista_actual)
                 .show_ui(ui, |ui| {
                     for pista in &state.audio_tracks {
@@ -156,6 +180,7 @@ pub fn mostrar(
             if audio.has_focus() {
                 kit::anillo_foco(ui, &audio);
             }
+            divisor_vertical(ui);
 
             // El volumen vive dentro del altavoz: un desplegable vertical
             // evita que el slider se pinte encima del campo de texto.
@@ -198,6 +223,18 @@ pub fn mostrar(
                         ui.close();
                     }
                 });
+            });
+            let respuesta = respuesta.on_hover_ui(|ui| {
+                ui.label(
+                    RichText::new(textos.volumen)
+                        .font(tema::fuente(Estilo::Base))
+                        .color(tema::TEXTO),
+                );
+                ui.label(
+                    RichText::new(textos.sin_atajo)
+                        .font(tema::fuente(Estilo::Mono))
+                        .color(tema::TEXTO_3),
+                );
             });
             if respuesta.has_focus() {
                 kit::anillo_foco(ui, &respuesta);

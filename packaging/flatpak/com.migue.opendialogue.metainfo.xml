@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.migue.opendialogue</id>
+  <name>OpenDialogue</name>
+  <summary>Visual multi-speaker subtitle editor</summary>
+  <summary xml:lang="es">Editor visual de subtítulos multihablante</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      OpenDialogue is a native Rust multi-speaker subtitle editor designed as a
+      companion to auto-subs. It imports SRT + TXT, assigns each speaker a lane
+      on the timeline, previews styled ASS subtitles with libass + libmpv, and
+      exports clean SRT, ASS, or JSON.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.migue.opendialogue.desktop</launchable>
+  <url type="homepage">https://github.com/Mignite/OpenDialogue</url>
+  <releases>
+    <release version="2.0.0" date="2026-11-30"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,4 +1,4 @@
-# Empaqueta el release de Windows con el libmpv **LGPL**, no con el DLL GPL de
+﻿# Empaqueta el release de Windows con el libmpv **LGPL**, no con el DLL GPL de
 # desarrollo. Verifica el SHA256 del DLL antes de meterlo en el paquete: si el
 # ZIP oficial cambia, el script falla en vez de distribuir un binario distinto
 # del que revisamos.
@@ -22,7 +22,7 @@ if (-not $ReleaseDir) {
     $ReleaseDir = Join-Path $raiz 'target\release'
 }
 if (-not $Out) {
-    $Out = Join-Path $ReleaseDir 'RustyOpenDialogue-0.1.0-win-x64.zip'
+    $Out = Join-Path $ReleaseDir 'OpenDialogue-2.0.0-win-x64.zip'
 }
 
 $linea = (Get-Content (Join-Path $PSScriptRoot 'libmpv-lgpl.sha256') -TotalCount 1).Trim()
@@ -89,7 +89,7 @@ New-Item -ItemType Directory -Path (Join-Path $staging 'testdata') -Force | Out-
 Copy-Item (Join-Path $raiz 'testdata\clip-15s-2audio.mp4') (Join-Path $staging 'testdata')
 
 @'
-Rusty Open Dialogue 0.1.0 (Windows x64)
+OpenDialogue 2.0.0 (Windows x64)
 
 Doble clic en rod-app.exe. No necesita instalar mpv ni tener vcpkg en el PATH:
 todas las DLLs van en esta carpeta. Al abrir, el proyecto de ejemplo apunta a

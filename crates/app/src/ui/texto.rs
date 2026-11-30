@@ -14,18 +14,28 @@ pub fn alto_extra(state: &EditorApp, _ancho: f32) -> f32 {
     (state.texto.lineas.saturating_sub(1)) as f32 * tema::ALTO_BARRA_TEXTO
 }
 
-/// Único formateador de timecode: `hh:mm:ss.cc`. La lista, el transporte y la
-/// regla de la timeline muestran el mismo formato; las centésimas se redondean
-/// para que la duración reste exactamente los tiempos visibles (C2/C3).
+/// Único formateador de timecode: `mm:ss.cc`, con `hh:` solo cuando el valor
+/// llega a una hora. La lista y el transporte llaman a esta misma función, así
+/// que no puede haber dos formatos distintos (C2/C3). Las centésimas se
+/// redondean para que la duración reste exactamente los tiempos visibles.
+///
+/// Un vídeo de menos de una hora nunca alcanza el umbral, por lo que no muestra
+/// horas; uno de una hora o más las muestra en los timecodes que las necesitan.
 pub fn tiempo(segundos: f64) -> String {
     let centesimas = (segundos.max(0.0) * 100.0).round() as u64;
-    format!(
-        "{:02}:{:02}:{:02}.{:02}",
-        centesimas / 360_000,
-        (centesimas / 6_000) % 60,
-        (centesimas / 100) % 60,
-        centesimas % 100
-    )
+    let segundos = centesimas / 100;
+    let centesima = centesimas % 100;
+    if segundos >= 3600 {
+        format!(
+            "{:02}:{:02}:{:02}.{:02}",
+            segundos / 3600,
+            (segundos / 60) % 60,
+            segundos % 60,
+            centesima
+        )
+    } else {
+        format!("{:02}:{:02}.{:02}", segundos / 60, segundos % 60, centesima)
+    }
 }
 
 /// Duración calculada sobre las mismas centésimas que `tiempo`.
@@ -136,30 +146,31 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
     let mut mensajes = Vec::new();
     sincronizar_objetivo(state);
     let objetivo = EstadoTexto::objetivo(state);
-    let hablante = objetivo.as_ref().and_then(|id| {
-        let hablante_id = state
-            .editor
-            .proyecto()
-            .captions
-            .iter()
-            .find(|caption| &caption.id == id)
-            .and_then(|caption| caption.hablante_id.clone());
-        state
-            .editor
-            .proyecto()
-            .hablantes
-            .iter()
-            .find(|hablante| Some(&hablante.id) == hablante_id.as_ref())
-            .cloned()
-    });
-    let nombre = hablante
+    // El punto usa el mismo color de identidad que la barra de la lista: el
+    // campo `color` del hablante es solo para leer proyectos viejos y suele
+    // estar vacío (blanco), así que no representa la identidad en la UI.
+    let (nombre, color) = objetivo
         .as_ref()
-        .map(|hablante| hablante.nombre.clone())
-        .unwrap_or_else(|| textos.sin_hablante.to_owned());
-    let color = hablante
-        .as_ref()
-        .map(|hablante| tema::color_de_hex(&hablante.color))
-        .unwrap_or(tema::TEXTO_3);
+        .and_then(|id| {
+            let proyecto = state.editor.proyecto();
+            let hablante_id = proyecto
+                .captions
+                .iter()
+                .find(|caption| &caption.id == id)
+                .and_then(|caption| caption.hablante_id.as_ref())?;
+            proyecto
+                .hablantes
+                .iter()
+                .enumerate()
+                .find(|(_, hablante)| &hablante.id == hablante_id)
+                .map(|(indice, hablante)| {
+                    (
+                        hablante.nombre.clone(),
+                        tema::color(rod_core::color_identidad(hablante, indice)),
+                    )
+                })
+        })
+        .unwrap_or_else(|| (textos.sin_hablante.to_owned(), tema::TEXTO_3));
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = tema::ESP_8;
@@ -352,8 +363,11 @@ mod tests {
 
     #[test]
     fn timecode_y_duracion_comparten_base() {
-        assert_eq!(tiempo(473.13), "00:07:53.13");
-        assert_eq!(tiempo(0.32), "00:00:00.32");
+        assert_eq!(tiempo(473.13), "07:53.13");
+        assert_eq!(tiempo(0.32), "00:00.32");
+        // Las horas aparecen solo a partir de una hora de vídeo.
+        assert_eq!(tiempo(3600.0), "01:00:00.00");
+        assert_eq!(tiempo(3661.5), "01:01:01.50");
         // Antes la lista mostraba 1.54 s para 12.46 − 10.93.
         assert_eq!(duracion(10.93, 12.46), "1.53 s");
         assert_eq!(duracion(2.0, 2.0), "0.00 s");
