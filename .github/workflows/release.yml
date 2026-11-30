@@ -13,7 +13,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
       VCPKG_DEFAULT_TRIPLET: x64-windows-rel
       VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/triplets
     steps:
@@ -52,22 +51,22 @@ jobs:
           key: mpv-dll-x64-windows-v1
       # ──────────────────────────────────────────────────────────────────────
 
-      - name: Setup vcpkg
-        uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgDirectory: ${{ github.workspace }}/vcpkg
-          vcpkgGitCommitId: 0a9c2fbb81bd5340c3bbc361af1212ad2bef3aa4
-          doNotCache: false
-
       - name: Dependencias de sistema (Windows)
         shell: pwsh
         run: |
+          # Usa el vcpkg pre-instalado del runner en vez de clonar uno nuevo
+          # (evita el bootstrap que descarga vcpkg.exe y puede fallar por red).
+          $vcpkg = "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe"
           $installRoot = Join-Path $env:GITHUB_WORKSPACE 'vcpkg_installed'
-          & "$env:GITHUB_WORKSPACE\vcpkg\vcpkg.exe" install `
+
+          # Instalar libass con el triplet personalizado usando --overlay-triplets.
+          & $vcpkg install libass `
             "--x-install-root=$installRoot" `
             '--x-buildtrees-root=C:\vb' `
-            "--triplet=$env:VCPKG_DEFAULT_TRIPLET"
+            "--triplet=$env:VCPKG_DEFAULT_TRIPLET" `
+            "--overlay-triplets=$env:GITHUB_WORKSPACE\triplets"
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install falló con $LASTEXITCODE" }
+
           $env:ASS_DIR = Join-Path $installRoot $env:VCPKG_DEFAULT_TRIPLET
           "ASS_DIR=$env:ASS_DIR" >> $env:GITHUB_ENV
           "$env:ASS_DIR\bin" >> $env:GITHUB_PATH
