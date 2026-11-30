@@ -7,11 +7,18 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # vcpkg guarda aquí los binarios que ya compiló. Sin esto reconstruye libass
+  # y sus 11 dependencias en cada run (~8 min). El directorio se cachea abajo.
+  VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-archives,readwrite
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   checks:
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
@@ -63,8 +70,16 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/cache@v4
         with:
-          path: ${{ env.VCPKG_INSTALLATION_ROOT }}/installed
-          key: vcpkg-libass-x64-windows-v1
+          # Archivos binarios de vcpkg, no el árbol instalado: sobreviven a los
+          # cambios de layout de vcpkg y no se quedan "envenenados" con una
+          # versión vieja de libass (que es lo que pasaba con la caché de
+          # installed: nunca acertaba y se recompilaban 12 paquetes cada run).
+          path: ${{ github.workspace }}/.vcpkg-archives
+          # Clave con run_id para poder añadir binarios nuevos en cada run;
+          # restore-keys trae el archivo acumulado anterior.
+          key: vcpkg-archives-x64-windows-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-archives-x64-windows-
 
       - name: Cache MPV DLL (Windows)
         if: runner.os == 'Windows'

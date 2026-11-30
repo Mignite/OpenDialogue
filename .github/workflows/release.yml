@@ -3,34 +3,65 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Calienta las cachés en main. Un tag nuevo solo hereda las cachés del
+  # default branch: el SDK de Flatpak (1,4 GB) y los binarios de vcpkg del
+  # triplet de release se guardan aquí y los tags los reutilizan.
+  schedule:
+    - cron: "0 4 * * 1"
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  # vcpkg reutiliza los binarios ya compilados (libass y 11 dependencias,
+  # ~6 min) desde este directorio, que se cachea más abajo.
+  VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-archives,readwrite
+
+# Un run por tag; dos runs del mismo tag se encolan en vez de pisarse.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 45
+  # Windows y Linux van en un solo matrix con fail-fast: si un SO falla,
+  # GitHub cancela el job hermano que siga en curso. `fail-fast` solo existe
+  # dentro de un matrix; con dos jobs separados no hay forma de matar al otro.
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            timeout: 45
+          - os: ubuntu-latest
+            timeout: 60
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
     env:
       VCPKG_DEFAULT_TRIPLET: x64-windows-rel
       VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/triplets
     steps:
       - uses: actions/checkout@v4
 
+      # Bash también en Windows (Git Bash viene en el runner): así el mismo
+      # paso sirve para los dos SO y el id `ver` sigue siendo único.
       - name: Versión del tag
         id: ver
-        shell: pwsh
+        shell: bash
         run: |
-          $tag = "${{ github.ref_name }}"
-          if ($tag -match '^v(.+)$') { $ver = $Matches[1] } else { $ver = '2.0.0' }
-          "version=$ver" >> $env:GITHUB_OUTPUT
+          TAG="${{ github.ref_name }}"
+          if [[ "$TAG" =~ ^v(.+)$ ]]; then VER="${BASH_REMATCH[1]}"; else VER="2.0.0"; fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Toolchain
+        if: runner.os == 'Windows'
         uses: dtolnay/rust-toolchain@stable
 
       # ── Cachés ────────────────────────────────────────────────────────────
+      # El `target` de release solo lo puede calentar un build de release, y un
+      # tag nuevo no ve las cachés de otro tag: lo calienta el run semanal en
+      # main (schedule), del que sí se heredan. Son ~450 MB, no 2 GB.
       - name: Cache Cargo (Windows)
+        if: runner.os == 'Windows'
         uses: actions/cache@v4
         with:
           path: |
@@ -42,16 +73,47 @@ jobs:
           restore-keys: |
             windows-cargo-release-
 
+      - name: Cache vcpkg (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.vcpkg-archives
+          # Clave con run_id para que cada run pueda añadir binarios nuevos;
+          # restore-keys trae el archivo acumulado anterior.
+          key: vcpkg-archives-x64-windows-rel-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-archives-x64-windows-rel-
+
       - name: Cache MPV DLL (Windows)
+        if: runner.os == 'Windows'
         id: cache-mpv
         uses: actions/cache@v4
         with:
           path: third_party/mpv/libmpv-2.dll
           # Cambia el sufijo -v1 para forzar una descarga nueva de mpv.
           key: mpv-dll-x64-windows-v1
+
+      - name: Cache Flatpak SDK y runtime
+        if: runner.os == 'Linux'
+        id: cache-flatpak-sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/flatpak
+          # El SDK cambia pocas veces; versiona manualmente con el sufijo.
+          key: flatpak-sdk-freedesktop-24.08-v1
+
+      - name: Cache cargo-sources.json
+        if: runner.os == 'Linux'
+        id: cache-cargo-sources
+        uses: actions/cache@v4
+        with:
+          path: packaging/flatpak/cargo-sources.json
+          # Se regenera solo cuando cambia el lockfile.
+          key: flatpak-cargo-sources-${{ hashFiles('Cargo.lock') }}
       # ──────────────────────────────────────────────────────────────────────
 
       - name: Dependencias de sistema (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           # Usa el vcpkg pre-instalado del runner en vez de clonar uno nuevo
@@ -87,13 +149,37 @@ jobs:
             Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\third_party\mpv\libmpv-2.dll" -Force
           }
 
-      - name: Compilar release
+      - name: Instalar Flatpak y dependencias (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder python3-aiohttp python3-tomlkit
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Instalar Flatpak SDK (si no estaba en caché)
+        if: runner.os == 'Linux' && steps.cache-flatpak-sdk.outputs.cache-hit != 'true'
+        run: |
+          flatpak install -y --user flathub \
+            org.freedesktop.Platform//24.08 \
+            org.freedesktop.Sdk//24.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//24.08
+
+      - name: Generar cargo-sources.json (si Cargo.lock cambió)
+        if: runner.os == 'Linux' && steps.cache-cargo-sources.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o flatpak-cargo-generator.py \
+            https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
+          python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+
+      - name: Compilar release (Windows)
+        if: runner.os == 'Windows'
         run: cargo build --release -p rod-app
         env:
           # build.rs de rod-subs necesita ASS_DIR para saber de dónde copiar las DLLs.
           ASS_DIR: ${{ env.ASS_DIR }}
 
-      - name: Empaquetar ZIP y NSIS (libmpv LGPL)
+      - name: Empaquetar ZIP y NSIS (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
@@ -123,77 +209,33 @@ jobs:
           & $makensis "/DSTAGING=$staging" "/DOUTFILE=$exe" packaging/windows/instalar.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis falló con $LASTEXITCODE" }
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-artifacts
-          path: release-artifacts/*
-
-  linux-flatpak:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Versión del tag
-        id: ver
-        run: |
-          TAG="${{ github.ref_name }}"
-          if [[ "$TAG" =~ ^v(.+)$ ]]; then VER="${BASH_REMATCH[1]}"; else VER="2.0.0"; fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-
-      # ── Cachés ────────────────────────────────────────────────────────────
-      - name: Cache Flatpak SDK y runtime
-        id: cache-flatpak-sdk
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/flatpak
-          # El SDK cambia pocas veces; versiona manualmente con el sufijo.
-          key: flatpak-sdk-freedesktop-24.08-v1
-
-      - name: Cache cargo-sources.json
-        id: cache-cargo-sources
-        uses: actions/cache@v4
-        with:
-          path: packaging/flatpak/cargo-sources.json
-          # Se regenera solo cuando cambia el lockfile.
-          key: flatpak-cargo-sources-${{ hashFiles('Cargo.lock') }}
-      # ──────────────────────────────────────────────────────────────────────
-
-      - name: Instalar Flatpak y dependencias
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder python3-aiohttp python3-tomlkit
-          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-
-      - name: Instalar Flatpak SDK (si no estaba en caché)
-        if: steps.cache-flatpak-sdk.outputs.cache-hit != 'true'
-        run: |
-          flatpak install -y --user flathub \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08 \
-            org.freedesktop.Sdk.Extension.rust-stable//24.08
-
-      - name: Generar cargo-sources.json (si Cargo.lock cambió)
-        if: steps.cache-cargo-sources.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o flatpak-cargo-generator.py \
-            https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
-          python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
-
-      - name: Compilar y empaquetar Flatpak
+      - name: Compilar y empaquetar Flatpak (Linux)
+        if: runner.os == 'Linux'
         run: |
           flatpak-builder --user --force-clean --repo=repo build-dir packaging/flatpak/com.migue.opendialogue.yml
           mkdir -p release-artifacts
           flatpak build-bundle repo "release-artifacts/OpenDialogue-${{ steps.ver.outputs.version }}-linux-x86_64.flatpak" com.migue.opendialogue
 
-      - uses: actions/upload-artifact@v4
+      - name: Subir artefactos (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: release-artifacts/*
+          # El ZIP y el .exe de NSIS ya vienen comprimidos.
+          compression-level: 0
+
+      - name: Subir artefactos (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
         with:
           name: flatpak-artifact
           path: release-artifacts/*.flatpak
+          compression-level: 0
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux-flatpak]
+    needs: [build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

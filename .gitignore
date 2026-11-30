@@ -1,5 +1,9 @@
 /target
 
+# vcpkg: archivos binarios que el CI cachea y árbol de instalación del release
+/.vcpkg-archives/
+/vcpkg_installed/
+
 # libmpv: binarios locales, no van al repo (ver third_party/mpv/README.md)
 # excepción: mpv.lib (13 KB) sí se versiona, porque el CI lo necesita para
 # enlazar en Windows y no puede descargar la DLL (SourceForge bloquea agentes).
