@@ -37,6 +37,8 @@ struct RustyDialogue {
     toasts: ui::toast::Toasts,
     panel_atajos: ui::atajos::EstadoAtajos,
     acerca_de: ui::chrome::EstadoAcercaDe,
+    /// Hay medidas de layout cambiadas sin escribir en preferencias.
+    prefs_pendientes: bool,
 }
 
 fn nuevo() -> Pantalla {
@@ -60,18 +62,36 @@ fn nuevo_con(ruta_indice: &Path, ruta_recovery: &Path) -> Pantalla {
 
 impl RustyDialogue {
     fn nuevo(formato: wgpu::TextureFormat) -> Self {
+        Self::nuevo_en(
+            formato,
+            &recientes::ruta_indice(),
+            &recovery_io::ruta(),
+            Preferencias::cargar(),
+        )
+    }
+
+    /// Constructor con las rutas inyectadas: los tests no deben leer ni
+    /// reescribir los recientes/recovery/preferencias reales del usuario
+    /// (`nuevo_con` poda entradas inválidas y reescribe el índice al arrancar).
+    fn nuevo_en(
+        formato: wgpu::TextureFormat,
+        ruta_indice: &Path,
+        ruta_recovery: &Path,
+        preferencias: Preferencias,
+    ) -> Self {
         let (tx_dialogos, rx_dialogos) = std::sync::mpsc::channel();
         Self {
-            pantalla: nuevo(),
+            pantalla: nuevo_con(ruta_indice, ruta_recovery),
             tx_dialogos,
             rx_dialogos,
             formato,
             gpu: Arc::new(Mutex::new(None)),
-            preferencias: Preferencias::cargar(),
+            preferencias,
             ajustes: Default::default(),
             toasts: Default::default(),
             panel_atajos: Default::default(),
             acerca_de: Default::default(),
+            prefs_pendientes: false,
         }
     }
 
@@ -305,10 +325,13 @@ impl eframe::App for RustyDialogue {
         let capturando_teclado = self.ajustes.abierto
             || self.panel_atajos.abierto
             || matches!(&self.pantalla, Pantalla::Editor(editor) if editor.texto_inline_activo());
-        // Solo el campo de texto del subtítulo consume las teclas desnudas:
-        // el foco en un botón, slider o buscador no debe bloquear Espacio/E/S/M.
+        // Cualquier campo de texto con foco consume las teclas desnudas: el
+        // buscador de subtítulos, el nombre de un hablante o el hex de color
+        // también reciben S/M/A/dígitos/Espacio si no se mira. El foco en un
+        // botón, slider o combo no bloquea los atajos.
         let foco_en_texto = matches!(&self.pantalla, Pantalla::Editor(editor) if editor.texto.foco)
-            || capturando_teclado;
+            || capturando_teclado
+            || ctx.wants_keyboard_input();
         let atajos = &self.preferencias.atajos;
         let pulsaciones: Vec<Comando> = if capturando_teclado {
             Vec::new()
@@ -438,7 +461,13 @@ impl eframe::App for RustyDialogue {
             self.preferencias.ancho_panel = medidas.ancho_panel;
             self.preferencias.alto_timeline = medidas.alto_timeline;
             self.preferencias.panel_visible = medidas.panel_visible;
+            // Arrastrar un divisor cambia las medidas en cada frame: se
+            // escribe una sola vez, al soltar el ratón, y no a 60 Hz.
+            self.prefs_pendientes = true;
+        }
+        if self.prefs_pendientes && !ctx.input(|entrada| entrada.pointer.any_down()) {
             let _ = self.preferencias.guardar();
+            self.prefs_pendientes = false;
         }
         if let Pantalla::Editor(editor) = &self.pantalla
             && (editor.seguir != self.preferencias.seguir
@@ -520,12 +549,13 @@ mod tests {
     use rod_app::inicio::Salida;
 
     fn app_de_prueba() -> RustyDialogue {
-        let mut app = RustyDialogue::nuevo(wgpu::TextureFormat::Bgra8Unorm);
-        app.pantalla = super::nuevo_con(
-            &std::env::temp_dir().join(format!("rod-router-{}", std::process::id())),
-            &std::env::temp_dir().join(format!("rod-recovery-{}", std::process::id())),
-        );
-        app
+        let base = std::env::temp_dir().join(format!("rod-main-{}", std::process::id()));
+        RustyDialogue::nuevo_en(
+            wgpu::TextureFormat::Bgra8Unorm,
+            &base.join("recientes.json"),
+            &base.join("recovery.json"),
+            super::Preferencias::default(),
+        )
     }
 
     #[test]

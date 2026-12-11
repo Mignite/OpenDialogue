@@ -236,13 +236,7 @@ impl From<serde_json::Error> for ErrorProyecto {
 /// entero; un `.cdp` truncado es peor que uno ausente.
 pub fn guardar_proyecto(ruta: &Path, proyecto: &Proyecto) -> Result<(), ErrorProyecto> {
     let texto = rod_core::a_json(proyecto)?;
-    let temporal = ruta.with_extension("tmp");
-    std::fs::write(&temporal, texto).map_err(ErrorProyecto::Io)?;
-    std::fs::rename(&temporal, ruta).map_err(|error| {
-        // El temporal no debe quedar tirado si el rename falla.
-        let _ = std::fs::remove_file(&temporal);
-        ErrorProyecto::Io(error)
-    })
+    crate::escritura::atomica(ruta, texto.as_bytes()).map_err(ErrorProyecto::Io)
 }
 
 pub fn abrir_proyecto(ruta: &Path) -> Result<Proyecto, ErrorProyecto> {

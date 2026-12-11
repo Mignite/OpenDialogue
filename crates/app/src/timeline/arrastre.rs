@@ -301,10 +301,12 @@ fn aplicar_borde(
     // contrario cuando la duración mínima no cabe, y aquí eso movería el borde
     // que el usuario no está tocando.
     let (inicio, fin) = match asa {
-        Asa::Izquierda => (
-            a_milisegundos(tiempo.clamp(0.0, original.fin - DURACION_MINIMA)),
-            original.fin,
-        ),
+        Asa::Izquierda => {
+            // `fin` puede ser menor que la duración mínima (SRT/ASS importado
+            // con un clip de 0.05 s): `clamp` con min > max entra en pánico.
+            let tope = (original.fin - DURACION_MINIMA).max(0.0);
+            (a_milisegundos(tiempo.clamp(0.0, tope)), original.fin)
+        }
         Asa::Derecha => {
             let tope = if marco.duracion > 0.0 {
                 marco.duracion.max(original.inicio + DURACION_MINIMA)
@@ -349,8 +351,11 @@ fn aplicar_bloque(
     let mut delta = marco.vista.tiempo_de(marco.punto.x) - marco.vista.tiempo_de(origen.x);
     delta = clamp_delta_bloque(delta, inicio_min);
     if marco.duracion > 0.0 {
-        // El bloque tampoco puede salirse por la derecha.
-        delta = delta.min(marco.duracion - fin_max);
+        // El bloque tampoco puede salirse por la derecha. Si ya acaba más allá
+        // de la duración, el tope no puede empujarlo hacia atrás en el primer
+        // frame de arrastre: solo se impide seguir moviéndolo a la derecha.
+        let max_delta = (marco.duracion - fin_max).max(0.0);
+        delta = delta.clamp(-inicio_min, max_delta);
     }
 
     let ids: Vec<&str> = originales.iter().map(|o| o.id.as_str()).collect();
@@ -610,6 +615,45 @@ mod tests {
         assert!(arrastre.aplicar(&mut proyecto, marco(0.0, y_de(0))));
         assert!(caption(&proyecto, "cap-1").inicio >= 0.0);
         assert!((caption(&proyecto, "cap-1").inicio - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn arrastrar_el_borde_izquierdo_de_un_clip_minusculo_no_revienta() {
+        let mut proyecto = proyecto();
+        // 0.05 s de duración: `fin - DURACION_MINIMA` es negativo y el clamp
+        // con min > max entraba en pánico.
+        proyecto.captions[0].inicio = 0.0;
+        proyecto.captions[0].fin = 0.05;
+        let (arrastre, _) = empezar(&proyecto, Punto::new(1.0, y_de(0)), &[]);
+        assert!(
+            matches!(
+                arrastre.modo,
+                Modo::Borde {
+                    asa: Asa::Izquierda,
+                    ..
+                }
+            ),
+            "modo: {:?}",
+            arrastre.modo
+        );
+        let _ = arrastre.aplicar(&mut proyecto, marco(100.0, y_de(0)));
+        assert_eq!(caption(&proyecto, "cap-1").fin, 0.05);
+    }
+
+    #[test]
+    fn un_clip_que_acaba_mas_alla_de_la_duracion_no_salta_al_agarrarlo() {
+        let mut proyecto = proyecto();
+        proyecto.captions[0].inicio = 14.0;
+        proyecto.captions[0].fin = 16.0;
+        // x = 750 px -> 15 s, dentro del clip y más allá de los 15 s de video.
+        let (arrastre, _) = empezar(&proyecto, Punto::new(750.0, y_de(0)), &[]);
+        assert!(
+            !arrastre.aplicar(&mut proyecto, marco(750.0, y_de(0))),
+            "sin mover el ratón no puede cambiar nada"
+        );
+        let editado = caption(&proyecto, "cap-1");
+        assert!((editado.inicio - 14.0).abs() < 1e-6);
+        assert!((editado.fin - 16.0).abs() < 1e-6);
     }
 
     #[test]

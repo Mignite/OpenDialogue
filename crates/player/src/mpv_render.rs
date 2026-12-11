@@ -33,6 +33,21 @@ impl RenderContext {
         unsafe { sys::mpv_render_context_update(self.ctx) }
     }
     pub fn render(&self, buf: &mut [u8], width: usize, height: usize) -> libmpv2::Result<()> {
+        // mpv escribe `width * height * 4` bytes por el puntero crudo: un
+        // buffer corto sería un desbordamiento de memoria, no un error de mpv.
+        let bytes = width
+            .checked_mul(height)
+            .and_then(|pixeles| pixeles.checked_mul(4));
+        let valido = width > 0
+            && height > 0
+            && matches!(bytes, Some(bytes) if buf.len() >= bytes)
+            && width <= i32::MAX as usize
+            && height <= i32::MAX as usize;
+        if !valido {
+            return Err(libmpv2::Error::Raw(
+                sys::mpv_error_MPV_ERROR_INVALID_PARAMETER,
+            ));
+        }
         let mut size: [i32; 2] = [width as i32, height as i32];
         let mut stride = width * 4;
 

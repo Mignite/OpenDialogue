@@ -2,6 +2,7 @@ pub mod comandos;
 pub mod dialogos;
 pub mod editor;
 pub mod editor_app;
+pub mod escritura;
 pub mod inicio;
 pub mod menu;
 pub mod preferencias;

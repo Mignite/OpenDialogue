@@ -342,6 +342,8 @@ pub fn aviso_recovery() -> rod_app::recovery_io::AvisoRecovery {
 pub fn editor_de(proyecto: Proyecto, panel: Panel, duracion: f64) -> EditorApp {
     let mut app = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &base_temporal())
         .expect("abre el clip de prueba");
+    // Las capturas no deben escribir en el archivo de presets del usuario.
+    app.fijar_ruta_presets(base_temporal().join("presets_ass.json"));
     *app.presets_mut() = presets_fixture();
     app.preset_seleccionado = Some("p-kiwi".into());
     // El overlay se juzga mejor con un texto largo; se elige el más cercano a

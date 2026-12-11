@@ -8,6 +8,19 @@ const VIDEO: &str = concat!(
     "/../../testdata/clip-15s-2audio.mp4"
 );
 
+/// Ruta temporal única por editor de prueba: sin esto, cualquier edición de
+/// fixture se guarda en el `presets_ass.json` real del usuario y le borra
+/// sus estilos (pasó de verdad: «Kiwi»/«P2» pisaron los presets reales).
+fn ruta_presets_temporal() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CONTADOR: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "rod-presets-test-{}-{}.json",
+        std::process::id(),
+        CONTADOR.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
 fn app(fuente: &str) -> EditorApp {
     let mut proyecto = rod_core::Proyecto::nuevo(VIDEO);
     proyecto.hablantes.push(rod_core::Hablante {
@@ -23,6 +36,7 @@ fn app(fuente: &str) -> EditorApp {
     preset.fontname = fuente.into();
     let mut editor = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
         .expect("abre el clip de prueba");
+    editor.fijar_ruta_presets(ruta_presets_temporal());
     *editor.presets_mut() = vec![preset];
     editor.preset_seleccionado = Some("p1".into());
     editor
@@ -106,6 +120,7 @@ fn apply_cuenta_captions_y_es_un_paso() {
     }
     let mut editor = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
         .expect("abre el clip de prueba");
+    editor.fijar_ruta_presets(ruta_presets_temporal());
     editor.presets_mut().push(rod_core::PresetAss {
         id: "p1".into(),
         nombre: "P1".into(),
@@ -207,6 +222,97 @@ fn sin_overflow_a_300px() {
         formas += 1;
     }
     assert!(formas > 0, "el panel dibujó algo");
+}
+
+/// El `DragValue` solo escribe el valor en `&mut` mientras `dragged()` es
+/// true; al soltar, el frame se reconstruye desde el preset y el valor
+/// arrastrado se perdería si el panel publicara el del frame de suelte.
+#[test]
+fn arrastrar_el_tamano_publica_el_valor_arrastrado() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(320.0, 700.0))
+        .build_ui_state(
+            |ui, estado: &mut EditorApp| {
+                let mensajes = rod_app::ui::paneles::estilos::mostrar(ui, estado, &EN);
+                for mensaje in mensajes {
+                    let _ = rod_app::editor_app::update(estado, mensaje);
+                }
+            },
+            app("Arial"),
+        );
+    rod_app::ui::tema::aplicar(&h.ctx);
+    h.run();
+    // El DragValue se expone como SpinButton con el valor en `value`, no en
+    // `label`: se localiza por rol y valor.
+    let centro = {
+        let nodo = h
+            .query_all_by_role(egui::accesskit::Role::SpinButton)
+            .find(|nodo| {
+                nodo.value()
+                    .as_deref()
+                    .is_some_and(|valor| valor.starts_with("48"))
+            })
+            .expect("el DragValue de tamaño empieza en 48");
+        nodo.rect().center()
+    };
+    h.event(egui::Event::PointerMoved(centro));
+    h.run();
+    h.event(egui::Event::PointerButton {
+        pos: centro,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.run();
+    let mut pos = centro;
+    for _ in 0..4 {
+        pos += egui::vec2(15.0, 0.0);
+        h.event(egui::Event::PointerMoved(pos));
+        h.run();
+    }
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.run();
+    assert_ne!(
+        h.state_mut().presets_mut()[0].fontsize,
+        48.0,
+        "soltar el arrastre debe publicar el tamaño arrastrado, no el 48 del preset"
+    );
+}
+
+/// Editar un preset en un test no debe tocar el archivo real del usuario:
+/// `desde_proyecto_en` carga sus presets, y sin la ruta temporal cada
+/// `cargo test` le sobrescribía los estilos con los fixtures («Kiwi»).
+#[test]
+fn editar_un_preset_no_toca_el_archivo_real() {
+    use rod_app::presets_edicion::CampoPreset;
+    let real = rod_app::presets_io::ruta();
+    let antes = std::fs::read(&real).ok();
+    let mut editor = app("Arial");
+    let _ = rod_app::editor_app::update(
+        &mut editor,
+        rod_app::editor_app::MensajeEditor::EditarPreset(
+            "p1".into(),
+            CampoPreset::Fontsize,
+            "99".into(),
+        ),
+    );
+    assert_eq!(editor.presets_mut()[0].fontsize, 99.0);
+    assert_eq!(
+        std::fs::read(&real).ok(),
+        antes,
+        "la edición escribió en los presets reales del usuario"
+    );
+    let guardados = rod_app::presets_io::leer(editor.ruta_presets());
+    assert_eq!(
+        guardados.iter().find(|p| p.id == "p1").map(|p| p.fontsize),
+        Some(99.0),
+        "la edición tampoco llegó a su temporal"
+    );
 }
 
 #[test]

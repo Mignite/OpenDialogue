@@ -278,14 +278,25 @@ fn etiqueta(ui: &mut egui::Ui, texto: &str) {
 /// Publica el valor que el widget acaba de producir. Recibir el valor evita
 /// leer un borrador viejo: los `DragValue` y el `ComboBox` guardan su estado en
 /// una variable local y solo suelta el resultado al terminar el arrastre.
+///
+/// El `DragValue` solo escribe en la variable local en los frames con
+/// `dragged()`; al soltar, el frame se reconstruye desde el preset y el valor
+/// arrastrado ya no está. Por eso cada frame con cambios deja el valor en el
+/// borrador, y el frame de suelte publica el borrador, no el valor del frame.
 fn aplicar_campo(
     preset: &rod_core::PresetAss,
     campo: CampoPreset,
     valor: String,
     respuesta: egui::Response,
+    borradores: &mut std::collections::HashMap<(String, CampoPreset), String>,
     mensajes: &mut Vec<MensajeEditor>,
 ) {
+    let clave = (preset.id.clone(), campo);
+    if respuesta.changed() {
+        borradores.insert(clave.clone(), valor.clone());
+    }
     if respuesta.drag_stopped() || respuesta.lost_focus() {
+        let valor = borradores.get(&clave).cloned().unwrap_or(valor);
         mensajes.push(MensajeEditor::EditarPreset(preset.id.clone(), campo, valor));
     }
 }
@@ -388,6 +399,7 @@ fn editor_preset(
                 CampoPreset::Fontsize,
                 tamano.to_string(),
                 respuesta,
+                &mut state.borradores_preset,
                 mensajes,
             );
         });
@@ -443,6 +455,7 @@ fn editor_preset(
                 CampoPreset::Outline,
                 grosor.to_string(),
                 respuesta,
+                &mut state.borradores_preset,
                 mensajes,
             );
         });
@@ -467,6 +480,7 @@ fn editor_preset(
             CampoPreset::Shadow,
             sombra.to_string(),
             respuesta,
+            &mut state.borradores_preset,
             mensajes,
         );
     });
@@ -481,6 +495,7 @@ fn editor_preset(
             CampoPreset::MarginV,
             margen.to_string(),
             respuesta,
+            &mut state.borradores_preset,
             mensajes,
         );
     });
@@ -571,6 +586,13 @@ fn campo_color(
     state.borradores_preset.insert(clave, borrador);
     // Un hex a medias se conserva como borrador pero no toca el preset.
     if es_hex_valido(&valor) {
-        aplicar_campo(preset, campo, valor, respuesta, mensajes);
+        aplicar_campo(
+            preset,
+            campo,
+            valor,
+            respuesta,
+            &mut state.borradores_preset,
+            mensajes,
+        );
     }
 }

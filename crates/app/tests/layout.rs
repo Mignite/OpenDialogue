@@ -363,7 +363,13 @@ fn el_picker_de_color_aparece_con_un_solo_clic() {
     let mut preset = rod_core::preset_por_defecto();
     preset.id = "p-color".into();
     preset.nombre = "Color".into();
-    editor.presets_mut().push(preset);
+    // Solo este preset y un archivo temporal: con los presets reales del
+    // usuario la tarjeta puede quedar fuera del scroll y el clic no abre el
+    // picker; además un cambio de color no debe escribir en su archivo.
+    *editor.presets_mut() = vec![preset];
+    editor.fijar_ruta_presets(
+        std::env::temp_dir().join(format!("rod-picker-{}.json", std::process::id())),
+    );
     editor.preset_seleccionado = Some("p-color".into());
     let mut h = egui_kittest::Harness::builder()
         .with_size(egui::vec2(320.0, 700.0))

@@ -573,14 +573,16 @@ pub fn ass_color_to_hex(color: &str) -> String {
     else {
         return "#FFFFFF".into();
     };
+    // Validar ANTES de cortar: un `&Haé…` no ASCII haría panic al indexar por
+    // bytes a mitad de un carácter.
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return "#FFFFFF".into();
+    }
     let (blue, green, red) = match hex.len() {
         6 => (&hex[0..2], &hex[2..4], &hex[4..6]),
         8 => (&hex[2..4], &hex[4..6], &hex[6..8]),
         _ => return "#FFFFFF".into(),
     };
-    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return "#FFFFFF".into();
-    }
     format!("#{red}{green}{blue}").to_uppercase()
 }
 
@@ -607,18 +609,22 @@ pub fn parse_ass_time(input: &str) -> f64 {
     let Some((minutes, rest)) = rest.split_once(':') else {
         return 0.0;
     };
-    let Some((seconds, centiseconds)) = rest.split_once(['.', ',']) else {
+    let Some((seconds, fraccion)) = rest.split_once(['.', ',']) else {
         return 0.0;
     };
-    let (Some(hours), Some(minutes), Some(seconds), Some(centiseconds)) = (
-        parse_u64(hours),
-        parse_u64(minutes),
-        parse_u64(seconds),
-        parse_u64(centiseconds),
-    ) else {
+    let (Some(hours), Some(minutes), Some(seconds)) =
+        (parse_u64(hours), parse_u64(minutes), parse_u64(seconds))
+    else {
         return 0.0;
     };
-    hours as f64 * 3600.0 + minutes as f64 * 60.0 + seconds as f64 + centiseconds as f64 / 100.0
+    // La fracción no siempre son centésimas: hay generadores que escriben
+    // milisegundos ("0:00:01.500"). Se interpreta como decimal según sus
+    // dígitos; al ser solo dígitos, `0.<fracción>` parsea sin sorpresas.
+    if fraccion.is_empty() || !fraccion.chars().all(|c| c.is_ascii_digit()) {
+        return 0.0;
+    }
+    let fraccion = format!("0.{fraccion}").parse::<f64>().unwrap_or(0.0);
+    hours as f64 * 3600.0 + minutes as f64 * 60.0 + seconds as f64 + fraccion
 }
 
 fn parse_u64(value: &str) -> Option<u64> {
@@ -649,12 +655,29 @@ pub fn unescape_ass_text(text: &str) -> String {
         i += 1;
     }
 
-    without_overrides
-        .replace("\\{", "{")
-        .replace("\\}", "}")
-        .replace("\\\\", "\\")
-        .replace("\\N", "\n")
-        .replace("\\n", "\n")
+    // Una sola pasada: encadenar `replace` hacía que `\\` se volviera `\` y
+    // luego ese `\N` literal se convirtiera en salto, rompiendo la ida y
+    // vuelta con `escape_ass_text`.
+    let mut salida = String::with_capacity(without_overrides.len());
+    let mut iter = without_overrides.chars();
+    while let Some(caracter) = iter.next() {
+        if caracter != '\\' {
+            salida.push(caracter);
+            continue;
+        }
+        match iter.next() {
+            Some('\\') => salida.push('\\'),
+            Some('{') => salida.push('{'),
+            Some('}') => salida.push('}'),
+            Some('N' | 'n') => salida.push('\n'),
+            Some(otro) => {
+                salida.push('\\');
+                salida.push(otro);
+            }
+            None => salida.push('\\'),
+        }
+    }
+    salida
 }
 
 pub fn segmentar_por_solape(captions: &[Caption]) -> Vec<SegmentoAss> {
@@ -977,6 +1000,9 @@ mod tests {
     #[test]
     fn falls_back_to_white_on_garbage() {
         assert_eq!(ass_color_to_hex("rojo"), "#FFFFFF");
+        // No ASCII: cortar por bytes a mitad de carácter haría panic.
+        assert_eq!(ass_color_to_hex("&Haéabc"), "#FFFFFF");
+        assert_eq!(ass_color_to_hex("&HZZZZZZ"), "#FFFFFF");
     }
 
     // --- formatAssTime ---------------------------------------------------
@@ -1006,6 +1032,9 @@ mod tests {
     fn parses_the_ass_format() {
         assert!((parse_ass_time("0:00:01.50") - 1.5).abs() < 1e-3);
         assert!((parse_ass_time("1:01:01.50") - 3661.5).abs() < 1e-3);
+        // La fracción no siempre trae dos dígitos: se lee como decimal.
+        assert!((parse_ass_time("0:00:01.500") - 1.5).abs() < 1e-3);
+        assert!((parse_ass_time("0:00:01.5") - 1.5).abs() < 1e-3);
     }
 
     #[test]
@@ -1052,6 +1081,9 @@ mod tests {
     fn survives_the_escape_round_trip() {
         let original = "antes\ndespués {con llaves} y \\ barra";
         assert_eq!(unescape_ass_text(&escape_ass_text(original)), original);
+        // Un `\N` literal del usuario no puede volverse salto al reimportar.
+        let literal = "texto \\N que no es salto";
+        assert_eq!(unescape_ass_text(&escape_ass_text(literal)), literal);
     }
 
     // --- sanitizeNombreDialogo -------------------------------------------

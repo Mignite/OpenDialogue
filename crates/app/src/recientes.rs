@@ -46,13 +46,7 @@ pub fn leer_indice(ruta: &Path) -> Vec<PathBuf> {
 pub fn escribir_indice(ruta: &Path, rutas: &[PathBuf]) -> std::io::Result<()> {
     let texto = serde_json::to_string_pretty(rutas)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let temporal = ruta.with_extension("tmp");
-    std::fs::write(&temporal, texto)?;
-    if let Err(error) = std::fs::rename(&temporal, ruta) {
-        let _ = std::fs::remove_file(&temporal);
-        return Err(error);
-    }
-    Ok(())
+    crate::escritura::atomica(ruta, texto.as_bytes())
 }
 
 /// Pone `proyecto` delante, quita duplicados y recorta a [`TOPE`].

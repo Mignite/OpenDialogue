@@ -2669,7 +2669,7 @@ dependencies = [
 
 [[package]]
 name = "rod-app"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "eframe",
  "egui",
@@ -2690,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "rod-core"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "rod-player"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "image",
  "libmpv2",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "rod-subs"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "image",
  "libmpv2",

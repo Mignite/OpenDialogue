@@ -36,6 +36,40 @@ pub struct Picos {
     pub rms: Vec<f32>,
 }
 
+/// Acumula máximo y RMS por ventana. Avanza un frame por vez (no una muestra
+/// por plano): en estéreo, si el índice contara los dos planos, la waveform
+/// saldría comprimida a la mitad y desalineada del audio.
+fn acumular(
+    muestras: &[Vec<f32>],
+    por_ventana: u64,
+    indice: &mut u64,
+    max: &mut Vec<f32>,
+    sumas: &mut Vec<f64>,
+    cuentas: &mut Vec<u64>,
+) {
+    let frames = muestras.iter().map(Vec::len).max().unwrap_or(0);
+    for frame in 0..frames {
+        let ventana = (*indice / por_ventana) as usize;
+        while max.len() <= ventana {
+            max.push(0.0);
+            sumas.push(0.0);
+            cuentas.push(0);
+        }
+        for plano in muestras {
+            let Some(&valor) = plano.get(frame) else {
+                continue;
+            };
+            let abs = valor.abs();
+            if abs > max[ventana] {
+                max[ventana] = abs;
+            }
+            sumas[ventana] += f64::from(valor) * f64::from(valor);
+            cuentas[ventana] += 1;
+        }
+        *indice += 1;
+    }
+}
+
 /// Decodifica la primera pista de audio y acumula máximo y RMS por décima de
 /// segundo. Un archivo sin audio, roto o con códec no soportado da error.
 pub fn analizar(ruta: &Path) -> Result<Picos, ErrorWaveform> {
@@ -111,23 +145,14 @@ pub fn analizar(ruta: &Path) -> Result<Picos, ErrorWaveform> {
                 .collect(),
             _ => continue,
         };
-        for plano in &muestras {
-            for &valor in plano {
-                let ventana = (indice / por_ventana) as usize;
-                while max.len() <= ventana {
-                    max.push(0.0);
-                    sumas.push(0.0);
-                    cuentas.push(0);
-                }
-                let abs = valor.abs();
-                if abs > max[ventana] {
-                    max[ventana] = abs;
-                }
-                sumas[ventana] += valor as f64 * valor as f64;
-                cuentas[ventana] += 1;
-                indice += 1;
-            }
-        }
+        acumular(
+            &muestras,
+            por_ventana,
+            &mut indice,
+            &mut max,
+            &mut sumas,
+            &mut cuentas,
+        );
     }
 
     if max.is_empty() {
@@ -158,4 +183,30 @@ pub fn analizar_en_hilo(ruta: PathBuf) -> Receiver<Result<Picos, ErrorWaveform>>
         let _ = tx.send(analizar(&ruta));
     });
     rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::acumular;
+
+    #[test]
+    fn el_estereo_avanza_una_ventana_por_frame() {
+        let mono = vec![vec![0.5_f32; 2_000]];
+        let estereo = vec![vec![0.5_f32; 2_000], vec![0.25_f32; 2_000]];
+        for muestras in [&mono, &estereo] {
+            let (mut max, mut sumas, mut cuentas, mut indice) =
+                (Vec::new(), Vec::new(), Vec::new(), 0_u64);
+            acumular(
+                muestras,
+                100,
+                &mut indice,
+                &mut max,
+                &mut sumas,
+                &mut cuentas,
+            );
+            assert_eq!(indice, 2_000, "un frame por ventana, no uno por plano");
+            assert_eq!(max.len(), 20, "2000 frames / 100 = 20 ventanas");
+            assert_eq!(max[0], 0.5);
+        }
+    }
 }

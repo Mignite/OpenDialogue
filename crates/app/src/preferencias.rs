@@ -114,9 +114,6 @@ impl Preferencias {
     }
 
     pub fn guardar_en(&self, ruta: &Path) -> std::io::Result<()> {
-        if let Some(carpeta) = ruta.parent() {
-            std::fs::create_dir_all(carpeta)?;
-        }
         let datos = Datos {
             ancho_panel: self.ancho_panel,
             alto_timeline: self.alto_timeline,
@@ -132,15 +129,27 @@ impl Preferencias {
         };
         let texto = serde_json::to_string_pretty(&datos)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        let temporal = ruta.with_extension("tmp");
-        std::fs::write(&temporal, texto)?;
-        if ruta.exists() {
-            std::fs::remove_file(ruta)?;
-        }
-        std::fs::rename(&temporal, ruta)
+        crate::escritura::atomica(ruta, texto.as_bytes())
     }
 
     pub fn atajo(&self, comando: Comando) -> Option<Atajo> {
         self.atajos.atajo(comando)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Preferencias;
+
+    #[test]
+    fn guardar_dos_veces_reemplaza_el_archivo_anterior() {
+        let ruta = std::env::temp_dir().join(format!("rod-prefs-{}.json", std::process::id()));
+        let mut prefs = Preferencias::default();
+        prefs.guardar_en(&ruta).expect("primera escritura");
+        prefs.ancho_panel = 400.0;
+        prefs.guardar_en(&ruta).expect("reemplaza la primera");
+        assert_eq!(Preferencias::cargar_en(&ruta).ancho_panel, 400.0);
+        assert!(!ruta.with_extension("tmp").exists(), "queda el temporal");
+        let _ = std::fs::remove_file(ruta);
     }
 }

@@ -124,11 +124,7 @@ pub fn escribir(ruta: &Path, contenido: Option<&str>) -> std::io::Result<()> {
     if let Some(carpeta) = ruta.parent() {
         std::fs::create_dir_all(carpeta)?;
     }
-    let temporal = ruta.with_extension("tmp");
-    std::fs::write(&temporal, texto)?;
-    std::fs::rename(&temporal, ruta).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temporal);
-    })
+    crate::escritura::atomica(ruta, texto.as_bytes())
 }
 
 #[cfg(test)]

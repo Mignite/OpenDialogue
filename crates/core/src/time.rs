@@ -1,10 +1,19 @@
 pub fn format_time(seconds: f64) -> String {
-    let hours = (seconds / 3600.0).floor();
-    let minutes = ((seconds % 3600.0) / 60.0).floor();
-    let whole_seconds = (seconds % 60.0).floor();
-    let hundredths = ((seconds % 1.0) * 100.0).floor();
+    // Centésimas totales redondeadas: truncar la parte fraccionaria imprimía
+    // 0.29 como 00:00:00.28 por representación IEEE 754, y un tiempo negativo
+    // salía como "-1:-1:-1.-50".
+    let total_centesimas = if seconds.is_finite() {
+        (seconds.max(0.0) * 100.0).round() as u64
+    } else {
+        0
+    };
+    let centesimas = total_centesimas % 100;
+    let total_segundos = total_centesimas / 100;
+    let segundos = total_segundos % 60;
+    let minutos = (total_segundos / 60) % 60;
+    let horas = total_segundos / 3600;
 
-    format!("{hours:02.0}:{minutes:02.0}:{whole_seconds:02.0}.{hundredths:02.0}")
+    format!("{horas:02}:{minutos:02}:{segundos:02}.{centesimas:02}")
 }
 
 pub fn parse_time_input(input: &str) -> Option<f64> {
@@ -75,5 +84,18 @@ mod tests {
     fn keeps_decimal_seconds_as_seconds() {
         assert_eq!(parse_time_input("1.5"), Some(1.5));
         assert_eq!(parse_time_input("00:01:30.50"), Some(90.5));
+    }
+
+    #[test]
+    fn redondea_las_centesimas_en_vez_de_truncarlas() {
+        assert_eq!(format_time(0.29), "00:00:00.29");
+        assert_eq!(format_time(0.57), "00:00:00.57");
+        assert_eq!(format_time(59.999), "00:01:00.00");
+    }
+
+    #[test]
+    fn un_tiempo_negativo_o_no_finito_no_rompe_el_formato() {
+        assert_eq!(format_time(-1.5), "00:00:00.00");
+        assert_eq!(format_time(f64::NAN), "00:00:00.00");
     }
 }

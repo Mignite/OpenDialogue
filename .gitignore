@@ -1,5 +1,10 @@
 /target
 
+# restos de la app Tauri: dependencias, build del frontend y target del backend
+/node_modules/
+/dist/
+/src-tauri/target/
+
 # vcpkg: archivos binarios que el CI cachea y árbol de instalación del release
 /.vcpkg-archives/
 /vcpkg_installed/

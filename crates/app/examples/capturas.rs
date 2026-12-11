@@ -132,6 +132,8 @@ fn capturar_editor(
     )
     .expect("abre el clip de prueba");
     let mut app = app;
+    // Las capturas no deben escribir en el archivo de presets del usuario.
+    app.fijar_ruta_presets(std::env::temp_dir().join("rod-presets-capturas.json"));
     if let Some(panel) = panel {
         if panel == rod_app::editor_app::Panel::Estilos {
             *app.presets_mut() = vec![

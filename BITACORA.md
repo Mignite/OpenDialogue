@@ -1,5 +1,81 @@
 # Bitácora
 
+## 2026-12-11 — Revisión de código antes de 2.0.8
+
+Revisión completa del workspace (dos revisores en paralelo). Corregido y con
+test:
+
+- `ass_color_to_hex` cortaba por bytes antes de validar: un color no ASCII
+  hacía panic. Ahora valida primero.
+- `parse_ass_time` leía la fracción como centésimas fijas: `0:00:01.500` daba
+  6 s. Se interpreta como decimal según sus dígitos.
+- `unescape_ass_text` no era la inversa de `escape_ass_text`: un `\N` literal
+  se volvía salto. Ahora se desescapa en una sola pasada.
+- `format_time` truncaba la fracción (`0.29` → `.28`) y admitía negativos;
+  ahora redondea centésimas y acota a cero.
+- `recolectar` (subs) descarta nodos de libass con ancho/alto no positivos,
+  stride inválido o bitmap nulo antes de formar un `Bitmap`.
+- El log de libass conserva solo las últimas 200 líneas.
+- `mpv_render::render` valida tamaño de buffer y dimensiones antes de dejar que
+  mpv escriba por el puntero crudo.
+- La waveform avanzaba el índice por muestra de cada plano: en estéreo salía a
+  la mitad de largo y desalineada. Ahora avanza un frame por vez.
+- Arrastre del timeline: el borde izquierdo de un clip de menos de 0.1 s hacía
+  panic por `clamp` con min > max; un bloque que acaba más allá de la duración
+  ya no salta al agarrarlo.
+- Atajos: cualquier campo de texto con foco (`ctx.wants_keyboard_input`) capta
+  las teclas desnudas, no solo la barra de texto del caption.
+- Errores al guardar/abrir proyecto se muestran en la barra de estado, no solo
+  en `eprintln` (en release no hay consola).
+- Pasos de historial que faltaban: nudge, marcar tiempo, dividir y edición de
+  tiempos; al crear una línea desde la barra de texto la instantánea se toma
+  antes de agregarla.
+- La rueda solo hace zoom/pan si el puntero está sobre el timeline.
+- Las preferencias de layout se guardan al soltar el divisor, no a 60 Hz.
+- Escrituras de datos: un helper `escritura::atomica` (temporal único por
+  escritura, `sync_all` antes del rename) reemplaza las cinco copias de
+  `write` + `rename`; un corte de corriente ya no puede dejar un JSON vacío.
+- Tests que escribían en datos reales del usuario: los presets (hoy) y los
+  recientes/recovery en `app_de_prueba`; el picker de color dependía de los
+  presets reales. Todos usan rutas temporales.
+
+Pendiente (documentado, no tocado en esta pasada): abrir otro proyecto con
+cambios sin guardar no pide confirmación y puede perder ediciones; un archivo
+de configuración corrupto se sobrescribe con la semilla en el primer guardado;
+importación ASS tolerante con variantes de `ScriptType`; persistencia del
+ancho del gutter y pistas colapsadas; clonado del frame de 8.3 MB durante la
+reproducción.
+
+## 2026-12-10 — Presets reales pisados, DragValue y scroll del timeline
+
+- Los tests y capturas guardaban sus presets de fixture en el
+  `presets_ass.json` real: `desde_proyecto_en` carga los del usuario y
+  cualquier `EditarPreset`/`BorrarPreset` los sobrescribía. El archivo del
+  usuario quedó con «Kiwi»/«P2» de los fixtures. Ahora hay
+  `EditorApp::fijar_ruta_presets` y cada arnés usa un temporal; un test
+  comprueba que editar en un test no toca el archivo real. Alternativa
+  descartada: cambiar solo los ids de los fixtures, que no protege de futuros
+  tests que reutilicen la ruta real.
+- El tamaño de fuente del panel de Estilos no cambiaba al arrastrarlo: el
+  `DragValue` solo escribe en la variable local durante `dragged()` y el
+  panel publicaba en `drag_stopped()`, cuando el frame ya se había
+  reconstruido desde el preset. El valor se guarda como borrador en cada
+  frame con cambios y se publica el borrador al soltar. Test de UI con
+  kittest (`arrastrar_el_tamano_publica_el_valor_arrastrado`).
+- Scroll de pistas del timeline: `y_de_fila` restaba el scroll también a la
+  fila de audio (que debe quedar fija) y nada recortaba las filas a la región
+  bajo el audio, así que al desplazar se pintaban sobre la regla y la barra
+  de herramientas. La fila 0 ya no se desplaza, todo lo móvil se pinta con un
+  `Painter` recortado a esa región y el hit-test del chevron usa el mismo
+  recorte. Test de UI que busca `Audio` y `TIMELINE` y exige que no se pisen.
+- Etiquetas de clips solapados: dos captions en el mismo carril pintaban su
+  texto en el mismo punto. Las etiquetas se pintan al final, de la última a
+  la primera, y se descarta la que se pisa con otra ya visible.
+- `preferencias::guardar_en` borraba el archivo bueno antes del rename: un
+  fallo entre ambos pasos perdía las preferencias. Ahora el rename
+  reemplaza el destino (Windows lo soporta vía `MoveFileEx`) y el temporal
+  se limpia si falla.
+
 ## 2026-11-26 — Divisor lateral, picker y playhead
 
 - El ancho del panel lateral volvía a su valor inicial por la misma causa que

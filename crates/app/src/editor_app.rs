@@ -286,8 +286,8 @@ impl EstadoTexto {
                 texto: borrador.clone(),
                 hablante_id: None,
             };
-            state.editor.agregar(caption);
             state.editor.registrar_historial();
+            state.editor.agregar(caption);
             state.editor.seleccionar_uno(&id);
             state.texto.objetivo = Some(id);
             refrescar_preview(state);
@@ -468,6 +468,20 @@ impl EditorApp {
     /// Presets cargados, para el panel de Estilos y sus pruebas.
     pub fn presets_mut(&mut self) -> &mut Vec<rod_core::PresetAss> {
         &mut self.presets
+    }
+
+    /// Ruta a la que se guardan los presets. Los tests y arneses de captura
+    /// la apuntan a un temporal: `desde_proyecto_en` carga los presets reales
+    /// del usuario, y cualquier edición de fixture —un `BorrarPreset`, un
+    /// arrastre— los sobrescribiría en silencio con los datos de la prueba.
+    pub fn fijar_ruta_presets(&mut self, ruta: PathBuf) {
+        self.ruta_presets = ruta;
+    }
+
+    /// Ruta a la que se guardan los presets, para comprobar en tests que una
+    /// edición se persistió donde debía.
+    pub fn ruta_presets(&self) -> &std::path::Path {
+        &self.ruta_presets
     }
 
     /// Espejo de los modificadores del teclado, para la marquesina con Shift.
@@ -1250,6 +1264,11 @@ fn importar_autosubs_txt(state: &mut EditorApp, ruta_txt: Option<PathBuf>) -> Ta
 fn nudge_seleccion(state: &mut EditorApp, delta: f64) -> Tarea {
     let duracion = state.duration;
     let ids = state.editor.seleccion.clone();
+    if ids.is_empty() {
+        return Tarea::Ninguna;
+    }
+    // Un solo paso de historial para todo el nudge.
+    state.editor.registrar_historial();
     for id in ids {
         let Some(caption) = state
             .editor
@@ -1398,6 +1417,10 @@ fn marcar_tiempo(state: &mut EditorApp, entrada: bool) {
     } else {
         (caption.inicio, t.max(caption.inicio))
     };
+    if (inicio, fin) == (caption.inicio, caption.fin) {
+        return;
+    }
+    state.editor.registrar_historial();
     state
         .editor
         .editar_tiempos(&id, inicio, fin, state.duration);
@@ -1424,6 +1447,8 @@ fn dividir_en_playhead(state: &mut EditorApp) -> Tarea {
     if corte <= caption.inicio || corte >= caption.fin {
         return Tarea::Ninguna;
     }
+    // Las dos ediciones (recortar y crear la segunda) son un solo paso.
+    state.editor.registrar_historial();
     state
         .editor
         .editar_tiempos(&id, caption.inicio, corte, state.duration);
@@ -1673,7 +1698,9 @@ fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
             state.recovery = None;
             borrar_recovery(state);
         }
-        Err(error) => eprintln!("no se pudo guardar el proyecto: {error}"),
+        Err(error) => {
+            state.mensaje = Some(format!("No se pudo guardar el proyecto: {error}"));
+        }
     }
 }
 
@@ -1793,9 +1820,13 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         // en disco: no hay cambios sin guardar.
                         state.limpio = state.editor.proyecto().clone();
                     }
-                    Err(error) => eprintln!("no se pudo abrir el proyecto: {error}"),
+                    Err(error) => {
+                        state.mensaje = Some(format!("No se pudo abrir el proyecto: {error}"));
+                    }
                 },
-                Err(error) => eprintln!("no se pudo leer el proyecto: {error}"),
+                Err(error) => {
+                    state.mensaje = Some(format!("No se pudo leer el proyecto: {error}"));
+                }
             }
         }
         MensajeEditor::GuardarProyecto | MensajeEditor::GuardarProyectoComo => {
@@ -2068,6 +2099,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     _ => (inicio, fin),
                 };
                 if (inicio, fin) != actuales.unwrap() {
+                    state.editor.registrar_historial();
                     state
                         .editor
                         .editar_tiempos(&id, inicio, fin, state.duration);
@@ -3042,5 +3074,35 @@ mod tests {
         assert_eq!(editor.editor.proyecto().captions[0].texto, "Nuevo");
         assert!(editor.editor.deshacer());
         assert_eq!(editor.editor.proyecto().captions[0].texto, "Original");
+    }
+
+    #[test]
+    fn dividir_es_un_solo_paso_de_historial() {
+        let mut editor = editor_con_caption();
+        editor.editor.proyecto_mut().captions[0].fin = 4.0;
+        editor.set_position(2.0);
+        let _ = update(&mut editor, MensajeEditor::Seleccionar("c1".into()));
+
+        let _ = update(&mut editor, MensajeEditor::Comando(Comando::Dividir));
+        assert_eq!(editor.editor.proyecto().captions.len(), 2);
+
+        assert!(editor.editor.deshacer(), "dividir debe ser deshacible");
+        let captions = &editor.editor.proyecto().captions;
+        assert_eq!(
+            captions.len(),
+            1,
+            "un solo Ctrl+Z deshace la división entera"
+        );
+        assert_eq!(captions[0].fin, 4.0);
+    }
+
+    #[test]
+    fn nudge_y_marcar_tiempo_son_deshacibles() {
+        let mut editor = editor_con_caption();
+        let _ = update(&mut editor, MensajeEditor::Seleccionar("c1".into()));
+        let _ = update(&mut editor, MensajeEditor::Comando(Comando::NudgeDerecha));
+        assert!((editor.editor.proyecto().captions[0].inicio - 1.1).abs() < 1e-6);
+        assert!(editor.editor.deshacer());
+        assert!((editor.editor.proyecto().captions[0].inicio - 1.0).abs() < 1e-6);
     }
 }

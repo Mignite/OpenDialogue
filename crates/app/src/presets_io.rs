@@ -28,14 +28,7 @@ pub fn leer(ruta: &Path) -> Vec<PresetAss> {
 /// Escribe los presets con `tmp` + `rename`: un crash a mitad no deja un JSON
 /// truncado que se lea como «sin presets» en el arranque siguiente.
 pub fn escribir(ruta: &Path, presets: &[PresetAss]) -> std::io::Result<()> {
-    if let Some(carpeta) = ruta.parent() {
-        std::fs::create_dir_all(carpeta)?;
-    }
-    let temporal = ruta.with_extension("tmp");
-    std::fs::write(&temporal, presets_a_json(presets))?;
-    std::fs::rename(&temporal, ruta).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temporal);
-    })
+    crate::escritura::atomica(ruta, presets_a_json(presets).as_bytes())
 }
 
 #[cfg(test)]

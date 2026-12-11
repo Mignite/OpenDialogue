@@ -400,6 +400,14 @@ unsafe fn recolectar(head: *mut ffi::ASS_Image) -> Vec<Bitmap> {
     while !nodo.is_null() {
         let imagen = unsafe { &*nodo };
 
+        // Un nodo vacío o incoherente (ancho/alto no positivos, stride menor
+        // que la fila, bitmap nulo) no produce un Bitmap: `from_raw_parts` con
+        // puntero nulo es UB aunque la longitud sea 0.
+        if imagen.w <= 0 || imagen.h <= 0 || imagen.stride < imagen.w || imagen.bitmap.is_null() {
+            nodo = imagen.next;
+            continue;
+        }
+
         // La última fila no está rellena hasta `stride`: el tamaño garantizado
         // es `stride * (h - 1) + w`. Recortar aquí convierte una lectura fuera
         // de rango en un índice fuera de rango (pánico).
@@ -436,8 +444,20 @@ unsafe extern "C" fn recibir_mensaje(
 
     let log = unsafe { &*(data as *const Mutex<Vec<String>>) };
     if let Ok(mut log) = log.lock() {
-        log.push(texto);
+        guardar_en_log(&mut log, texto);
     }
+}
+
+/// Tope del log de libass: se conservan las últimas líneas para no crecer
+/// durante toda la sesión.
+const TOPE_LOG: usize = 200;
+
+/// Añade una línea al log, descartando la más vieja al llegar al tope.
+fn guardar_en_log(log: &mut Vec<String>, linea: String) {
+    if log.len() >= TOPE_LOG {
+        log.remove(0);
+    }
+    log.push(linea);
 }
 
 #[cfg(test)]
@@ -459,6 +479,20 @@ mod tests {
         assert!(
             version.starts_with("0."),
             "libass reportó una versión inesperada: {version}"
+        );
+    }
+
+    #[test]
+    fn el_log_conserva_solo_las_ultimas_lineas() {
+        let mut log = Vec::new();
+        for n in 0..(TOPE_LOG + 10) {
+            guardar_en_log(&mut log, format!("línea {n}"));
+        }
+        assert_eq!(log.len(), TOPE_LOG);
+        assert_eq!(log.first().map(String::as_str), Some("línea 10"));
+        assert_eq!(
+            log.last().map(String::as_str),
+            Some(format!("línea {}", TOPE_LOG + 9).as_str())
         );
     }
 
