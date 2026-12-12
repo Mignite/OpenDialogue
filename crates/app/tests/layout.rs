@@ -223,7 +223,13 @@ fn buscar_fuente_no_cierra_el_desplegable() {
         );
     rod_app::ui::tema::aplicar(&h.ctx);
     h.run();
-    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    // Dos ComboBox en la tarjeta abierta (speaker y fuente); el de fuente
+    // es el último en el orden del árbol accesskit.
+    let combos: Vec<_> = h
+        .query_all_by_role(egui::accesskit::Role::ComboBox)
+        .collect();
+    assert!(combos.len() >= 2, "speaker y fuente: {}", combos.len());
+    combos[combos.len() - 1].click();
     h.run();
     // El campo de búsqueda del popup es el único TextInput vacío.
     let busqueda = h
@@ -546,7 +552,7 @@ fn cabecera_de_la_timeline_uso_botones_de_28px_y_cuatro_divisores() {
     h.run();
 
     let botones: Vec<_> = h.query_all_by_role(egui::accesskit::Role::Button).collect();
-    assert_eq!(botones.len(), 11, "tamaño, ajuste, edición y vista");
+    assert_eq!(botones.len(), 8, "vista, encajar, ajuste, edición y vista");
     for boton in botones {
         assert!(
             (boton.rect().height() - tema::ALTO_CONTROL).abs() < 1.0,

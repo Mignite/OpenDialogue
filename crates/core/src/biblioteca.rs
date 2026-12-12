@@ -95,6 +95,8 @@ pub struct SetHablantes {
 /// Lee la biblioteca desde el JSON guardado. `None`, vacío, corrupto o de
 /// otra versión caen a la biblioteca vacía: una biblioteca ilegible nunca
 /// debe impedir abrir la app (y el archivo en disco no se toca al leer).
+/// Dentro de una versión conocida, cada entrada se parsea por separado: una
+/// entrada inválida se descarta sin tumbar las demás (patrón `preset_desde_valor`).
 pub fn biblioteca_desde_json(texto: Option<&str>) -> Biblioteca {
     let Some(texto) = texto.filter(|texto| !texto.is_empty()) else {
         return Biblioteca::default();
@@ -107,7 +109,41 @@ pub fn biblioteca_desde_json(texto: Option<&str>) -> Biblioteca {
     {
         return Biblioteca::default();
     }
-    serde_json::from_value(valor).unwrap_or_default()
+    fn entradas<T: serde::de::DeserializeOwned>(valor: &serde_json::Value, clave: &str) -> Vec<T> {
+        valor
+            .get(clave)
+            .and_then(serde_json::Value::as_array)
+            .map(|entradas| {
+                entradas
+                    .iter()
+                    .filter_map(|entrada| serde_json::from_value(entrada.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    Biblioteca {
+        version: BIBLIOTECA_VERSION,
+        plantillas_estilo: entradas(&valor, "plantillasEstilo"),
+        plantillas_hablante: entradas(&valor, "plantillasHablante"),
+        sets_hablantes: entradas(&valor, "setsHablantes"),
+    }
+}
+
+/// ¿Este texto es una biblioteca de otra versión (o ilegible) que no se debe
+/// sobrescribir? Sin archivo no hay nada que proteger; con archivo presente
+/// e incompatible, la app arranca con la biblioteca vacía y bloquea la
+/// escritura hasta que el usuario resuelva (copiar el archivo aparte).
+pub fn biblioteca_es_incompatible(texto: Option<&str>) -> bool {
+    let Some(texto) = texto.filter(|texto| !texto.is_empty()) else {
+        return false;
+    };
+    match serde_json::from_str::<serde_json::Value>(texto) {
+        Ok(valor) => {
+            valor.get("version").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(BIBLIOTECA_VERSION))
+        }
+        Err(_) => true,
+    }
 }
 
 /// Serializa la biblioteca en JSON legible (2 espacios), como el resto de

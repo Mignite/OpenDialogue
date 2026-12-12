@@ -445,6 +445,37 @@ mod tests {
     }
 
     #[test]
+    fn siguiente_visible_salta_las_que_no_pasan_el_predicado() {
+        let mut editor = editor();
+        editor.proyecto_mut().captions.clear();
+        for (id, inicio, hablante) in [
+            ("c1", 0.0, Some("sp1")),
+            ("c2", 2.0, None),
+            ("c3", 4.0, Some("sp1")),
+            ("c4", 6.0, None),
+        ] {
+            editor.agregar(Caption {
+                id: id.into(),
+                inicio,
+                fin: inicio + 1.0,
+                texto: id.into(),
+                hablante_id: hablante.map(str::to_owned),
+            });
+        }
+        let sin_asignar = |caption: &Caption| caption.hablante_id.is_none();
+        assert_eq!(
+            editor.siguiente_visible(0, sin_asignar).as_deref(),
+            Some("c2")
+        );
+        // Desde c2, la siguiente sin asignar es c4 (c3 está asignada: oculta).
+        assert_eq!(
+            editor.siguiente_visible(1, sin_asignar).as_deref(),
+            Some("c4")
+        );
+        assert_eq!(editor.siguiente_visible(3, sin_asignar), None);
+    }
+
+    #[test]
     fn edits_and_orders_captions() {
         let mut editor = editor();
         editor.editar_texto("cap-1", "cambiado");

@@ -148,9 +148,32 @@ mod tests {
             actualizado: 2.0,
             ultimo_uso: 3.0,
         });
+        biblioteca.plantillas_estilo.push(PlantillaEstilo {
+            preset: preset_por_defecto(),
+            rev: 3,
+            creado: 1.0,
+            actualizado: 2.0,
+            ultimo_uso: 3.0,
+        });
         let texto = crate::biblioteca_a_json(&biblioteca).expect("serializa la biblioteca");
         assert!(texto.contains("\"version\""), "{texto}");
         assert_eq!(crate::biblioteca_desde_json(Some(&texto)), biblioteca);
+        // Una entrada rota (sin `rev`) se descarta sin tumbar las demás.
+        let mut valor: serde_json::Value = serde_json::from_str(&texto).expect("json válido");
+        valor["plantillasEstilo"].as_array_mut().expect("array")[0]
+            .as_object_mut()
+            .expect("objeto")
+            .remove("rev");
+        let leida = crate::biblioteca_desde_json(Some(&valor.to_string()));
+        assert_eq!(
+            leida.plantillas_estilo.len(),
+            1,
+            "la entrada rota se descarta y la válida queda"
+        );
+        assert_eq!(leida.plantillas_estilo[0].rev, 3);
+        assert!(crate::biblioteca_es_incompatible(Some("{\"version\":99}")));
+        assert!(!crate::biblioteca_es_incompatible(Some(&texto)));
+        assert!(!crate::biblioteca_es_incompatible(None));
         assert_eq!(
             crate::biblioteca_desde_json(Some("{\"version\":99,\"plantillasEstilo\":[]}")),
             Biblioteca::default()

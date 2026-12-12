@@ -422,6 +422,26 @@ fn alto_colapsado() -> f32 {
 }
 
 /// y (en coordenadas de pantalla) del carril `indice` de la lista visible.
+/// Rect de la marquesina en pantalla desde el origen lógico del arrastre
+/// (x desde el eje, y como fila sintética de `ALTO_CARRIL`) y el puntero.
+fn rect_marquesina(
+    origen: timeline::Punto,
+    actual: egui::Pos2,
+    area_min_x: f32,
+    filas: &[Fila],
+    y_audio: f32,
+    scroll: f32,
+    rect: egui::Rect,
+) -> egui::Rect {
+    let fila_modelo =
+        (((origen.y - ALTO_REGLA) / ALTO_CARRIL).floor() as usize).min(filas.len() - 1);
+    let inicio = egui::pos2(
+        area_min_x + origen.x,
+        y_de_fila(filas, fila_modelo, y_audio, scroll) + filas[fila_modelo].alto / 2.0,
+    );
+    egui::Rect::from_two_pos(inicio, actual).intersect(rect)
+}
+
 /// La fila 0 (audio) está fija bajo la regla; el scroll solo desplaza a las
 /// demás, que nacen en `inicio + alto de la fila 0`. Antes el scroll se
 /// restaba también a la fila 0: al desplazar, su nombre se pintaba sobre la
@@ -929,10 +949,24 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     if matches!(
         state.arrastre.as_ref().map(|arrastre| &arrastre.modo),
         Some(crate::timeline::Modo::Marquesina { .. })
-    ) && let Some(actual) = respuesta.interact_pointer_pos()
+    ) && let Some(origen_punto) = state
+        .arrastre
+        .as_ref()
+        .and_then(|arrastre| arrastre.origen())
+        && let Some(actual) = respuesta.interact_pointer_pos()
     {
-        let inicio = actual - respuesta.drag_delta();
-        let rect_marquesina = egui::Rect::from_two_pos(inicio, actual).intersect(rect);
+        // `origen` viene en coordenadas lógicas del arrastre (x desde el eje,
+        // y como fila sintética de ALTO_CARRIL): se invierte con las mismas
+        // helpers que lo crearon, no con el delta del frame.
+        let rect_marquesina = rect_marquesina(
+            origen_punto,
+            actual,
+            area.min.x,
+            &filas,
+            y_audio,
+            scroll,
+            rect,
+        );
         painter.rect_filled(
             rect_marquesina,
             egui::CornerRadius::same(tema::RADIO_CONTROL as u8),
@@ -1208,7 +1242,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
 mod tests {
     use crate::timeline::Punto as Point;
 
-    use super::{fila_en_y, marca_borde, playhead, punto_en_fila, y_de_fila};
+    use super::{fila_en_y, marca_borde, playhead, punto_en_fila, rect_marquesina, y_de_fila};
     use crate::editor_app::{EditorApp, MensajeEditor, update};
     use crate::timeline::{Mensaje, Vista};
 
@@ -1234,6 +1268,42 @@ mod tests {
         update(&mut editor, MensajeEditor::Timeline(Mensaje::Ancho(800.0)));
         editor.vista = Vista::nueva(0.02);
         editor
+    }
+
+    #[test]
+    fn rect_marquesina_usa_el_origen_del_arrastre() {
+        let filas = vec![
+            super::Fila {
+                id: "".into(),
+                nombre: "Audio".into(),
+                color: egui::Color32::WHITE,
+                alto: 40.0,
+                modelo: 0,
+            },
+            super::Fila {
+                id: "sp1".into(),
+                nombre: "Ana".into(),
+                color: egui::Color32::WHITE,
+                alto: 36.0,
+                modelo: 1,
+            },
+        ];
+        let origen = Point::new(
+            100.0,
+            super::ALTO_REGLA + super::ALTO_CARRIL + super::ALTO_CARRIL / 2.0,
+        );
+        let rect = rect_marquesina(
+            origen,
+            egui::pos2(428.0, 146.0),
+            128.0,
+            &filas,
+            26.0,
+            0.0,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0)),
+        );
+        // x: 128 + 100; y: fila 0 (40) + centro de la fila 1 (36/2) desde y_audio=26.
+        assert_eq!(rect.min, egui::pos2(228.0, 26.0 + 40.0 + 18.0));
+        assert_eq!(rect.max, egui::pos2(428.0, 146.0));
     }
 
     #[test]

@@ -302,6 +302,10 @@ fn editar_un_preset_no_toca_el_archivo_real() {
         ),
     );
     assert_eq!(editor.presets_mut()[0].fontsize, 99.0);
+    assert!(
+        rod_app::editor_app::sucio(&editor),
+        "editar un preset debe ensuciar el proyecto"
+    );
     assert_eq!(
         std::fs::read(&real).ok(),
         antes,

@@ -232,6 +232,12 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                         let es_mudo = state.mute_hablantes.contains(&hablante.id);
                         let es_solo = state.solo_hablantes.contains(&hablante.id);
                         kit::menu_boton(ui, textos.mas_acciones, |ui| {
+                            if ui.button(textos.estilo_desde_biblioteca).clicked() {
+                                mensajes.push(MensajeEditor::AbrirBiblioteca(
+                                    ContextoBiblioteca::Speaker(hablante.id.clone()),
+                                ));
+                                ui.close();
+                            }
                             let etiqueta_mute = if es_mudo {
                                 textos.activar_sonido
                             } else {
@@ -274,11 +280,6 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                     // en el menú «···» de la cabecera) y el selector de estilo.
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = tema::ESP_8;
-                        if ui.button(textos.estilo_desde_biblioteca).clicked() {
-                            mensajes.push(MensajeEditor::AbrirBiblioteca(
-                                ContextoBiblioteca::Speaker(hablante.id.clone()),
-                            ));
-                        }
                         let guardar = ui.button(textos.guardar_hablante_biblioteca);
                         guardar.widget_info(|| {
                             egui::WidgetInfo::labeled(
@@ -308,7 +309,7 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                             None => textos.sin_estilo.to_owned(),
                         };
                         let respuesta = egui::ComboBox::from_id_salt(("estilo", &hablante.id))
-                            .width((ui.available_width() - tema::ANCHO_BOTON_28).max(60.0))
+                            .width(ui.available_width().max(60.0))
                             .selected_text(texto)
                             .show_ui(ui, |ui| {
                                 if ui.button(textos.sin_estilo).clicked() {

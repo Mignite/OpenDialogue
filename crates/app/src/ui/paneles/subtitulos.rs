@@ -15,6 +15,7 @@ use crate::ui::texto;
 struct CacheFiltro {
     firma: u64,
     filtro: String,
+    sin_asignar: bool,
     indices: Vec<usize>,
 }
 
@@ -47,30 +48,43 @@ fn firma(proyecto: &rod_core::Proyecto) -> u64 {
 
 /// Índices de las captions que pasan el filtro. Sin filtro son todas; con
 /// filtro se calculan una vez y se reutilizan hasta que cambia el proyecto.
-fn indices_filtrados(ui: &egui::Ui, proyecto: &rod_core::Proyecto, filtro: &str) -> Vec<usize> {
+fn indices_filtrados(
+    ui: &egui::Ui,
+    proyecto: &rod_core::Proyecto,
+    filtro: &str,
+    sin_asignar: bool,
+) -> Vec<usize> {
     let id = egui::Id::new("filtro-lista-subtitulos");
     let firma_actual = firma(proyecto);
     if let Some(cache) = ui.data(|datos| datos.get_temp::<CacheFiltro>(id))
         && cache.firma == firma_actual
         && cache.filtro == filtro
+        && cache.sin_asignar == sin_asignar
     {
         return cache.indices;
     }
 
     let indices: Vec<usize> = if filtro.is_empty() {
-        (0..proyecto.captions.len()).collect()
+        (0..proyecto.captions.len())
+            .filter(|&indice| !sin_asignar || proyecto.captions[indice].hablante_id.is_none())
+            .collect()
     } else {
         proyecto
             .captions
             .iter()
             .enumerate()
             .filter(|(_, caption)| {
-                caption.texto.to_lowercase().contains(filtro)
-                    || caption
-                        .hablante_id
-                        .as_deref()
-                        .and_then(|id| proyecto.hablantes.iter().find(|hablante| hablante.id == id))
-                        .is_some_and(|hablante| hablante.nombre.to_lowercase().contains(filtro))
+                (!sin_asignar || caption.hablante_id.is_none())
+                    && (caption.texto.to_lowercase().contains(filtro)
+                        || caption
+                            .hablante_id
+                            .as_deref()
+                            .and_then(|id| {
+                                proyecto.hablantes.iter().find(|hablante| hablante.id == id)
+                            })
+                            .is_some_and(|hablante| {
+                                hablante.nombre.to_lowercase().contains(filtro)
+                            }))
             })
             .map(|(indice, _)| indice)
             .collect()
@@ -81,6 +95,7 @@ fn indices_filtrados(ui: &egui::Ui, proyecto: &rod_core::Proyecto, filtro: &str)
             CacheFiltro {
                 firma: firma_actual,
                 filtro: filtro.to_owned(),
+                sin_asignar,
                 indices: indices.clone(),
             },
         );
@@ -148,6 +163,10 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
     );
 
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut state.filtro_sin_asignar, textos.sin_asignar);
+    });
+
     // ── Lista a todo el alto restante ──────────────────────────────────────
     let fondo = ui.max_rect().max.y;
     let y_lista = ui.cursor().top();
@@ -173,7 +192,7 @@ fn dibujar_lista(
     // Préstamo por referencia: ni las captions ni los hablantes se clonan.
     let proyecto = state.editor.proyecto();
     let filtro = state.busqueda_subtitulos.trim().to_lowercase();
-    let indices = indices_filtrados(ui, proyecto, &filtro);
+    let indices = indices_filtrados(ui, proyecto, &filtro, state.filtro_sin_asignar);
     let seleccion = &state.editor.seleccion;
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -207,8 +226,36 @@ fn dibujar_lista(
             return;
         }
 
-        egui::ScrollArea::vertical()
+        // La activa a la vista ANTES de virtualizar: `show_rows` solo
+        // crea las filas del rango visible, así que un scroll_to_me dentro de
+        // la fila jamás se ejecutaría para una línea lejana. El offset solo
+        // se ajusta si la activa queda fuera del viewport (sin recentrar).
+        let alto_visible = ui.available_height();
+        let mut deseado = state.scroll_lista_y;
+        if let Some(activa) = state.editor.seleccion.first().cloned()
+            && state.ultima_fila_scroll.as_deref() != Some(activa.as_str())
+        {
+            if let Some(pos) = indices
+                .iter()
+                .position(|&ci| proyecto.captions[ci].id == activa)
+            {
+                // show_rows suma el aire entre filas: el paso real es
+                // altura + item_spacing.y, no la altura de fila a secas.
+                let paso_fila = tema::ALTO_FILA_SUB + ui.spacing().item_spacing.y;
+                let top = pos as f32 * paso_fila;
+                let bottom = top + tema::ALTO_FILA_SUB;
+                if top < deseado {
+                    deseado = top;
+                } else if bottom > deseado + alto_visible {
+                    deseado = bottom - alto_visible;
+                }
+            }
+            state.ultima_fila_scroll = Some(activa);
+        }
+        let salida_scroll = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
+            .vertical_scroll_offset(deseado)
+            .animated(false)
             .show_rows(ui, tema::ALTO_FILA_SUB, indices.len(), |ui, rango| {
                 for fila_indice in rango {
                     let caption = &proyecto.captions[indices[fila_indice]];
@@ -232,19 +279,7 @@ fn dibujar_lista(
                     // La papelera solo aparece donde tiene sentido: fila
                     // seleccionada o bajo el puntero. El lápiz era redundante
                     // con el doble clic y Enter, así que se retira.
-                    // La línea activa se trae a la vista solo cuando cambia:
-                    // el ScrollArea conserva su offset entre frames, y esto
-                    // no pelea con el scroll manual del usuario.
-                    if state
-                        .editor
-                        .seleccion
-                        .first()
-                        .is_some_and(|id| id == &caption.id)
-                        && state.ultima_fila_scroll.as_deref() != Some(caption.id.as_str())
-                    {
-                        respuesta.scroll_to_me(Some(egui::Align::Center));
-                        state.ultima_fila_scroll = Some(caption.id.clone());
-                    }
+
                     let mostrar_iconos = seleccionado || ui.rect_contains_pointer(fila);
                     let pintor = ui.painter();
                     if seleccionado {
@@ -388,5 +423,6 @@ fn dibujar_lista(
                     }
                 }
             });
+        state.scroll_lista_y = salida_scroll.state.offset.y;
     });
 }

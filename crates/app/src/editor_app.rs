@@ -490,6 +490,9 @@ pub struct EditorApp {
     pub(crate) biblioteca: Biblioteca,
     /// Ruta de `biblioteca.json`, resuelta una vez al arrancar.
     pub(crate) ruta_biblioteca: PathBuf,
+    /// El archivo de biblioteca es de otra versión: se arranca con la vacía
+    /// y no se escribe sobre él hasta que el usuario resuelva.
+    pub(crate) biblioteca_bloqueada: bool,
     /// Preset abierto en el panel de estilos. Si el archivo traía presets, el
     /// primero; `None` solo si el panel no tiene nada que mostrar (no pasa:
     /// siempre hay al menos la semilla).
@@ -530,9 +533,15 @@ pub struct EditorApp {
     pub(crate) bib_borrador: String,
     /// Borradores de tecla de hablante (mismo patrón que el nombre).
     pub(crate) borradores_tecla: HashMap<String, String>,
+    /// Filtro «sin asignar» de la lista de subtítulos (compartido con el
+    /// avance tras asignar con teclas).
+    pub(crate) filtro_sin_asignar: bool,
     /// Última fila a la que el panel de subtítulos hizo scroll_to_me: evita
     /// pelear con el scroll manual en cada frame.
     pub(crate) ultima_fila_scroll: Option<String>,
+    /// Offset vertical conocido de la lista de subtítulos, sincronizado con
+    /// el ScrollArea tras cada frame para poder traer la activa a la vista.
+    pub(crate) scroll_lista_y: f32,
     /// Borradores de nombre de hablante: la vista no muta el proyecto antes del
     /// historial, así que renombrar sigue siendo deshacible en un paso.
     pub(crate) borradores_hablante: HashMap<String, String>,
@@ -667,7 +676,14 @@ impl EditorApp {
         // Los estilos efectivos se materializan como copias dentro del
         // proyecto: un `.cdp` viejo con solo `presetId` queda autocontenido.
         let ruta_biblioteca = biblioteca_io::ruta();
-        let mut biblioteca = biblioteca_io::leer(&ruta_biblioteca);
+        let texto_biblioteca = std::fs::read_to_string(&ruta_biblioteca).ok();
+        let biblioteca_bloqueada_en_arranque = ruta_biblioteca.exists()
+            && rod_core::biblioteca_es_incompatible(texto_biblioteca.as_deref());
+        let mut biblioteca = if biblioteca_bloqueada_en_arranque {
+            Biblioteca::default()
+        } else {
+            biblioteca_io::leer(&ruta_biblioteca)
+        };
         let legados = presets_io::leer(&presets_io::ruta());
         if !ruta_biblioteca.exists() && presets_io::ruta().exists() {
             biblioteca.plantillas_estilo = legados
@@ -744,6 +760,7 @@ impl EditorApp {
             ultimo_chequeo: 0.0,
             biblioteca,
             ruta_biblioteca,
+            biblioteca_bloqueada: biblioteca_bloqueada_en_arranque,
             preset_seleccionado,
             texturas_preset: std::collections::HashMap::new(),
             busqueda_fuente_preset: String::new(),
@@ -757,7 +774,9 @@ impl EditorApp {
             importacion_pendiente: None,
             borradores_hablante: HashMap::new(),
             borradores_tecla: HashMap::new(),
+            filtro_sin_asignar: false,
             ultima_fila_scroll: None,
+            scroll_lista_y: 0.0,
             confirmacion_pendiente: None,
             biblioteca_abierta: false,
             bib_tipo: TipoBiblioteca::Estilo,
@@ -774,6 +793,12 @@ impl EditorApp {
             picos: None,
             rx_picos: Some(rod_player::waveform::analizar_en_hilo(ruta_audio)),
         };
+        if estado.biblioteca_bloqueada {
+            estado.mensaje = Some(
+                "Biblioteca de otra versión: no se sobrescribirá. Haz una copia del archivo antes de reemplazarla."
+                    .into(),
+            );
+        }
         // El playhead del `.cdp` no se copia solo al estado: mpv sigue en 0.
         // Sin este seek, el primer `Tick` sobreescribe `position` con 0 y la
         // reanudación se pierde (y con ella la miniatura del reciente).
@@ -869,12 +894,15 @@ pub fn cerrar(state: &mut EditorApp) {
     autosave(state);
 }
 
-/// ¿El proyecto en memoria difiere del que está en disco? Solo cuentan los
-/// captions y los hablantes: el playhead se mueve al reproducir y no es una
-/// edición.
+/// ¿El proyecto en memoria difiere del que está en disco? Cuentan captions,
+/// hablantes y presets incrustados: editar un estilo sin tocar texto también
+/// es un cambio sin guardar (y el autosave debe recogerlo). El playhead se
+/// mueve al reproducir y no es una edición.
 pub fn sucio(state: &EditorApp) -> bool {
     let proyecto = state.editor.proyecto();
-    proyecto.captions != state.limpio.captions || proyecto.hablantes != state.limpio.hablantes
+    proyecto.captions != state.limpio.captions
+        || proyecto.hablantes != state.limpio.hablantes
+        || proyecto.presets != state.limpio.presets
 }
 
 /// Estado de reproducción, para la política de repintado.
@@ -1023,6 +1051,17 @@ fn cargar_proyecto(
         formato: FormatoSubtitulo::Srt,
         estilos_ass: Vec::new(),
     });
+    // Igual que al abrir desde Inicio: un `.cdp` viejo (solo `presetId`)
+    // materializa sus copias aquí también, antes de fijar `limpio`.
+    let legados = presets_io::leer(&presets_io::ruta());
+    materializar_presets(&mut state.editor, &state.biblioteca, &legados);
+    if state.editor.proyecto().presets.is_empty() {
+        state
+            .editor
+            .proyecto_mut()
+            .presets
+            .push(preset_por_defecto());
+    }
     state.editando_hablante = None;
     state.arrastre = None;
     state.borrador = String::new();
@@ -1151,6 +1190,12 @@ fn materializar_presets(editor: &mut EstadoEditor, biblioteca: &Biblioteca, lega
 
 /// Escribe la biblioteca global. `false` deja el error en `state.mensaje`.
 fn guardar_biblioteca(state: &mut EditorApp) -> bool {
+    if state.biblioteca_bloqueada {
+        state.mensaje = Some(
+            "Biblioteca bloqueada por versión incompatible: no se escribió el archivo.".to_owned(),
+        );
+        return false;
+    }
     match biblioteca_io::escribir(&state.ruta_biblioteca, &state.biblioteca) {
         Ok(()) => true,
         Err(error) => {
@@ -1903,6 +1948,21 @@ fn aplicar_importacion(
     if let Some(preset) = preset_importado {
         state.editor.proyecto_mut().presets.push(preset);
     }
+    if state.editor.proyecto().presets.is_empty() {
+        state
+            .editor
+            .proyecto_mut()
+            .presets
+            .push(preset_por_defecto());
+    }
+    // Recién importado: si hay líneas sin asignar, la lista abre filtrada por
+    // ellas para asignarlas en cadena con las teclas.
+    state.filtro_sin_asignar = state
+        .editor
+        .proyecto()
+        .captions
+        .iter()
+        .any(|caption| caption.hablante_id.is_none());
     // Misma semántica que `limpiarBanderasTrasCarga` del oráculo: con un
     // `.cdp` guardado el import deja cambios sin guardar; sin ruta, el
     // proyecto arranca limpio.
@@ -2567,6 +2627,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             // La siguiente línea se calcula antes de asignar, con el filtro
             // tal cual se ve ahora: al asignar, una línea puede salir del filtro.
             let filtro = state.busqueda_subtitulos.trim().to_lowercase();
+            let sin_asignar = state.filtro_sin_asignar;
             let proyecto_actual = state.editor.proyecto();
             let desde = proyecto_actual
                 .captions
@@ -2574,18 +2635,21 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 .rposition(|caption| state.editor.seleccion.contains(&caption.id))
                 .unwrap_or(0);
             let siguiente = state.editor.siguiente_visible(desde, |caption| {
-                filtro.is_empty()
-                    || caption.texto.to_lowercase().contains(&filtro)
-                    || caption
-                        .hablante_id
-                        .as_deref()
-                        .and_then(|id| {
-                            proyecto_actual
-                                .hablantes
-                                .iter()
-                                .find(|hablante| hablante.id == id)
-                        })
-                        .is_some_and(|hablante| hablante.nombre.to_lowercase().contains(&filtro))
+                (!sin_asignar || caption.hablante_id.is_none())
+                    && (filtro.is_empty()
+                        || caption.texto.to_lowercase().contains(&filtro)
+                        || caption
+                            .hablante_id
+                            .as_deref()
+                            .and_then(|id| {
+                                proyecto_actual
+                                    .hablantes
+                                    .iter()
+                                    .find(|hablante| hablante.id == id)
+                            })
+                            .is_some_and(|hablante| {
+                                hablante.nombre.to_lowercase().contains(&filtro)
+                            }))
             });
             if state.editor.asignar_a_seleccion(hablante_id) > 0 {
                 refrescar_preview(state);
@@ -2701,12 +2765,21 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             let preset = state.editor.proyecto().presets[posicion].clone();
+            // Con origen vivo: divergencia → sobrescribir con confirmación;
+            // al día → nada que hacer. Con origen roto (la plantilla ya no
+            // está en la biblioteca), se guarda como plantilla nueva abajo.
             if let Some(origen) = &preset.origin {
-                // Con origen y divergencia, guardar es sobrescribir (con confirmación).
-                if hash_estilo(&preset) != origen.huella {
-                    pedir_confirmacion_sobrescribir(state, &preset);
+                let entrada_viva = state
+                    .biblioteca
+                    .plantillas_estilo
+                    .iter()
+                    .any(|entrada| entrada.preset.id == origen.plantilla_id);
+                if entrada_viva {
+                    if hash_estilo(&preset) != origen.huella {
+                        pedir_confirmacion_sobrescribir(state, &preset);
+                    }
+                    return Tarea::Ninguna;
                 }
-                return Tarea::Ninguna;
             }
             let nombre_plantilla = nombre_libre(
                 &preset.nombre,
@@ -2721,6 +2794,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             entrada.id = rod_core::nuevo_preset().id;
             entrada.nombre = nombre_plantilla.clone();
             entrada.origin = None;
+            let plantilla_id = entrada.id.clone();
             let ahora = ahora_ms();
             state.biblioteca.plantillas_estilo.push(PlantillaEstilo {
                 preset: entrada,
@@ -2729,22 +2803,21 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 actualizado: ahora,
                 ultimo_uso: ahora,
             });
-            let plantilla_id = state
-                .biblioteca
-                .plantillas_estilo
-                .last()
-                .expect("recién insertada")
-                .preset
-                .id
-                .clone();
-            state.editor.proyecto_mut().presets[posicion].origin = Some(OrigenPlantilla {
-                plantilla_id,
-                nombre_biblioteca: nombre_plantilla.clone(),
-                rev: 1,
-                huella: hash_estilo(&preset),
-            });
             if guardar_biblioteca(state) {
+                state.editor.proyecto_mut().presets[posicion].origin = Some(OrigenPlantilla {
+                    plantilla_id,
+                    nombre_biblioteca: nombre_plantilla.clone(),
+                    rev: 1,
+                    huella: hash_estilo(&preset),
+                });
                 state.mensaje = Some(format!("«{nombre_plantilla}» guardada en la biblioteca"));
+            } else {
+                // Sin escritura no hay plantilla: se retira para no dejar el
+                // proyecto apuntando a una entrada que no existe en disco.
+                state
+                    .biblioteca
+                    .plantillas_estilo
+                    .retain(|entrada| entrada.preset.id != plantilla_id);
             }
         }
         MensajeEditor::ActualizarOrigen(id) => {
@@ -3399,6 +3472,105 @@ mod tests {
                 .expect("abre el video de prueba");
         let _ = super::update(&mut app, MensajeEditor::Seleccionar("c1".into()));
         app
+    }
+
+    #[test]
+    fn abrir_un_cdp_viejo_dentro_del_editor_materializa_sus_estilos() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = super::EditorApp::desde_proyecto_en(
+            Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el clip de prueba");
+        let carpeta = std::env::temp_dir().join(format!("rod-c2-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("crea carpeta temporal");
+        let ruta_bib = carpeta.join("biblioteca.json");
+        let mut estilo = rod_core::preset_por_defecto();
+        estilo.id = "tpl-neon".into();
+        estilo.nombre = "Neón".into();
+        estilo.fontname = "Georgia".into();
+        let bib = rod_core::Biblioteca {
+            version: 1,
+            plantillas_estilo: vec![rod_core::PlantillaEstilo {
+                preset: estilo,
+                rev: 2,
+                creado: 0.0,
+                actualizado: 0.0,
+                ultimo_uso: 0.0,
+            }],
+            plantillas_hablante: Vec::new(),
+            sets_hablantes: Vec::new(),
+        };
+        crate::biblioteca_io::escribir(&ruta_bib, &bib).expect("escribe biblioteca");
+        editor.fijar_ruta_biblioteca(ruta_bib);
+        // `.cdp` viejo: solo presetId, sin presets incrustados.
+        let proyecto_viejo = Proyecto {
+            ruta_video: video.into(),
+            hablantes: vec![rod_core::Hablante {
+                id: "sp1".into(),
+                nombre: "Ana".into(),
+                tecla: "1".into(),
+                color: "#FFFFFF".into(),
+                preset_id: Some("tpl-neon".into()),
+            }],
+            captions: vec![Caption {
+                id: "c1".into(),
+                inicio: 1.0,
+                fin: 2.0,
+                texto: "hola".into(),
+                hablante_id: Some("sp1".into()),
+            }],
+            presets: Vec::new(),
+            playhead: 0.0,
+        };
+        let ruta_cdp = carpeta.join("viejo.cdp");
+        crate::project_io::guardar_proyecto(&ruta_cdp, &proyecto_viejo).expect("guarda el .cdp");
+        let _ = super::update(&mut editor, MensajeEditor::DialogoProyecto(Some(ruta_cdp)));
+        let proyecto = editor.editor.proyecto();
+        assert_eq!(proyecto.presets.len(), 1, "la copia quedó incrustada");
+        assert_eq!(proyecto.presets[0].id, "tpl-neon");
+        assert_eq!(proyecto.presets[0].fontname, "Georgia");
+        assert_eq!(
+            proyecto.presets[0].origin.as_ref().map(|origen| origen.rev),
+            Some(2)
+        );
+        let ass = crate::preview::ass_del_proyecto(&editor.editor, &proyecto.presets);
+        assert!(ass.contains("Georgia"), "{ass}");
+        let _ = std::fs::remove_dir_all(&carpeta);
+    }
+
+    #[test]
+    fn guardar_preset_con_origen_roto_lo_guarda_como_nuevo() {
+        let mut editor = editor_con_caption();
+        let carpeta = std::env::temp_dir().join(format!("rod-i4-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("crea carpeta temporal");
+        let ruta_bib = carpeta.join("biblioteca.json");
+        editor.fijar_ruta_biblioteca(ruta_bib.clone());
+        editor.presets_mut()[0].origin = Some(rod_core::OrigenPlantilla {
+            plantilla_id: "tpl-fantasma".into(),
+            nombre_biblioteca: "Fantasma".into(),
+            rev: 1,
+            huella: 999,
+        });
+        let id = editor.presets_mut()[0].id.clone();
+        let _ = super::update(&mut editor, MensajeEditor::GuardarPresetBiblioteca(id));
+        assert_eq!(editor.biblioteca.plantillas_estilo.len(), 1);
+        assert!(ruta_bib.is_file(), "la plantilla quedó en disco");
+        let origen = editor.presets_mut()[0]
+            .origin
+            .clone()
+            .expect("origen nuevo");
+        assert_eq!(
+            origen.plantilla_id,
+            editor.biblioteca.plantillas_estilo[0].preset.id
+        );
+        assert_eq!(origen.rev, 1);
+        let _ = std::fs::remove_dir_all(&carpeta);
     }
 
     #[test]

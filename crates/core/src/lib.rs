@@ -32,7 +32,7 @@ pub use autosubs::{
 };
 pub use biblioteca::{
     BIBLIOTECA_VERSION, Biblioteca, PlantillaEstilo, PlantillaHablante, SetHablantes,
-    biblioteca_a_json, biblioteca_desde_json,
+    biblioteca_a_json, biblioteca_desde_json, biblioteca_es_incompatible,
 };
 pub use busqueda::{
     SegmentoTexto, coincide, normalizar_termino, partir_resaltado, reemplazar_todos,

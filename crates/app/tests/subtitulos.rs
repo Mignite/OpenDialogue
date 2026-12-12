@@ -102,3 +102,38 @@ fn papelera_solo_se_dibuja_en_hover_o_seleccion_y_publica_el_borrado() {
             .any(|mensaje| matches!(mensaje, MensajeEditor::BorrarCaption(id) if id == "cap-1"))
     );
 }
+
+#[test]
+fn seleccionar_una_linea_lejana_la_trae_a_la_vista() {
+    let mut editor = editor();
+    for i in 2..=100 {
+        editor
+            .editor_mut()
+            .proyecto_mut()
+            .captions
+            .push(rod_core::Caption {
+                id: format!("cap-{i}"),
+                inicio: i as f64 * 2.0,
+                fin: i as f64 * 2.0 + 1.0,
+                texto: format!("línea {i}"),
+                hablante_id: None,
+            });
+    }
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(320.0, 300.0))
+        .build_ui_state(
+            |ui, estado: &mut EditorApp| {
+                let _ = rod_app::ui::paneles::subtitulos::mostrar(ui, estado, &ES);
+            },
+            editor,
+        );
+    rod_app::ui::tema::aplicar(&h.ctx);
+    h.run();
+    let _ =
+        rod_app::editor_app::update(h.state_mut(), MensajeEditor::Seleccionar("cap-100".into()));
+    h.run();
+    h.run();
+    // Con virtualización (show_rows), la fila 100 solo existe en el árbol si
+    // el offset del ScrollArea la trajo a la vista antes de renderizar.
+    h.get_by_label("línea 100");
+}
