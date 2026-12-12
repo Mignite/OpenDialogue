@@ -255,41 +255,108 @@ pub fn anillo_foco(ui: &mut Ui, respuesta: &Response) {
     );
 }
 
-/// Botón principal: fondo primario, 36 de alto.
-pub fn boton_primario(ui: &mut Ui, texto: &str, icono: Icono) -> Response {
+/// Variante visual de [`boton`]: una sola receta por fuerza de la acción.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VarianteBoton {
+    /// Acción principal del diálogo: fondo primario, 36 px.
+    Primario,
+    /// Acción secundaria con borde: fondo de control, 36 px.
+    Secundario,
+    /// Acción discreta sin fondo: texto atenuado, 28 px.
+    Fantasma,
+}
+
+/// Botón de texto con icono opcional. El nombre accesible es el texto, sin el glifo.
+pub fn boton(ui: &mut Ui, texto: &str, icono: Option<Icono>, variante: VarianteBoton) -> Response {
+    let etiqueta = match icono {
+        Some(icono) => format!("{}  {texto}", glifo(icono)),
+        None => texto.to_owned(),
+    };
+    let (relleno, trazo, color_texto, tamano_minimo, radio) = match variante {
+        VarianteBoton::Primario => (
+            tema::PRIMARIO,
+            Stroke::NONE,
+            Color32::WHITE,
+            Vec2::new(tema::ANCHO_BOTON_MIN, tema::ALTO_BOTON),
+            tema::RADIO_SUPERFICIE,
+        ),
+        VarianteBoton::Secundario => (
+            tema::CONTROL,
+            Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
+            tema::TEXTO,
+            Vec2::new(tema::ANCHO_BOTON_MIN, tema::ALTO_BOTON),
+            tema::RADIO_SUPERFICIE,
+        ),
+        VarianteBoton::Fantasma => (
+            Color32::TRANSPARENT,
+            Stroke::NONE,
+            tema::TEXTO_2,
+            Vec2::new(0.0, tema::ALTO_CONTROL),
+            tema::RADIO_CONTROL,
+        ),
+    };
     let respuesta = ui.add(
         egui::Button::new(
-            RichText::new(format!("{}  {texto}", glifo(icono)))
+            RichText::new(etiqueta)
                 .font(tema::fuente(Estilo::Base))
-                .color(Color32::WHITE),
+                .color(color_texto),
         )
-        .fill(tema::PRIMARIO)
-        .corner_radius(CornerRadius::same(tema::RADIO_SUPERFICIE as u8))
-        .min_size(Vec2::new(tema::ANCHO_BOTON_MIN, tema::ALTO_BOTON)),
+        .fill(relleno)
+        .stroke(trazo)
+        .corner_radius(CornerRadius::same(radio as u8))
+        .min_size(tamano_minimo),
     );
     if respuesta.has_focus() {
         anillo_foco(ui, &respuesta);
     }
+    respuesta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, texto));
     respuesta
+}
+
+/// Botón principal: fondo primario, 36 de alto.
+pub fn boton_primario(ui: &mut Ui, texto: &str, icono: Icono) -> Response {
+    boton(ui, texto, Some(icono), VarianteBoton::Primario)
 }
 
 /// Botón secundario: fondo de control y borde de un píxel.
 pub fn boton_secundario(ui: &mut Ui, texto: &str, icono: Icono) -> Response {
+    boton(ui, texto, Some(icono), VarianteBoton::Secundario)
+}
+
+/// Campo de texto de una línea con anillo de foco y nombre accesible = su hint.
+pub fn campo_linea(ui: &mut Ui, valor: &mut String, hint: &str, ancho: f32) -> Response {
     let respuesta = ui.add(
-        egui::Button::new(
-            RichText::new(format!("{}  {texto}", glifo(icono)))
-                .font(tema::fuente(Estilo::Base))
-                .color(tema::TEXTO),
-        )
-        .fill(tema::CONTROL)
-        .stroke(Stroke::new(1.0_f32, tema::BORDE_CONTROL))
-        .corner_radius(CornerRadius::same(tema::RADIO_SUPERFICIE as u8))
-        .min_size(Vec2::new(tema::ANCHO_BOTON_MIN, tema::ALTO_BOTON)),
+        egui::TextEdit::singleline(valor)
+            .hint_text(hint)
+            .font(tema::fuente(Estilo::Base))
+            .desired_width(ancho),
     );
     if respuesta.has_focus() {
         anillo_foco(ui, &respuesta);
     }
+    respuesta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, hint));
     respuesta
+}
+
+/// Botón «···» con menú: el nombre accesible y el tooltip son `tooltip`.
+pub fn menu_boton<R>(
+    ui: &mut Ui,
+    tooltip: &str,
+    contenido: impl FnOnce(&mut Ui) -> R,
+) -> (Response, Option<egui::InnerResponse<R>>) {
+    let (respuesta, interior) = egui::containers::menu::MenuButton::from_button(
+        egui::Button::new(
+            RichText::new(glifo(Icono::Puntos))
+                .font(FontId::proportional(tema::TAMANO_ICONO))
+                .color(tema::TEXTO_2),
+        )
+        .frame(false)
+        .min_size(Vec2::splat(tema::ANCHO_BOTON_28)),
+    )
+    .ui(ui, contenido);
+    let respuesta = respuesta.on_hover_text(tooltip);
+    respuesta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tooltip));
+    (respuesta, interior)
 }
 
 /// Cabecera de panel de 28 px con el título a la izquierda.

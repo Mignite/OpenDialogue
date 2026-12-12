@@ -111,10 +111,10 @@
 **Interfaces:**
 - Produces: `kit::boton(ui, texto, icono: Option<Icono>, variante)`, `kit::campo_linea(ui, valor, hint, ancho)`, `kit::menu_boton(ui, tooltip, contenido)`; todos con foco y `widget_info`
 
-- [ ] **Step 1:** Añadir los tres helpers reutilizando `boton_primario`/`boton_secundario`/`icon_button` actuales (absorber, no duplicar).
-- [ ] **Step 2:** Migrar Play (anillo de foco que hoy falta), iconos de la toolbar del timeline y los `TextEdit` sin anillo (buscador, nombre de hablante).
-- [ ] **Step 3: Run** tests + clippy + captura — Expected: foco visible en todos los campos migrados.
-- [ ] **Step 4: Commit** `refactor(ui): helpers boton/campo/menu y foco uniforme`
+- [x] **Step 1:** Añadir los tres helpers reutilizando `boton_primario`/`boton_secundario`/`icon_button` actuales (absorber, no duplicar).
+- [x] **Step 2:** Migrar Play (anillo de foco que hoy falta), iconos de la toolbar del timeline y los `TextEdit` sin anillo (buscador, nombre de hablante).
+- [x] **Step 3: Run** tests + clippy + captura — Expected: foco visible en todos los campos migrados.
+- [x] **Step 4: Commit** `refactor(ui): helpers boton/campo/menu y foco uniforme`
 
 ### Task 7: Modelo de datos — presets incrustados y biblioteca (slice C, `rod-core`)
 

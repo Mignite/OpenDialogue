@@ -106,25 +106,16 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = tema::ESP_8;
-            ui.add(
-                egui::TextEdit::singleline(&mut state.busqueda_subtitulos)
-                    .hint_text(textos.buscar_subtitulos)
-                    .font(tema::fuente(Estilo::Base))
-                    .desired_width(ui.available_width() - tema::ESP_72),
+            kit::campo_linea(
+                ui,
+                &mut state.busqueda_subtitulos,
+                textos.buscar_subtitulos,
+                ui.available_width() - tema::ESP_72,
             );
             if kit::icon_button(ui, Icono::Mas, false, textos.anadir_linea, None).clicked() {
                 mensajes.push(MensajeEditor::Comando(Comando::AgregarFragmento));
             }
-            let _ = egui::containers::menu::MenuButton::from_button(
-                egui::Button::new(
-                    RichText::new(kit::glifo(Icono::Puntos))
-                        .font(egui::FontId::proportional(tema::TAMANO_ICONO))
-                        .color(tema::TEXTO_2),
-                )
-                .frame(false)
-                .min_size(Vec2::splat(tema::ANCHO_BOTON_28)),
-            )
-            .ui(ui, |ui| {
+            kit::menu_boton(ui, textos.mas_acciones, |ui| {
                 ui.set_min_width(tema::ANCHO_FILTRO);
                 for comando in [
                     Comando::CargarSrt,

@@ -27,15 +27,6 @@ pub fn slider_desde_zoom(escala: f64) -> f32 {
         / (Vista::ESCALA_MAXIMA / Vista::ESCALA_MINIMA).ln()) as f32
 }
 
-/// Atajo real del registro de comandos; los controles sin comando (tamaño de
-/// pista, encajar, filtro, seguimiento, panel y zoom) no fingen uno.
-fn atajo_de(atajos: &MapaAtajos, comando: Option<Comando>, textos: &Textos) -> String {
-    comando
-        .and_then(|comando| atajos.atajo(comando))
-        .map(|atajo| atajo.to_string())
-        .unwrap_or_else(|| textos.sin_atajo.to_owned())
-}
-
 /// Divisor vertical de un píxel entre grupos de la cabecera.
 fn divisor_vertical(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(
@@ -174,14 +165,13 @@ pub fn toolbar(
                 medidas.ocultar_vacios = !medidas.ocultar_vacios;
                 state.scroll_pistas = 0.0;
             }
-            let atajo_snap = atajo_de(&atajos, Some(Comando::AlternarSnap), textos);
-            if boton_toolbar(
+            let atajo_snap = atajos.atajo(Comando::AlternarSnap).map(|a| a.to_string());
+            if kit::icon_button(
                 ui,
-                kit::glifo(Icono::Iman),
-                true,
-                textos.comando(Comando::AlternarSnap),
-                &atajo_snap,
+                Icono::Iman,
                 state.snap,
+                textos.comando(Comando::AlternarSnap),
+                atajo_snap.as_deref(),
             )
             .clicked()
             {
@@ -195,16 +185,9 @@ pub fn toolbar(
                 (Comando::Dividir, Icono::Dividir),
                 (Comando::Unir, Icono::Unir),
             ] {
-                let atajo = atajo_de(&atajos, Some(comando), textos);
-                if boton_toolbar(
-                    ui,
-                    kit::glifo(icono),
-                    true,
-                    textos.comando(comando),
-                    &atajo,
-                    false,
-                )
-                .clicked()
+                let atajo = atajos.atajo(comando).map(|a| a.to_string());
+                if kit::icon_button(ui, icono, false, textos.comando(comando), atajo.as_deref())
+                    .clicked()
                 {
                     mensajes.push(MensajeEditor::Comando(comando));
                 }
@@ -213,25 +196,15 @@ pub fn toolbar(
 
             // Vista. El ojo muestra/oculta el inspector derecho; no hay un
             // `Comando` registrado para él, así que no lleva atajo fingido.
-            if boton_toolbar(
-                ui,
-                kit::glifo(Icono::Objetivo),
-                true,
-                textos.seguir,
-                textos.sin_atajo,
-                state.seguir,
-            )
-            .clicked()
-            {
+            if kit::icon_button(ui, Icono::Objetivo, state.seguir, textos.seguir, None).clicked() {
                 mensajes.push(MensajeEditor::Seguir);
             }
-            if boton_toolbar(
+            if kit::icon_button(
                 ui,
-                kit::glifo(Icono::Ojo),
-                true,
-                textos.seccion_ver,
-                textos.sin_atajo,
+                Icono::Ojo,
                 medidas.panel_visible,
+                textos.seccion_ver,
+                None,
             )
             .clicked()
             {
