@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::biblioteca_io;
 use crate::comandos::Comando;
 use crate::editor::{EstadoEditor, normalizar_tecla};
 use crate::presets_edicion::{CampoPreset, aplicar_campo};
@@ -16,7 +17,10 @@ use crate::tarea::Tarea;
 use crate::timeline::{self, Vista};
 use crate::video::Capa;
 use crate::{recientes, thumbnail};
-use rod_core::{PresetAss, Proyecto, nombre_libre, nuevo_preset_desde};
+use rod_core::{
+    Biblioteca, OrigenPlantilla, PlantillaEstilo, PlantillaHablante, PresetAss, Proyecto,
+    hash_estilo, nombre_libre, nuevo_preset_desde, preset_por_defecto,
+};
 use rod_player::AudioTrack;
 
 const WIDTH: usize = CANVAS.0 as usize;
@@ -81,6 +85,24 @@ pub(crate) struct ImportacionPendiente {
     pub preset_desde_archivo: Option<String>,
     /// Lo que dirá la barra de estado al aplicar.
     pub resumen: String,
+}
+
+/// Acción destructiva que espera confirmación explícita del usuario.
+#[derive(Debug, Clone)]
+pub(crate) enum AccionConfirmable {
+    SobrescribirPlantilla(String),
+    EliminarHablante(String),
+}
+
+/// Confirmación modal pendiente: sobrescribir una plantilla de la biblioteca
+/// o eliminar un hablante con líneas afectan más allá de un clic; el estado
+/// vive aquí porque el diálogo nativo ya cerró cuando se necesita.
+#[derive(Debug, Clone)]
+pub(crate) struct ConfirmacionPendiente {
+    pub titulo: String,
+    pub cuerpo: String,
+    pub confirmar: String,
+    pub accion: AccionConfirmable,
 }
 
 #[derive(Debug, Clone)]
@@ -161,6 +183,17 @@ pub enum MensajeEditor {
     RestaurarPreset,
     /// Un campo del preset. El id y el campo son la clave del borrador.
     EditarPreset(String, CampoPreset, String),
+    /// Guarda la copia de un preset del proyecto en la biblioteca global (1 clic).
+    GuardarPresetBiblioteca(String),
+    /// Copia los campos de la plantilla de origen sobre la copia local.
+    ActualizarOrigen(String),
+    /// Pide confirmación para sobrescribir la plantilla de origen.
+    SobrescribirPlantilla(String),
+    /// Guarda un speaker completo como plantilla en la biblioteca global.
+    GuardarHablanteBiblioteca(String),
+    /// Confirma o descarta la acción destructiva pendiente.
+    ConfirmarAccion,
+    CancelarAccion,
     Timeline(timeline::Mensaje),
     /// Primera fila visible del timeline, ya limitada por la UI.
     ScrollPistas(f32),
@@ -416,11 +449,11 @@ pub struct EditorApp {
     /// proyecto entero en cada frame para nada es tirar CPU.
     pub(crate) ultima_escritura: Option<f64>,
     pub(crate) ultimo_chequeo: f64,
-    /// Presets `.ass` cargados al arrancar. Los usa el preview y el export por
-    /// igual: son la única fuente de estilos de un caption con hablante.
-    pub(crate) presets: Vec<PresetAss>,
-    /// Ruta del archivo compartido con el oráculo, resuelta una vez al arrancar.
-    pub(crate) ruta_presets: PathBuf,
+    /// Biblioteca global de plantillas cargada al arrancar. Es solo procedencia
+    /// para aplicar copias: los estilos efectivos viven en el proyecto.
+    pub(crate) biblioteca: Biblioteca,
+    /// Ruta de `biblioteca.json`, resuelta una vez al arrancar.
+    pub(crate) ruta_biblioteca: PathBuf,
     /// Preset abierto en el panel de estilos. Si el archivo traía presets, el
     /// primero; `None` solo si el panel no tiene nada que mostrar (no pasa:
     /// siempre hay al menos la semilla).
@@ -449,6 +482,10 @@ pub struct EditorApp {
     /// Importación leída que espera confirmación porque el proyecto ya tiene
     /// subtítulos. Ver [`solicitar_importacion`].
     pub(crate) importacion_pendiente: Option<ImportacionPendiente>,
+    /// Acción destructiva esperando confirmación en el modal genérico.
+    pub(crate) confirmacion_pendiente: Option<ConfirmacionPendiente>,
+    /// Borradores de tecla de hablante (mismo patrón que el nombre).
+    pub(crate) borradores_tecla: HashMap<String, String>,
     /// Borradores de nombre de hablante: la vista no muta el proyecto antes del
     /// historial, así que renombrar sigue siendo deshacible en un paso.
     pub(crate) borradores_hablante: HashMap<String, String>,
@@ -465,23 +502,25 @@ impl EditorApp {
         &self.editor.seleccion
     }
 
-    /// Presets cargados, para el panel de Estilos y sus pruebas.
+    /// Presets incrustados del proyecto, para el panel de Presets y sus pruebas.
+    /// Los estilos efectivos viven en el proyecto; la biblioteca solo aporta
+    /// plantillas para copiar.
     pub fn presets_mut(&mut self) -> &mut Vec<rod_core::PresetAss> {
-        &mut self.presets
+        &mut self.editor.proyecto_mut().presets
     }
 
-    /// Ruta a la que se guardan los presets. Los tests y arneses de captura
-    /// la apuntan a un temporal: `desde_proyecto_en` carga los presets reales
-    /// del usuario, y cualquier edición de fixture —un `BorrarPreset`, un
-    /// arrastre— los sobrescribiría en silencio con los datos de la prueba.
-    pub fn fijar_ruta_presets(&mut self, ruta: PathBuf) {
-        self.ruta_presets = ruta;
+    /// Ruta a la que se guarda la biblioteca. Los tests y arneses de captura
+    /// la apuntan a un temporal: `desde_proyecto_en` carga la biblioteca real
+    /// del usuario, y cualquier guardado de fixture la sobrescribiría.
+    pub fn fijar_ruta_biblioteca(&mut self, ruta: PathBuf) {
+        self.ruta_biblioteca = ruta;
+        self.biblioteca = biblioteca_io::leer(&self.ruta_biblioteca);
     }
 
-    /// Ruta a la que se guardan los presets, para comprobar en tests que una
-    /// edición se persistió donde debía.
-    pub fn ruta_presets(&self) -> &std::path::Path {
-        &self.ruta_presets
+    /// Ruta a la que se guarda la biblioteca, para comprobar en tests que un
+    /// guardado se persistió donde debía.
+    pub fn ruta_biblioteca(&self) -> &std::path::Path {
+        &self.ruta_biblioteca
     }
 
     /// Espejo de los modificadores del teclado, para la marquesina con Shift.
@@ -568,7 +607,7 @@ impl EditorApp {
             formato: FormatoSubtitulo::Srt,
             estilos_ass: Vec::new(),
         };
-        let editor = EstadoEditor::nuevo(documento);
+        let mut editor = EstadoEditor::nuevo(documento);
         let duration = player.duration();
         let paused = player.paused();
         let audio_tracks = player.audio_tracks();
@@ -576,13 +615,36 @@ impl EditorApp {
         let velocidad = Velocidad(player.speed() as f32);
         let volumen = player.volume();
         let silenciado = player.muted();
-        // Los presets se leen del archivo que comparte el oráculo. El panel de
-        // estilos escribe en esa misma ruta, así que la próxima sesión arranca
-        // con lo que el usuario dejó guardado.
-        let ruta_presets = presets_io::ruta();
-        let presets = presets_io::leer(&ruta_presets);
-        let preset_seleccionado = presets.first().map(|preset| preset.id.clone());
-        let ass = ass_del_proyecto(&editor, &presets);
+        // La biblioteca global se carga una vez; si aún no existe, se siembra
+        // desde el archivo legado que comparte el oráculo (que no se toca).
+        // Los estilos efectivos se materializan como copias dentro del
+        // proyecto: un `.cdp` viejo con solo `presetId` queda autocontenido.
+        let ruta_biblioteca = biblioteca_io::ruta();
+        let mut biblioteca = biblioteca_io::leer(&ruta_biblioteca);
+        let legados = presets_io::leer(&presets_io::ruta());
+        if !ruta_biblioteca.exists() && presets_io::ruta().exists() {
+            biblioteca.plantillas_estilo = legados
+                .iter()
+                .map(|preset| PlantillaEstilo {
+                    preset: preset.clone(),
+                    rev: 1,
+                    creado: 0.0,
+                    actualizado: 0.0,
+                    ultimo_uso: 0.0,
+                })
+                .collect();
+            let _ = biblioteca_io::escribir(&ruta_biblioteca, &biblioteca);
+        }
+        materializar_presets(&mut editor, &biblioteca, &legados);
+        if editor.proyecto().presets.is_empty() {
+            editor.proyecto_mut().presets.push(preset_por_defecto());
+        }
+        let preset_seleccionado = editor
+            .proyecto()
+            .presets
+            .first()
+            .map(|preset| preset.id.clone());
+        let ass = ass_del_proyecto(&editor, &editor.proyecto().presets);
         let subtitles = rod_subs::Subtitulos::nuevo(WIDTH as u32, HEIGHT as u32, &ass);
         let limpio = editor.proyecto().clone();
         let miniatura_pendiente = ruta
@@ -633,8 +695,8 @@ impl EditorApp {
             // 0 = todavía no se ha chequeado; el primer `Tick` ya decide con
             // el proyecto limpio y no escribe nada.
             ultimo_chequeo: 0.0,
-            presets,
-            ruta_presets,
+            biblioteca,
+            ruta_biblioteca,
             preset_seleccionado,
             texturas_preset: std::collections::HashMap::new(),
             busqueda_fuente_preset: String::new(),
@@ -647,6 +709,8 @@ impl EditorApp {
             pendiente_srt: None,
             importacion_pendiente: None,
             borradores_hablante: HashMap::new(),
+            borradores_tecla: HashMap::new(),
+            confirmacion_pendiente: None,
             scrub_ui_time: None,
             busqueda_subtitulos: String::new(),
             editando_texto: None,
@@ -971,7 +1035,7 @@ fn seguir_playhead(state: &mut EditorApp) {
 /// actual. Se llama tras cada edición: el video no cambia, pero los subtítulos
 /// sí, y en pausa mpv no entrega un frame nuevo para disparar el repintado.
 fn refrescar_preview(state: &mut EditorApp) {
-    let ass = ass_del_proyecto(&state.editor, &state.presets);
+    let ass = ass_del_proyecto(&state.editor, &state.editor.proyecto().presets);
     state.subtitles.cargar(&ass);
     let position = state.position;
     state.layers = Arc::new(
@@ -984,15 +1048,110 @@ fn refrescar_preview(state: &mut EditorApp) {
     );
 }
 
-/// Cada cambio del panel de estilos se guarda al instante, como en el oráculo:
-/// no hay botón «Guardar» y cerrar la app no debe perder lo que se acaba de
-/// teclear. El preview se recarga con la misma lista, así que lo que se ve es
-/// lo que se escribió en el `.ass`.
-fn guardar_presets(state: &mut EditorApp) -> Tarea {
-    state.mensaje = match presets_io::escribir(&state.ruta_presets, &state.presets) {
-        Ok(()) => None,
-        Err(error) => Some(format!("No se pudieron guardar los estilos: {error}")),
+/// Copia dentro del proyecto los estilos que sus hablantes referencian por
+/// `presetId` y aún no están incrustados (proyectos viejos): primero la
+/// biblioteca global, después el archivo legado del oráculo. Un id que no
+/// está en ninguna parte queda colgando y exporta con el Default, como antes.
+fn materializar_presets(editor: &mut EstadoEditor, biblioteca: &Biblioteca, legados: &[PresetAss]) {
+    let ids: Vec<String> = editor
+        .proyecto()
+        .hablantes
+        .iter()
+        .filter_map(|hablante| hablante.preset_id.clone())
+        .collect();
+    for id in ids {
+        if editor.proyecto().presets.iter().any(|p| p.id == id) {
+            continue;
+        }
+        let copia = if let Some(plantilla) = biblioteca
+            .plantillas_estilo
+            .iter()
+            .find(|t| t.preset.id == id)
+        {
+            let mut copia = plantilla.preset.clone();
+            copia.origin = Some(OrigenPlantilla {
+                plantilla_id: id.clone(),
+                nombre_biblioteca: plantilla.preset.nombre.clone(),
+                rev: plantilla.rev,
+                huella: hash_estilo(&copia),
+            });
+            Some(copia)
+        } else if let Some(legado) = legados.iter().find(|p| p.id == id) {
+            let mut copia = legado.clone();
+            copia.origin = Some(OrigenPlantilla {
+                plantilla_id: id.clone(),
+                nombre_biblioteca: legado.nombre.clone(),
+                rev: 1,
+                huella: hash_estilo(&copia),
+            });
+            Some(copia)
+        } else {
+            None
+        };
+        if let Some(copia) = copia {
+            editor.proyecto_mut().presets.push(copia);
+        }
+    }
+}
+
+/// Escribe la biblioteca global. `false` deja el error en `state.mensaje`.
+fn guardar_biblioteca(state: &mut EditorApp) -> bool {
+    match biblioteca_io::escribir(&state.ruta_biblioteca, &state.biblioteca) {
+        Ok(()) => true,
+        Err(error) => {
+            state.mensaje = Some(format!("No se pudo guardar en la biblioteca: {error}"));
+            false
+        }
+    }
+}
+
+/// Ahora en epoch ms, como las fechas del recovery del oráculo.
+fn ahora_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duracion| duracion.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+/// Borra un hablante y sus referencias, refrescando el preview si cambió algo.
+fn borrar_hablante_directo(state: &mut EditorApp, id: &str) {
+    state.editando_hablante = None;
+    if state.editor.borrar_hablante(id) {
+        refrescar_preview(state);
+    }
+}
+
+/// Deja lista la confirmación para sobrescribir la plantilla de origen de un
+/// preset que divergió de ella.
+fn pedir_confirmacion_sobrescribir(state: &mut EditorApp, preset: &PresetAss) {
+    let Some(origen) = &preset.origin else {
+        return;
     };
+    let Some(entrada) = state
+        .biblioteca
+        .plantillas_estilo
+        .iter()
+        .find(|entrada| entrada.preset.id == origen.plantilla_id)
+    else {
+        return;
+    };
+    state.confirmacion_pendiente = Some(ConfirmacionPendiente {
+        titulo: format!("¿Sobrescribir la plantilla «{}»?", entrada.preset.nombre),
+        cuerpo: format!(
+            "La rev {} de la biblioteca se reemplazará por la copia de este proyecto: «{}». \
+             Los proyectos que ya la aplicaron no cambian (tienen su copia); \
+             solo afecta a aplicaciones futuras.",
+            entrada.rev, preset.nombre
+        ),
+        confirmar: "Sobrescribir plantilla".to_owned(),
+        accion: AccionConfirmable::SobrescribirPlantilla(preset.id.clone()),
+    });
+}
+
+/// Los estilos viven en el proyecto: editarlos ya no escribe ningún archivo
+/// global. Se persisten con el proyecto (`.cdp` y recovery, que lo envuelve
+/// entero) y aquí solo queda refrescar el preview, que lee los incrustados.
+fn guardar_presets(state: &mut EditorApp) -> Tarea {
     refrescar_preview(state);
     Tarea::Ninguna
 }
@@ -1354,8 +1513,12 @@ pub fn ciclar_bajo_playhead(state: &mut EditorApp, paso: i32) {
 /// `Deshacer`, para que restaurar desde uno y desde el otro sea idéntico.
 fn restaurar_ultimo_preset(state: &mut EditorApp) -> Tarea {
     if let Some((preset, posicion)) = state.ultimo_preset_borrado.take() {
-        let posicion = posicion.min(state.presets.len());
-        state.presets.insert(posicion, preset.clone());
+        let posicion = posicion.min(state.editor.proyecto().presets.len());
+        state
+            .editor
+            .proyecto_mut()
+            .presets
+            .insert(posicion, preset.clone());
         state.preset_seleccionado = Some(preset.id);
         return guardar_presets(state);
     }
@@ -1632,10 +1795,16 @@ fn aplicar_importacion(
     preset_desde_archivo: Option<String>,
     resumen: String,
 ) {
-    let error_preset = preset_desde_archivo
-        .and_then(|nombre| crear_preset_importado(state, &nombre, &documento.estilos_ass));
+    let preset_importado = preset_desde_archivo
+        .as_deref()
+        .map(|nombre| crear_preset_importado(nombre, &documento.estilos_ass));
     // Un solo paso de historial: Ctrl+Z devuelve lo que había antes.
     state.editor.reemplazar(documento);
+    // El preset creado desde el archivo entra en el proyecto ya reemplazado:
+    // antes de `reemplazar` quedaría en el documento saliente y se perdería.
+    if let Some(preset) = preset_importado {
+        state.editor.proyecto_mut().presets.push(preset);
+    }
     // Misma semántica que `limpiarBanderasTrasCarga` del oráculo: con un
     // `.cdp` guardado el import deja cambios sin guardar; sin ruta, el
     // proyecto arranca limpio.
@@ -1643,33 +1812,19 @@ fn aplicar_importacion(
         state.limpio = state.editor.proyecto().clone();
     }
     refrescar_preview(state);
-    state.mensaje = Some(match error_preset {
-        Some(error) => format!("{resumen}. {error}"),
-        None => resumen,
-    });
+    state.mensaje = Some(resumen);
 }
 
-/// Agrega un preset con los valores del `Style Default` del `.ass`. Se guarda
-/// al instante, como cualquier cambio del panel de estilos; si el archivo no
-/// trae `Default` se usa el preset de fábrica con el nombre del archivo.
-/// Devuelve el error de escritura, si lo hubo, para no tapar el resumen.
-fn crear_preset_importado(
-    state: &mut EditorApp,
-    nombre: &str,
-    estilos: &[rod_core::EstiloAss],
-) -> Option<String> {
+/// Crea un preset con los valores del `Style Default` del `.ass`; si el
+/// archivo no trae `Default` se usa el preset de fábrica con el nombre del
+/// archivo. Lo inserta el llamante en el proyecto ya reemplazado.
+fn crear_preset_importado(nombre: &str, estilos: &[rod_core::EstiloAss]) -> PresetAss {
     let id = rod_core::nuevo_preset().id;
-    let nuevo = rod_core::preset_desde_estilos(estilos, nombre, &id).unwrap_or_else(|| {
-        rod_core::PresetAss {
-            id: id.clone(),
-            nombre: nombre.to_string(),
-            ..rod_core::preset_por_defecto()
-        }
-    });
-    state.presets.push(nuevo);
-    presets_io::escribir(&state.ruta_presets, &state.presets)
-        .err()
-        .map(|error| format!("No se pudo guardar el estilo importado: {error}"))
+    rod_core::preset_desde_estilos(estilos, nombre, &id).unwrap_or_else(|| rod_core::PresetAss {
+        id: id.clone(),
+        nombre: nombre.to_string(),
+        ..rod_core::preset_por_defecto()
+    })
 }
 
 fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
@@ -1737,7 +1892,7 @@ fn exportar_json_en(state: &mut EditorApp, ruta: PathBuf) {
 fn exportar_ass_en(state: &mut EditorApp, ruta: PathBuf) {
     // La misma cadena que rasteriza el preview: si el archivo y la imagen
     // divergieran, sería un bug (invariante del proyecto).
-    let texto = ass_del_proyecto(&state.editor, &state.presets);
+    let texto = ass_del_proyecto(&state.editor, &state.editor.proyecto().presets);
     state.mensaje = Some(match std::fs::write(&ruta, texto) {
         Ok(()) => format!("ASS exportado: {}", ruta.display()),
         Err(error) => {
@@ -2178,6 +2333,20 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             }
         }
         MensajeEditor::EditarHablante(id, campo, valor) => {
+            if matches!(campo, CampoHablante::Tecla) {
+                let tec = normalizar_tecla(&valor);
+                if let Some(dup) = state
+                    .editor
+                    .proyecto()
+                    .hablantes
+                    .iter()
+                    .find(|hablante| hablante.id != id && hablante.tecla == tec)
+                {
+                    state.borradores_tecla.remove(&id);
+                    state.mensaje = Some(format!("La tecla «{tec}» ya la usa {}", dup.nombre));
+                    return Tarea::Ninguna;
+                }
+            }
             // Si el texto no cambia no hay nada que registrar: borrar y volver a
             // escribir la misma letra no debe dejar un Ctrl+Z que no hace nada.
             let cambia = match (&campo, state.editor.hablante(&id)) {
@@ -2218,9 +2387,27 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             refrescar_preview(state);
         }
         MensajeEditor::BorrarHablante(id) => {
-            state.editando_hablante = None;
-            if state.editor.borrar_hablante(&id) {
-                refrescar_preview(state);
+            let n_lineas = state
+                .editor
+                .proyecto()
+                .captions
+                .iter()
+                .filter(|caption| caption.hablante_id.as_deref() == Some(id.as_str()))
+                .count();
+            if n_lineas > 0 {
+                let nombre = state
+                    .editor
+                    .hablante(&id)
+                    .map(|hablante| hablante.nombre.clone())
+                    .unwrap_or_default();
+                state.confirmacion_pendiente = Some(ConfirmacionPendiente {
+                    titulo: format!("¿Eliminar a {nombre}?"),
+                    cuerpo: format!("Tiene {n_lineas} líneas asignadas. Quedarán sin asignar."),
+                    confirmar: "Eliminar speaker".to_owned(),
+                    accion: AccionConfirmable::EliminarHablante(id),
+                });
+            } else {
+                borrar_hablante_directo(state, &id);
             }
         }
         MensajeEditor::AsignarHablante(hablante_id) => {
@@ -2249,15 +2436,19 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             // Parte del preset abierto: casi siempre se quiere ajustar lo que
             // ya gusta, no volver de cero. El nombre se renumera solo.
             let base = state
+                .editor
+                .proyecto()
                 .presets
                 .iter()
                 .find(|preset| Some(&preset.id) == state.preset_seleccionado.as_ref())
-                .or_else(|| state.presets.first())
+                .or_else(|| state.editor.proyecto().presets.first())
                 .cloned();
             let Some(base) = base else {
                 return Tarea::Ninguna;
             };
             let nombres = state
+                .editor
+                .proyecto()
                 .presets
                 .iter()
                 .map(|preset| preset.nombre.clone())
@@ -2265,24 +2456,38 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let mut nuevo = nuevo_preset_desde(&base);
             nuevo.nombre = nombre_libre(&base.nombre, &nombres);
             state.preset_seleccionado = Some(nuevo.id.clone());
-            state.presets.push(nuevo);
+            state.editor.proyecto_mut().presets.push(nuevo);
             return guardar_presets(state);
         }
         MensajeEditor::BorrarPreset(id) => {
-            if state.presets.len() <= 1 {
+            if state.editor.proyecto().presets.len() <= 1 {
                 return Tarea::Ninguna;
             }
-            let posicion = state.presets.iter().position(|preset| preset.id == id);
+            let posicion = state
+                .editor
+                .proyecto()
+                .presets
+                .iter()
+                .position(|preset| preset.id == id);
             let Some(posicion) = posicion else {
                 return Tarea::Ninguna;
             };
-            let borrado = state.presets[posicion].clone();
+            let borrado = state.editor.proyecto().presets[posicion].clone();
             state.ultimo_preset_borrado = Some((borrado, posicion));
-            state.presets.retain(|preset| preset.id != id);
+            state
+                .editor
+                .proyecto_mut()
+                .presets
+                .retain(|preset| preset.id != id);
             state
                 .borradores_preset
                 .retain(|(preset_id, _), _| preset_id != &id);
-            state.preset_seleccionado = state.presets.first().map(|preset| preset.id.clone());
+            state.preset_seleccionado = state
+                .editor
+                .proyecto()
+                .presets
+                .first()
+                .map(|preset| preset.id.clone());
             // No se toca `preset_id` de los hablantes: el oráculo tampoco lo
             // limpia, y `ass_del_proyecto` ya cae al Default si el id no existe.
             return guardar_presets(state);
@@ -2292,6 +2497,8 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::EditarPreset(id, campo, texto) => {
             let aplicado = state
+                .editor
+                .proyecto_mut()
                 .presets
                 .iter_mut()
                 .find(|preset| preset.id == id)
@@ -2304,6 +2511,245 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             }
             state.borradores_preset.remove(&(id.clone(), campo));
             return guardar_presets(state);
+        }
+        MensajeEditor::GuardarPresetBiblioteca(id) => {
+            let Some(posicion) = state
+                .editor
+                .proyecto()
+                .presets
+                .iter()
+                .position(|preset| preset.id == id)
+            else {
+                return Tarea::Ninguna;
+            };
+            let preset = state.editor.proyecto().presets[posicion].clone();
+            if let Some(origen) = &preset.origin {
+                // Con origen y divergencia, guardar es sobrescribir (con confirmación).
+                if hash_estilo(&preset) != origen.huella {
+                    pedir_confirmacion_sobrescribir(state, &preset);
+                }
+                return Tarea::Ninguna;
+            }
+            let nombre_plantilla = nombre_libre(
+                &preset.nombre,
+                &state
+                    .biblioteca
+                    .plantillas_estilo
+                    .iter()
+                    .map(|entrada| entrada.preset.nombre.clone())
+                    .collect::<Vec<_>>(),
+            );
+            let mut entrada = preset.clone();
+            entrada.id = rod_core::nuevo_preset().id;
+            entrada.nombre = nombre_plantilla.clone();
+            entrada.origin = None;
+            let ahora = ahora_ms();
+            state.biblioteca.plantillas_estilo.push(PlantillaEstilo {
+                preset: entrada,
+                rev: 1,
+                creado: ahora,
+                actualizado: ahora,
+                ultimo_uso: ahora,
+            });
+            let plantilla_id = state
+                .biblioteca
+                .plantillas_estilo
+                .last()
+                .expect("recién insertada")
+                .preset
+                .id
+                .clone();
+            state.editor.proyecto_mut().presets[posicion].origin = Some(OrigenPlantilla {
+                plantilla_id,
+                nombre_biblioteca: nombre_plantilla.clone(),
+                rev: 1,
+                huella: hash_estilo(&preset),
+            });
+            if guardar_biblioteca(state) {
+                state.mensaje = Some(format!("«{nombre_plantilla}» guardada en la biblioteca"));
+            }
+        }
+        MensajeEditor::ActualizarOrigen(id) => {
+            let Some(posicion) = state
+                .editor
+                .proyecto()
+                .presets
+                .iter()
+                .position(|preset| preset.id == id)
+            else {
+                return Tarea::Ninguna;
+            };
+            let Some(origen) = state.editor.proyecto().presets[posicion].origin.clone() else {
+                return Tarea::Ninguna;
+            };
+            let Some(entrada) = state
+                .biblioteca
+                .plantillas_estilo
+                .iter()
+                .find(|entrada| entrada.preset.id == origen.plantilla_id)
+                .cloned()
+            else {
+                return Tarea::Ninguna;
+            };
+            let nombre_local = state.editor.proyecto().presets[posicion].nombre.clone();
+            {
+                let copia = &mut state.editor.proyecto_mut().presets[posicion];
+                copia.fontname = entrada.preset.fontname.clone();
+                copia.fontsize = entrada.preset.fontsize;
+                copia.color = entrada.preset.color.clone();
+                copia.outline_color = entrada.preset.outline_color.clone();
+                copia.outline = entrada.preset.outline;
+                copia.shadow = entrada.preset.shadow;
+                copia.alignment = entrada.preset.alignment;
+                copia.margin_l = entrada.preset.margin_l;
+                copia.margin_r = entrada.preset.margin_r;
+                copia.margin_v = entrada.preset.margin_v;
+                copia.bold = entrada.preset.bold;
+                copia.italic = entrada.preset.italic;
+            }
+            let huella = hash_estilo(&state.editor.proyecto().presets[posicion]);
+            if let Some(origen_mut) = &mut state.editor.proyecto_mut().presets[posicion].origin {
+                origen_mut.rev = entrada.rev;
+                origen_mut.nombre_biblioteca = entrada.preset.nombre.clone();
+                origen_mut.huella = huella;
+            }
+            state.mensaje = Some(format!(
+                "«{nombre_local}» actualizada desde la biblioteca (rev {})",
+                entrada.rev
+            ));
+            refrescar_preview(state);
+        }
+        MensajeEditor::SobrescribirPlantilla(id) => {
+            let preset = state
+                .editor
+                .proyecto()
+                .presets
+                .iter()
+                .find(|preset| preset.id == id)
+                .cloned();
+            if let Some(preset) = preset {
+                pedir_confirmacion_sobrescribir(state, &preset);
+            }
+        }
+        MensajeEditor::GuardarHablanteBiblioteca(id) => {
+            let Some(hablante) = state.editor.hablante(&id).cloned() else {
+                return Tarea::Ninguna;
+            };
+            let estilo = state
+                .editor
+                .proyecto()
+                .presets
+                .iter()
+                .find(|preset| Some(&preset.id) == hablante.preset_id.as_ref())
+                .cloned()
+                .unwrap_or_else(preset_por_defecto);
+            let nombre = nombre_libre(
+                &hablante.nombre,
+                &state
+                    .biblioteca
+                    .plantillas_hablante
+                    .iter()
+                    .map(|entrada| entrada.name.clone())
+                    .collect::<Vec<_>>(),
+            );
+            let ahora = ahora_ms();
+            state
+                .biblioteca
+                .plantillas_hablante
+                .push(PlantillaHablante {
+                    id: rod_core::nuevo_preset()
+                        .id
+                        .replacen("preset-", "hablante-", 1),
+                    name: nombre,
+                    speaker_name: hablante.nombre.clone(),
+                    tecla: hablante.tecla.clone(),
+                    color: hablante.color.clone(),
+                    estilo,
+                    rev: 1,
+                    creado: ahora,
+                    actualizado: ahora,
+                    ultimo_uso: ahora,
+                });
+            if guardar_biblioteca(state) {
+                state.mensaje = Some(format!(
+                    "Speaker «{}» guardado en la biblioteca",
+                    hablante.nombre
+                ));
+            }
+        }
+        MensajeEditor::ConfirmarAccion => {
+            let Some(pendiente) = state.confirmacion_pendiente.take() else {
+                return Tarea::Ninguna;
+            };
+            match pendiente.accion {
+                AccionConfirmable::EliminarHablante(id) => {
+                    borrar_hablante_directo(state, &id);
+                }
+                AccionConfirmable::SobrescribirPlantilla(preset_id) => {
+                    let preset = state
+                        .editor
+                        .proyecto()
+                        .presets
+                        .iter()
+                        .find(|preset| preset.id == preset_id)
+                        .cloned();
+                    let Some(preset) = preset else {
+                        return Tarea::Ninguna;
+                    };
+                    let Some(origen) = preset.origin.clone() else {
+                        return Tarea::Ninguna;
+                    };
+                    let Some(entrada) = state
+                        .biblioteca
+                        .plantillas_estilo
+                        .iter_mut()
+                        .find(|entrada| entrada.preset.id == origen.plantilla_id)
+                    else {
+                        return Tarea::Ninguna;
+                    };
+                    entrada.preset.fontname = preset.fontname.clone();
+                    entrada.preset.fontsize = preset.fontsize;
+                    entrada.preset.color = preset.color.clone();
+                    entrada.preset.outline_color = preset.outline_color.clone();
+                    entrada.preset.outline = preset.outline;
+                    entrada.preset.shadow = preset.shadow;
+                    entrada.preset.alignment = preset.alignment;
+                    entrada.preset.margin_l = preset.margin_l;
+                    entrada.preset.margin_r = preset.margin_r;
+                    entrada.preset.margin_v = preset.margin_v;
+                    entrada.preset.bold = preset.bold;
+                    entrada.preset.italic = preset.italic;
+                    entrada.preset.origin = None;
+                    entrada.rev += 1;
+                    entrada.actualizado = ahora_ms();
+                    entrada.ultimo_uso = entrada.actualizado;
+                    let rev = entrada.rev;
+                    let nombre_entrada = entrada.preset.nombre.clone();
+                    if let Some(posicion) = state
+                        .editor
+                        .proyecto_mut()
+                        .presets
+                        .iter()
+                        .position(|preset| preset.id == preset_id)
+                    {
+                        let huella = hash_estilo(&preset);
+                        let origen_mut = &mut state.editor.proyecto_mut().presets[posicion].origin;
+                        if let Some(origen_mut) = origen_mut {
+                            origen_mut.rev = rev;
+                            origen_mut.huella = huella;
+                        }
+                    }
+                    if guardar_biblioteca(state) {
+                        state.mensaje = Some(format!(
+                            "Plantilla «{nombre_entrada}» sobrescrita (rev {rev})"
+                        ));
+                    }
+                    refrescar_preview(state);
+                }
+            }
+        }
+        MensajeEditor::CancelarAccion => {
+            state.confirmacion_pendiente = None;
         }
         MensajeEditor::ScrollPistas(fila) => {
             state.scroll_pistas = fila.max(0.0);
@@ -3009,13 +3455,13 @@ mod tests {
             &std::env::temp_dir(),
         )
         .expect("video de prueba");
-        // Archivo propio: la ruta real de presets es la que comparte el usuario.
-        editor.ruta_presets = std::env::temp_dir().join(format!(
-            "rod-presets-{}-import-ass.json",
+        // Archivo propio: la ruta real de la biblioteca es la del usuario.
+        editor.ruta_biblioteca = std::env::temp_dir().join(format!(
+            "rod-biblioteca-{}-import-ass.json",
             std::process::id()
         ));
-        let _ = std::fs::remove_file(&editor.ruta_presets);
-        let antes = editor.presets.len();
+        let _ = std::fs::remove_file(&editor.ruta_biblioteca);
+        let antes = editor.presets_mut().len();
 
         super::solicitar_importacion(
             &mut editor,
@@ -3032,11 +3478,17 @@ mod tests {
             "resumen".into(),
         );
 
-        assert_eq!(editor.presets.len(), antes + 1);
-        let nuevo = editor.presets.last().expect("hay preset");
+        // El documento importado reemplaza al proyecto: sus presets son los
+        // del archivo (aquí solo el creado desde su `Default`), no se suman.
+        assert_eq!(editor.presets_mut().len(), 1);
+        let _ = antes;
+        let nuevo = editor.presets_mut().last().expect("hay preset");
         assert_eq!(nuevo.nombre, "mi-estilo");
-        assert!(editor.ruta_presets.is_file(), "el preset se persiste solo");
-        let _ = std::fs::remove_file(&editor.ruta_presets);
+        assert!(
+            !editor.ruta_biblioteca.is_file(),
+            "el estilo importado vive en el proyecto, no en un archivo global"
+        );
+        let _ = std::fs::remove_file(&editor.ruta_biblioteca);
     }
 
     #[test]

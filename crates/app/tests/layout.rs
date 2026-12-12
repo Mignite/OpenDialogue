@@ -367,7 +367,7 @@ fn el_picker_de_color_aparece_con_un_solo_clic() {
     // usuario la tarjeta puede quedar fuera del scroll y el clic no abre el
     // picker; además un cambio de color no debe escribir en su archivo.
     *editor.presets_mut() = vec![preset];
-    editor.fijar_ruta_presets(
+    editor.fijar_ruta_biblioteca(
         std::env::temp_dir().join(format!("rod-picker-{}.json", std::process::id())),
     );
     editor.preset_seleccionado = Some("p-color".into());

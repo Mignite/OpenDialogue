@@ -36,7 +36,7 @@ fn app(fuente: &str) -> EditorApp {
     preset.fontname = fuente.into();
     let mut editor = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
         .expect("abre el clip de prueba");
-    editor.fijar_ruta_presets(ruta_presets_temporal());
+    editor.fijar_ruta_biblioteca(ruta_presets_temporal());
     *editor.presets_mut() = vec![preset];
     editor.preset_seleccionado = Some("p1".into());
     editor
@@ -120,7 +120,7 @@ fn apply_cuenta_captions_y_es_un_paso() {
     }
     let mut editor = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
         .expect("abre el clip de prueba");
-    editor.fijar_ruta_presets(ruta_presets_temporal());
+    editor.fijar_ruta_biblioteca(ruta_presets_temporal());
     editor.presets_mut().push(rod_core::PresetAss {
         id: "p1".into(),
         nombre: "P1".into(),
@@ -307,11 +307,10 @@ fn editar_un_preset_no_toca_el_archivo_real() {
         antes,
         "la edición escribió en los presets reales del usuario"
     );
-    let guardados = rod_app::presets_io::leer(editor.ruta_presets());
-    assert_eq!(
-        guardados.iter().find(|p| p.id == "p1").map(|p| p.fontsize),
-        Some(99.0),
-        "la edición tampoco llegó a su temporal"
+    // La edición vive en el proyecto: ningún archivo global se escribió.
+    assert!(
+        !editor.ruta_biblioteca().exists(),
+        "la edición se escribió en el archivo global temporal"
     );
 }
 

@@ -201,9 +201,52 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                             .color(tema::TEXTO_3),
                         );
 
-                        kit::keycap(ui, &hablante.tecla);
+                        let borrador_tecla = state
+                            .borradores_tecla
+                            .entry(hablante.id.clone())
+                            .or_insert_with(|| hablante.tecla.clone());
+                        let tecla_editada = kit::campo_linea(
+                            ui,
+                            borrador_tecla,
+                            textos.tecla,
+                            tema::ANCHO_BOTON_28,
+                        );
+                        if tecla_editada.lost_focus() {
+                            mensajes.push(MensajeEditor::EditarHablante(
+                                hablante.id.clone(),
+                                CampoHablante::Tecla,
+                                borrador_tecla.clone(),
+                            ));
+                        }
 
+                        let es_mudo = state.mute_hablantes.contains(&hablante.id);
+                        let es_solo = state.solo_hablantes.contains(&hablante.id);
                         kit::menu_boton(ui, textos.mas_acciones, |ui| {
+                            let etiqueta_mute = if es_mudo {
+                                textos.activar_sonido
+                            } else {
+                                textos.silenciar
+                            };
+                            if ui
+                                .button(format!("{etiqueta_mute} a {}", hablante.nombre))
+                                .clicked()
+                            {
+                                mensajes.push(MensajeEditor::AlternarMute(hablante.id.clone()));
+                                ui.close();
+                            }
+                            let etiqueta_solo = if es_solo {
+                                format!("{} ✓", textos.escuchar_solo)
+                            } else {
+                                textos.escuchar_solo.to_owned()
+                            };
+                            if ui
+                                .button(format!("{etiqueta_solo} a {}", hablante.nombre))
+                                .clicked()
+                            {
+                                mensajes.push(MensajeEditor::AlternarSolo(hablante.id.clone()));
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui.button(textos.duplicar).clicked() {
                                 mensajes.push(MensajeEditor::DuplicarHablante(hablante.id.clone()));
                                 ui.close();
@@ -217,34 +260,30 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                             }
                         });
                     });
-                    // Segunda línea: mute/solo y el selector de estilo a todo
-                    // el ancho. Antes compartían fila con nombre y contador y
-                    // se salían del panel estrecho.
+                    // Segunda línea: guardar en la biblioteca (mute/solo viven
+                    // en el menú «···» de la cabecera) y el selector de estilo.
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = tema::ESP_8;
-                        if kit::icon_button(
-                            ui,
-                            Icono::Mute,
-                            state.mute_hablantes.contains(&hablante.id),
-                            "Mute",
-                            Some(textos.sin_atajo),
-                        )
-                        .clicked()
-                        {
-                            mensajes.push(MensajeEditor::AlternarMute(hablante.id.clone()));
-                        }
-                        if kit::icon_button(
-                            ui,
-                            Icono::Solo,
-                            state.solo_hablantes.contains(&hablante.id),
-                            "Solo",
-                            Some(textos.sin_atajo),
-                        )
-                        .clicked()
-                        {
-                            mensajes.push(MensajeEditor::AlternarSolo(hablante.id.clone()));
+                        let guardar = ui.button(textos.guardar_hablante_biblioteca);
+                        guardar.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                true,
+                                format!("Guardar speaker «{}» en la biblioteca", hablante.nombre),
+                            )
+                        });
+                        let guardar = guardar.on_hover_text(format!(
+                            "Guardar speaker «{}» en la biblioteca",
+                            hablante.nombre
+                        ));
+                        if guardar.clicked() {
+                            mensajes.push(MensajeEditor::GuardarHablanteBiblioteca(
+                                hablante.id.clone(),
+                            ));
                         }
                         let nombre_preset = state
+                            .editor
+                            .proyecto()
                             .presets
                             .iter()
                             .find(|preset| Some(&preset.id) == hablante.preset_id.as_ref())
@@ -264,8 +303,14 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                                     ));
                                     ui.close();
                                 }
-                                for preset in &state.presets {
-                                    if ui.button(&preset.nombre).clicked() {
+                                for preset in &state.editor.proyecto().presets {
+                                    if ui
+                                        .button(format!(
+                                            "{} · {} {}px",
+                                            preset.nombre, preset.fontname, preset.fontsize
+                                        ))
+                                        .clicked()
+                                    {
                                         mensajes.push(MensajeEditor::AsignarPreset(
                                             hablante.id.clone(),
                                             Some(preset.id.clone()),

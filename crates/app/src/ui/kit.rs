@@ -264,6 +264,8 @@ pub enum VarianteBoton {
     Secundario,
     /// Acción discreta sin fondo: texto atenuado, 28 px.
     Fantasma,
+    /// Acción destructiva confirmada: fondo peligro, 36 px.
+    Peligro,
 }
 
 /// Botón de texto con icono opcional. El nombre accesible es el texto, sin el glifo.
@@ -284,6 +286,13 @@ pub fn boton(ui: &mut Ui, texto: &str, icono: Option<Icono>, variante: VarianteB
             tema::CONTROL,
             Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
             tema::TEXTO,
+            Vec2::new(tema::ANCHO_BOTON_MIN, tema::ALTO_BOTON),
+            tema::RADIO_SUPERFICIE,
+        ),
+        VarianteBoton::Peligro => (
+            tema::PELIGRO,
+            Stroke::NONE,
+            Color32::WHITE,
             Vec2::new(tema::ANCHO_BOTON_MIN, tema::ALTO_BOTON),
             tema::RADIO_SUPERFICIE,
         ),

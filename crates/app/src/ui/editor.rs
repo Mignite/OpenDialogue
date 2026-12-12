@@ -304,7 +304,59 @@ pub fn show(
         });
 
     modal_importacion(ctx, state, textos, &mut mensajes);
+    modal_confirmacion(ctx, state, textos, &mut mensajes);
     mensajes
+}
+
+/// Confirmación genérica de una acción destructiva pendiente (sobrescribir
+/// una plantilla o eliminar un hablante con líneas). Mismo patrón que la de
+/// importación: solo dibuja y emite mensajes; ejecutar es decisión de
+/// `editor_app` al recibir `ConfirmarAccion`.
+fn modal_confirmacion(
+    ctx: &egui::Context,
+    state: &EditorApp,
+    textos: &Textos,
+    mensajes: &mut Vec<MensajeEditor>,
+) {
+    let Some(pendiente) = &state.confirmacion_pendiente else {
+        return;
+    };
+    let marco = egui::Frame {
+        inner_margin: egui::Margin::same(tema::ESP_16 as i8),
+        corner_radius: egui::CornerRadius::same(tema::RADIO_SUPERFICIE as u8),
+        fill: tema::PANEL,
+        stroke: egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
+        ..egui::Frame::NONE
+    };
+    let modal = egui::Modal::new(egui::Id::new("rod.confirmar-accion"))
+        .frame(marco)
+        .show(ctx, |ui| {
+            ui.set_max_width(tema::ANCHO_PANEL_DEFECTO * 1.6);
+            ui.label(
+                RichText::new(&pendiente.titulo)
+                    .font(tema::fuente(Estilo::Subtitulo))
+                    .color(tema::TEXTO),
+            );
+            ui.add_space(tema::ESP_8);
+            ui.label(
+                RichText::new(&pendiente.cuerpo)
+                    .font(tema::fuente(Estilo::Base))
+                    .color(tema::TEXTO_2),
+            );
+            ui.add_space(tema::ESP_16);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::boton(ui, &pendiente.confirmar, None, kit::VarianteBoton::Peligro).clicked()
+                {
+                    mensajes.push(MensajeEditor::ConfirmarAccion);
+                }
+                if kit::boton_secundario(ui, textos.cancelar, Icono::Cerrar).clicked() {
+                    mensajes.push(MensajeEditor::CancelarAccion);
+                }
+            });
+        });
+    if modal.should_close() {
+        mensajes.push(MensajeEditor::CancelarAccion);
+    }
 }
 
 /// Confirmación de una importación que reemplaza subtítulos existentes. Se

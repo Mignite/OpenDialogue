@@ -11,9 +11,14 @@ use crate::ui::tema::{self, Estilo};
 pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec<MensajeEditor> {
     let mut mensajes = Vec::new();
 
-    state
-        .texturas_preset
-        .retain(|id, _| state.presets.iter().any(|preset| &preset.id == id));
+    state.texturas_preset.retain(|id, _| {
+        state
+            .editor
+            .proyecto()
+            .presets
+            .iter()
+            .any(|preset| &preset.id == id)
+    });
 
     if ui
         .add_sized(
@@ -32,12 +37,18 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         mensajes.push(MensajeEditor::NuevoPreset);
     }
 
-    let nombres: Vec<String> = state.presets.iter().map(|p| p.fontname.clone()).collect();
+    let nombres: Vec<String> = state
+        .editor
+        .proyecto()
+        .presets
+        .iter()
+        .map(|p| p.fontname.clone())
+        .collect();
     crate::ui::tipografia::registrar_fuentes(ui.ctx(), &nombres);
 
     let mut abrir: Option<egui::Rect> = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
-        let presets = state.presets.clone();
+        let presets = state.editor.proyecto().presets.clone();
         for preset in &presets {
             let abierto = state.preset_seleccionado.as_deref() == Some(&preset.id);
             let altura = tema::ALTO_PREVIEW_STYLES + tema::ALTO_CABECERA_PRESET;
@@ -101,6 +112,15 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                         }
                         if !crate::ui::tipografia::fuente_disponible(&preset.fontname) {
                             tema::chip(ui, textos.fuente_no_encontrada, tema::AMBAR);
+                        }
+                        if !state
+                            .editor
+                            .proyecto()
+                            .hablantes
+                            .iter()
+                            .any(|hablante| hablante.preset_id.as_deref() == Some(&preset.id))
+                        {
+                            tema::chip(ui, textos.sin_asignar, tema::TEXTO_3);
                         }
                         for (indice, hablante) in
                             state.editor.proyecto().hablantes.iter().enumerate()
@@ -310,14 +330,110 @@ fn editor_preset(
 ) {
     let ancho = ui.available_width();
     ui.add_space(tema::ESP_12);
-    let seleccionados = state.seleccion().len();
-    let boton = egui::Button::new(
-        RichText::new(textos.aplicar_a_lineas(seleccionados)).font(tema::fuente(Estilo::Base)),
-    )
-    .corner_radius(tema::radio_superficie())
-    .min_size(Vec2::new(ancho, tema::ALTO_NAV));
-    if ui.add_enabled(seleccionados > 0, boton).clicked() && seleccionados > 0 {
-        mensajes.push(MensajeEditor::AplicarPresetSeleccion(preset.id.clone()));
+    // El estilo va por speaker: este selector asigna el preset a un hablante
+    // del proyecto (o lo deja sin asignar). No hay overrides por línea.
+    etiqueta(
+        ui,
+        &textos
+            .comando(crate::comandos::Comando::Hablante(0))
+            .to_uppercase(),
+    );
+    let usuarios: Vec<String> = state
+        .editor
+        .proyecto()
+        .hablantes
+        .iter()
+        .filter(|hablante| hablante.preset_id.as_deref() == Some(preset.id.as_str()))
+        .map(|hablante| hablante.id.clone())
+        .collect();
+    let texto_speaker = if usuarios.is_empty() {
+        textos.sin_asignar.to_owned()
+    } else {
+        usuarios
+            .iter()
+            .filter_map(|id| state.editor.hablante(id))
+            .map(|hablante| hablante.nombre.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut elegido: Option<String> = usuarios.first().cloned();
+    let inicial_speaker = elegido.clone();
+    egui::ComboBox::from_id_salt(("preset-speaker", &preset.id))
+        .selected_text(texto_speaker)
+        .width(ancho)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut elegido, None, textos.sin_asignar);
+            for hablante in &state.editor.proyecto().hablantes {
+                ui.selectable_value(&mut elegido, Some(hablante.id.clone()), &hablante.nombre);
+            }
+        });
+    if elegido != inicial_speaker {
+        match &elegido {
+            Some(id_hablante) => mensajes.push(MensajeEditor::AsignarPreset(
+                id_hablante.clone(),
+                Some(preset.id.clone()),
+            )),
+            None => {
+                for id_hablante in &usuarios {
+                    mensajes.push(MensajeEditor::AsignarPreset(id_hablante.clone(), None));
+                }
+            }
+        }
+    }
+    // Origen: solo se anuncia (y se ofrecen acciones) cuando hay divergencia
+    // entre esta copia local y la plantilla de la biblioteca.
+    let mut al_dia = false;
+    if let Some(origen) = &preset.origin
+        && let Some(entrada) = state
+            .biblioteca
+            .plantillas_estilo
+            .iter()
+            .find(|entrada| entrada.preset.id == origen.plantilla_id)
+    {
+        let divergido = rod_core::hash_estilo(preset) != origen.huella;
+        let mas_nueva = entrada.rev > origen.rev;
+        al_dia = !divergido && !mas_nueva;
+        if divergido || mas_nueva {
+            ui.label(
+                RichText::new(format!(
+                    "Origen: «{}» rev {} · la biblioteca tiene rev {}",
+                    entrada.preset.nombre, origen.rev, entrada.rev
+                ))
+                .font(tema::fuente(Estilo::Pequeno))
+                .color(tema::TEXTO_2),
+            );
+            if mas_nueva
+                && ui
+                    .add_sized(
+                        Vec2::new(ancho, tema::ALTO_CONTROL),
+                        egui::Button::new(textos.actualizar_biblioteca),
+                    )
+                    .clicked()
+            {
+                mensajes.push(MensajeEditor::ActualizarOrigen(preset.id.clone()));
+            }
+            if divergido
+                && ui
+                    .add_sized(
+                        Vec2::new(ancho, tema::ALTO_CONTROL),
+                        egui::Button::new(textos.sobrescribir_plantilla),
+                    )
+                    .clicked()
+            {
+                mensajes.push(MensajeEditor::SobrescribirPlantilla(preset.id.clone()));
+            }
+        }
+    }
+    if !al_dia
+        && kit::boton(
+            ui,
+            textos.guardar_preset_biblioteca,
+            Some(Icono::Guardar),
+            kit::VarianteBoton::Primario,
+        )
+        .clicked()
+    {
+        mensajes.push(MensajeEditor::GuardarPresetBiblioteca(preset.id.clone()));
     }
     ui.horizontal(|ui| {
         if ui
@@ -332,7 +448,7 @@ fn editor_preset(
         // `update` rechaza borrar el último preset: no ofrecer la acción evita
         // un toast que diga «eliminado» cuando no pasó nada.
         if ui
-            .add_enabled_ui(state.presets.len() > 1, |ui| {
+            .add_enabled_ui(state.editor.proyecto().presets.len() > 1, |ui| {
                 ui.add_sized(
                     Vec2::new(ancho * 0.5, tema::ALTO_CONTROL),
                     egui::Button::new(textos.comando(crate::comandos::Comando::Eliminar))

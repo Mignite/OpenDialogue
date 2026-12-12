@@ -142,10 +142,10 @@
 - Consumes: tipos de Task 7; `escritura::atomica` existente
 - Produces: `biblioteca_io::ruta() -> PathBuf` = `archivo_config("biblioteca.json")`; al abrir proyecto, `presetId` resuelto contra biblioteca (o legado `presets_ass.json` en la primera migración) se materializa como copia incrustada conservando id y `origen`
 
-- [ ] **Step 1: Test que falla:** abrir `.cdp` viejo con `presetId` presente solo en el global → el proyecto en memoria tiene la copia incrustada y exporta igual que antes.
-- [ ] **Step 2: Implementar** migración primera ejecución (`presets_ass.json` → plantillas, archivo intacto para la app Tauri), materialización al abrir sin ensuciar el proyecto, y preview/export leyendo `proyecto.presets` con fallback Default para ids colgantes.
-- [ ] **Step 3: Run** `cargo test -p rod-app -p rod-core` — Expected: PASS, export idéntico en el fixture.
-- [ ] **Step 4: Commit** `feat(app): biblioteca global y materializacion de estilos al abrir`
+- [x] **Step 1: Test que falla:** abrir `.cdp` viejo con `presetId` presente solo en el global → el proyecto en memoria tiene la copia incrustada y exporta igual que antes.
+- [x] **Step 2: Implementar** migración primera ejecución (`presets_ass.json` → plantillas, archivo intacto para la app Tauri), materialización al abrir sin ensuciar el proyecto, y preview/export leyendo `proyecto.presets` con fallback Default para ids colgantes.
+- [x] **Step 3: Run** `cargo test -p rod-app -p rod-core` — Expected: PASS, export idéntico en el fixture.
+- [x] **Step 4: Commit** `feat(app): biblioteca global y materializacion de estilos al abrir`
 
 ### Task 9: Pantallas Presets/Speakers sobre incrustados (slice E)
 
@@ -155,10 +155,10 @@
 **Interfaces:**
 - Consumes: `state.biblioteca`, `OrigenPlantilla`/`hash_estilo` (Task 7), helpers de Task 6
 
-- [ ] **Step 1:** Presets edita incrustados (dirty + recovery, fuera del historial de captions); origen divergente muestra Actualizar (campos, conserva nombre local) y Sobrescribir… con confirmación y toast Deshacer.
-- [ ] **Step 2:** Speakers con alta/baja/tecla del mockup R3; acciones repetidas con nombre accesible que incluye al hablante.
-- [ ] **Step 3: Run** tests + captura de ambas pestañas — Expected: editar un preset no toca la biblioteca ni otros proyectos.
-- [ ] **Step 4: Commit** `feat(ui): presets del proyecto editables y speakers gestionables`
+- [x] **Step 1:** Presets edita incrustados (dirty + recovery, fuera del historial de captions); origen divergente muestra Actualizar (campos, conserva nombre local) y Sobrescribir… con confirmación y toast Deshacer.
+- [x] **Step 2:** Speakers con alta/baja/tecla del mockup R3; acciones repetidas con nombre accesible que incluye al hablante.
+- [x] **Step 3: Run** tests + captura de ambas pestañas — Expected: editar un preset no toca la biblioteca ni otros proyectos.
+- [x] **Step 4: Commit** `feat(ui): presets del proyecto editables y speakers gestionables`
 
 ### Task 10: Selector de biblioteca y preview único (slice F)
 
