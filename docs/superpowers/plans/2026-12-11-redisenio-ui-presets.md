@@ -126,11 +126,11 @@
 **Interfaces:**
 - Produces: `rod_core::Biblioteca { version, plantillas_estilo, plantillas_hablante, sets_hablantes }`, `biblioteca_desde_json(Option<&str>) -> Biblioteca` (versión desconocida → vacía, sin romper), `biblioteca_a_json(&Biblioteca) -> String`, `OrigenPlantilla { plantilla_id, nombre_biblioteca, rev, huella }`, `hash_estilo(&PresetAss) -> u64`
 
-- [ ] **Step 1: Test que falla:** round-trip de `.cdp` con presets incrustados y lectura de `.cdp` sin `presets` ni `presetId` (fixture viejo de `proyecto_json.rs:87-103` extendida).
-- [ ] **Step 2: Run** `cargo test -p rod-core proyecto` — Expected: FAIL (campos inexistentes).
-- [ ] **Step 3: Implementar** serde en `PresetAss` (mismas claves camelCase que `ass_presets.rs`), `origen` con `default + skip_serializing_if`, `Proyecto.presets` aditivo, y `biblioteca.rs` con el patrón tolerante de `ass_presets.rs`.
-- [ ] **Step 4: Run** `cargo test -p rod-core` — Expected: PASS, incluido el archivo viejo.
-- [ ] **Step 5: Commit** `feat(core): presets incrustados en el proyecto y tipos de biblioteca`
+- [x] **Step 1: Test que falla:** round-trip de `.cdp` con presets incrustados y lectura de `.cdp` sin `presets` ni `presetId` (fixture viejo de `proyecto_json.rs:87-103` extendida).
+- [x] **Step 2: Run** `cargo test -p rod-core proyecto` — Expected: FAIL (campos inexistentes).
+- [x] **Step 3: Implementar** serde en `PresetAss` (mismas claves camelCase que `ass_presets.rs`), `origen` con `default + skip_serializing_if`, `Proyecto.presets` aditivo, y `biblioteca.rs` con el patrón tolerante de `ass_presets.rs`.
+- [x] **Step 4: Run** `cargo test -p rod-core` — Expected: PASS, incluido el archivo viejo.
+- [x] **Step 5: Commit** `feat(core): presets incrustados en el proyecto y tipos de biblioteca`
 
 ### Task 8: Persistencia y migración (slice D, `rod-app`)
 

@@ -183,6 +183,7 @@ mod tests {
                     hablante_id: Some("sp-2".into()),
                 },
             ],
+            presets: Vec::new(),
             playhead: 0.0,
         };
         rod_core::a_json(&proyecto).expect("serializa fixture")

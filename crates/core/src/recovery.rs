@@ -181,6 +181,7 @@ mod tests {
                 texto: "hola".into(),
                 hablante_id: Some("h1".into()),
             }],
+            presets: vec![],
             playhead: 12.5,
         }
     }

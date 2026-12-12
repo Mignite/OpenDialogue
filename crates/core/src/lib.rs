@@ -1,6 +1,7 @@
 pub mod ass;
 pub mod ass_presets;
 pub mod autosubs;
+pub mod biblioteca;
 pub mod busqueda;
 pub mod color_hablante;
 pub mod editing;
@@ -16,17 +17,22 @@ pub mod time;
 
 pub use ass::{
     ASS_EVENTS_FORMAT, ASS_STYLE_FORMAT, AssParseResult, EstiloAss, Hablante, LineaOverlay,
-    PresetAss, SegmentoAss, ass_color_to_hex, build_ass, escape_ass_text, format_ass_time,
-    fusionar_lineas, hex_to_ass_color, hex_to_ass_color_with_alpha, lineas_overlay_activas,
-    overrides_de_linea, parse_ass, parse_ass_time, preset_desde_estilos, preset_para_exportar,
-    preset_por_defecto, sanitize_nombre_dialogo, segmentar_por_solape, unescape_ass_text,
+    OrigenPlantilla, PresetAss, SegmentoAss, ass_color_to_hex, build_ass, escape_ass_text,
+    format_ass_time, fusionar_lineas, hex_to_ass_color, hex_to_ass_color_with_alpha,
+    lineas_overlay_activas, overrides_de_linea, parse_ass, parse_ass_time, preset_desde_estilos,
+    preset_para_exportar, preset_por_defecto, sanitize_nombre_dialogo, segmentar_por_solape,
+    unescape_ass_text,
 };
 pub use ass_presets::{
-    nombre_libre, nuevo_preset, nuevo_preset_desde, presets_a_json, presets_desde_json,
+    hash_estilo, nombre_libre, nuevo_preset, nuevo_preset_desde, presets_a_json, presets_desde_json,
 };
 pub use autosubs::{
     TurnoAutosubs, asignar_hablantes_por_texto, hablantes_desde_nombres, normalizar_texto,
     parse_autosubs_txt,
+};
+pub use biblioteca::{
+    BIBLIOTECA_VERSION, Biblioteca, PlantillaEstilo, PlantillaHablante, SetHablantes,
+    biblioteca_a_json, biblioteca_desde_json,
 };
 pub use busqueda::{
     SegmentoTexto, coincide, normalizar_termino, partir_resaltado, reemplazar_todos,

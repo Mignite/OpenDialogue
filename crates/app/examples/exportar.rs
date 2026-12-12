@@ -135,6 +135,7 @@ fn proyecto() -> Proyecto {
                 hablante_id: None,
             },
         ],
+        presets: Vec::new(),
         playhead: 2.0,
     }
 }

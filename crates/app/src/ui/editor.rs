@@ -478,7 +478,6 @@ mod tests {
     fn el_modal_de_importacion_confirma_y_cancela() {
         use crate::editor_app::ImportacionPendiente;
         use crate::project_io::{Documento, FormatoSubtitulo};
-        use crate::ui::kit::{self, Icono};
         use egui_kittest::kittest::Queryable;
         use std::cell::RefCell;
 
@@ -512,12 +511,10 @@ mod tests {
         harness.run();
         mostrar.set(true);
         harness.run();
-        let etiqueta = format!(
-            "{}  {}",
-            kit::glifo(Icono::Subir),
-            crate::textos::ES.confirmar_importar
-        );
-        harness.get_by_label(&etiqueta).click();
+        // El nombre accesible del botón primario es su texto, sin el glifo.
+        harness
+            .get_by_label(crate::textos::ES.confirmar_importar)
+            .click();
         harness.run();
         let emitidos = mensajes.borrow().clone();
         assert!(

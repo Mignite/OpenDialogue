@@ -9,6 +9,10 @@ pub struct Proyecto {
     pub ruta_video: String,
     pub hablantes: Vec<Hablante>,
     pub captions: Vec<Caption>,
+    /// Copias de los estilos que usan los hablantes, dentro del propio proyecto:
+    /// un `.cdp` se basta a sí mismo y no depende del archivo global de presets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<PresetAss>,
     #[serde(default)]
     pub playhead: f64,
 }
@@ -21,6 +25,7 @@ impl Proyecto {
             ruta_video: ruta_video.into(),
             hablantes: Vec::new(),
             captions: Vec::new(),
+            presets: Vec::new(),
             playhead: 0.0,
         }
     }

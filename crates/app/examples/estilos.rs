@@ -107,6 +107,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 texto: "Estilo editado".into(),
                 hablante_id: Some("sp-1".into()),
             }],
+            presets: Vec::new(),
             playhead: 2.0,
         },
         formato: FormatoSubtitulo::Srt,

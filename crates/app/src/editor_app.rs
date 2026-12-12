@@ -2499,6 +2499,7 @@ mod tests {
                 texto: "hola".into(),
                 hablante_id: None,
             }],
+            presets: Vec::new(),
             playhead: 0.0,
         };
         let mut app =
@@ -2798,6 +2799,7 @@ mod tests {
             ),
             hablantes: Vec::new(),
             captions: Vec::new(),
+            presets: Vec::new(),
             playhead: 3.25,
         };
         let mut editor =
@@ -2829,6 +2831,7 @@ mod tests {
             ),
             hablantes: Vec::new(),
             captions: Vec::new(),
+            presets: Vec::new(),
             playhead: 3.25,
         };
         let editor =
@@ -2918,6 +2921,7 @@ mod tests {
                 texto: "Hola".into(),
                 hablante_id: None,
             }],
+            presets: Vec::new(),
             playhead: 1.5,
         };
         let copia = rod_core::construir_recovery(proyecto, "C:/proyectos/mi-video.cdp", 1000.0);
