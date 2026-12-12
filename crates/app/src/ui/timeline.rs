@@ -228,7 +228,7 @@ pub fn toolbar(
                             .color(tema::TEXTO),
                     );
                     ui.label(
-                        RichText::new(textos.sin_atajo)
+                        RichText::new("Rueda: desplaza · Shift: pistas · Ctrl: zoom")
                             .font(tema::fuente(Estilo::Mono))
                             .color(tema::TEXTO_3),
                     );
@@ -285,15 +285,17 @@ pub enum Rueda {
     Pistas(f32),
 }
 
-/// Reparte la rueda según el modificador. egui 0.33 mueve la muesca a `.x`
-/// cuando Shift está pulsado y deja `.y` a 0, así que el pan lee `.x`.
+/// Reparte la rueda según el modificador: sin modificador desplaza en el
+/// tiempo (lo más frecuente), Shift recorre las pistas y Ctrl hace zoom.
+/// egui 0.33 mueve la muesca a `.x` cuando Shift está pulsado y deja `.y` a
+/// 0, así que en ese caso las pistas leen `.x`.
 pub fn gesto_rueda(modificadores: egui::Modifiers, delta: egui::Vec2) -> Rueda {
     if modificadores.ctrl || modificadores.command {
         Rueda::Zoom(delta.y / 40.0)
     } else if modificadores.shift {
-        Rueda::Pan(delta.x / 40.0)
+        Rueda::Pistas(-delta.x / 40.0)
     } else {
-        Rueda::Pistas(-delta.y / 40.0)
+        Rueda::Pan(delta.y / 40.0)
     }
 }
 
@@ -1172,28 +1174,37 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto)));
         mensajes.push(MensajeEditor::Timeline(Mensaje::Soltar(punto)));
     }
+    // Sin Shift, arrastrar mueve el tiempo (scrub); con Shift es la
+    // marquesina de selección múltiple y no toca el playhead.
+    let con_shift = ui.input(|entrada| entrada.modifiers.shift);
     if respuesta.drag_started()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
-        let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
-        mensajes.push(MensajeEditor::ScrubInicio(tiempo));
+        if !con_shift {
+            let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
+            mensajes.push(MensajeEditor::ScrubInicio(tiempo));
+        }
         mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto_en(pos))));
     }
     if respuesta.dragged()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
-        let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
-        mensajes.push(MensajeEditor::ScrubMover(tiempo));
+        if !con_shift {
+            let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
+            mensajes.push(MensajeEditor::ScrubMover(tiempo));
+        }
         mensajes.push(MensajeEditor::Timeline(Mensaje::Arrastrar(punto_en(pos))));
     }
     if respuesta.drag_stopped()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
-        let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
-        mensajes.push(MensajeEditor::ScrubFin(tiempo));
+        if !con_shift {
+            let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
+            mensajes.push(MensajeEditor::ScrubFin(tiempo));
+        }
         mensajes.push(MensajeEditor::Timeline(Mensaje::Soltar(punto_en(pos))));
     }
     let modificadores = ui.input(|entrada| entrada.modifiers);
@@ -1268,6 +1279,31 @@ mod tests {
         update(&mut editor, MensajeEditor::Timeline(Mensaje::Ancho(800.0)));
         editor.vista = Vista::nueva(0.02);
         editor
+    }
+
+    #[test]
+    fn la_rueda_sin_modificador_desplaza_el_tiempo_y_shift_las_pistas() {
+        let sin = egui::Modifiers::default();
+        assert_eq!(
+            super::gesto_rueda(sin, egui::vec2(0.0, 40.0)),
+            super::Rueda::Pan(1.0)
+        );
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::gesto_rueda(shift, egui::vec2(40.0, 0.0)),
+            super::Rueda::Pistas(-1.0)
+        );
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::gesto_rueda(ctrl, egui::vec2(0.0, 40.0)),
+            super::Rueda::Zoom(1.0)
+        );
     }
 
     #[test]

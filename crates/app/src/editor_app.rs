@@ -2386,13 +2386,21 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::BorradorFin(texto) => state.borrador_fin = texto,
         MensajeEditor::AplicarTexto => {
             // El botón está apagado sin selección, pero Enter en el `text_input`
-            // puede llegar igual: aquí se vuelve a comprobar.
-            let Some(id) = state.editor.seleccion.first().cloned() else {
+            // puede llegar igual: aquí se vuelve a comprobar. Con varios
+            // seleccionados, el texto va a todos en un solo paso de historial.
+            if state.editor.seleccion.is_empty() {
                 return Tarea::Ninguna;
-            };
+            }
             let texto = state.borrador.clone();
-            if state.editor.aplicar_texto(&id, texto) {
-                refrescar_preview(state);
+            if state.editor.seleccion.len() > 1 {
+                if state.editor.aplicar_texto_a_seleccion(texto) > 0 {
+                    refrescar_preview(state);
+                }
+            } else {
+                let id = state.editor.seleccion.first().expect("no vacía").clone();
+                if state.editor.aplicar_texto(&id, texto) {
+                    refrescar_preview(state);
+                }
             }
         }
         MensajeEditor::UnirConSiguiente(id) => {
@@ -2432,7 +2440,15 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 state.editor.registrar_historial();
                 state.editando_texto = Some(id.clone());
             }
-            state.editor.editar_texto(&id, texto);
+            if state.editor.seleccion.len() > 1 && state.editor.seleccion.contains(&id) {
+                // Edición en vivo sobre una multiselección: todas reciben el
+                // mismo texto (el paso de historial ya se registró una vez).
+                for seleccion_id in state.editor.seleccion.clone() {
+                    state.editor.editar_texto(&seleccion_id, texto.clone());
+                }
+            } else {
+                state.editor.editar_texto(&id, texto);
+            }
             refrescar_preview(state);
         }
         MensajeEditor::RevertirTexto(id, texto) => {
@@ -3307,24 +3323,40 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 }
             }
             timeline::Mensaje::Pulsar(punto) => {
-                let respuesta = timeline::pulsar(
-                    state.editor.proyecto(),
-                    state.vista,
-                    punto,
-                    &state.editor.seleccion,
-                    state.snap,
-                );
-                match respuesta {
-                    timeline::Respuesta::Buscar(tiempo) => buscar(state, tiempo),
-                    timeline::Respuesta::Empezar {
-                        arrastre,
-                        seleccion,
-                    } => {
-                        state.editando_hablante = None;
-                        state.texto.manual = true;
-                        state.editor.reemplazar_seleccion(seleccion);
-                        sincronizar_borrador(state);
-                        state.arrastre = Some(arrastre);
+                // La marquesina es Shift+arrastre: sin Shift, un hueco del
+                // carril es buscar (y el arrastre mueve el tiempo), nunca
+                // abrir el rectángulo de selección.
+                if state.modificadores.shift {
+                    state.arrastre = Some(timeline::Arrastre {
+                        modo: timeline::Modo::Marquesina { origen: punto },
+                        respaldo: None,
+                        con_historial: false,
+                        snap: state.snap,
+                    });
+                } else {
+                    let respuesta = timeline::pulsar(
+                        state.editor.proyecto(),
+                        state.vista,
+                        punto,
+                        &state.editor.seleccion,
+                        state.snap,
+                    );
+                    match respuesta {
+                        timeline::Respuesta::Buscar(tiempo) => buscar(state, tiempo),
+                        timeline::Respuesta::Empezar {
+                            arrastre,
+                            seleccion,
+                        } => {
+                            if arrastre.es_marquesina() {
+                                buscar(state, state.vista.tiempo_de(punto.x));
+                            } else {
+                                state.editando_hablante = None;
+                                state.texto.manual = true;
+                                state.editor.reemplazar_seleccion(seleccion);
+                                sincronizar_borrador(state);
+                                state.arrastre = Some(arrastre);
+                            }
+                        }
                     }
                 }
             }
@@ -3377,11 +3409,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                             state.position,
                         );
                         let ids = arrastre.ids_de_marquesina(state.editor.proyecto(), marco);
-                        if state.modificadores.shift {
-                            EstadoTexto::sumar_seleccion(state, ids);
-                        } else {
-                            state.editor.reemplazar_seleccion(ids);
-                        }
+                        // La marquesina ya exige Shift para empezar: al soltar
+                        // el rectángulo manda (reemplaza), no suma.
+                        state.editor.reemplazar_seleccion(ids);
                         sincronizar_borrador(state);
                     }
                 }

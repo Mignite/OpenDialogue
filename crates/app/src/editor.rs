@@ -117,6 +117,33 @@ impl EstadoEditor {
         self.editar_texto(id, texto)
     }
 
+    /// Aplica el mismo texto a todos los seleccionados como **un** paso de
+    /// historial: la marquesina selecciona en bloque y editar debe valer
+    /// para el bloque (un Ctrl+Z deshace todas a la vez).
+    pub fn aplicar_texto_a_seleccion(&mut self, texto: impl Into<String>) -> usize {
+        let texto = texto.into();
+        let ids: Vec<String> = self
+            .seleccion
+            .iter()
+            .filter(|id| {
+                self.proyecto()
+                    .captions
+                    .iter()
+                    .find(|caption| &caption.id == *id)
+                    .is_some_and(|caption| caption.texto != texto)
+            })
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            return 0;
+        }
+        self.registrar_historial();
+        for id in &ids {
+            self.editar_texto(id, texto.clone());
+        }
+        ids.len()
+    }
+
     pub fn editar_tiempos(&mut self, id: &str, inicio: f64, fin: f64, duracion_video: f64) -> bool {
         let Some(position) = self
             .documento
@@ -473,6 +500,29 @@ mod tests {
             Some("c4")
         );
         assert_eq!(editor.siguiente_visible(3, sin_asignar), None);
+    }
+
+    #[test]
+    fn aplicar_texto_a_seleccion_cambia_todas_y_deshace_en_un_paso() {
+        let mut editor = editor();
+        editor.seleccionar_uno("cap-1");
+        editor.alternar_seleccion("cap-2");
+        assert_eq!(editor.aplicar_texto_a_seleccion("mismo"), 2);
+        assert!(
+            editor
+                .proyecto()
+                .captions
+                .iter()
+                .all(|caption| caption.texto == "mismo")
+        );
+        assert!(editor.deshacer());
+        let textos: Vec<&str> = editor
+            .proyecto()
+            .captions
+            .iter()
+            .map(|caption| caption.texto.as_str())
+            .collect();
+        assert_eq!(textos, ["Uno", "Dos"]);
     }
 
     #[test]
