@@ -46,8 +46,8 @@ fn divisor_vertical(ui: &mut Ui) {
         .rect_filled(rect, egui::CornerRadius::ZERO, tema::BORDE);
 }
 
-/// Botón de la cabecera: la misma caja para iconos y texto, 24 px de alto y
-/// relleno de acento al 20 % cuando está activo. El atajo va siempre en mono.
+/// Botón de la cabecera: la misma caja para iconos y texto, 28 px de alto y
+/// relleno de selección cuando está activo. El atajo va siempre en mono.
 fn boton_toolbar(
     ui: &mut Ui,
     contenido: &str,
@@ -68,13 +68,13 @@ fn boton_toolbar(
             tema::TEXTO_2
         }))
         .fill(if activo {
-            tema::mezclar(tema::CONTROL, tema::ACENTO, 0.2)
+            tema::SELECCION_FILA
         } else {
             Color32::TRANSPARENT
         })
         .stroke(egui::Stroke::NONE)
         .corner_radius(tema::radio_control())
-        .min_size(Vec2::new(tema::ANCHO_BOTON_28, tema::ALTO_CHIP)),
+        .min_size(Vec2::new(tema::ANCHO_BOTON_28, tema::ALTO_CONTROL)),
     );
     if respuesta.has_focus() {
         kit::anillo_foco(ui, &respuesta);

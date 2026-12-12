@@ -208,25 +208,38 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
 
                         kit::keycap(ui, &hablante.tecla);
 
-                        let _ = egui::containers::menu::MenuButton::from_button(
-                            egui::Button::new("···").frame(false),
-                        )
-                        .ui(ui, |ui| {
-                            if ui.button(textos.renombrar).clicked() {
-                                ui.close();
-                            }
-                            if ui.button(textos.duplicar).clicked() {
-                                mensajes.push(MensajeEditor::DuplicarHablante(hablante.id.clone()));
-                                ui.close();
-                            }
-                            if ui
-                                .button(textos.comando(crate::comandos::Comando::Eliminar))
-                                .clicked()
-                            {
-                                mensajes.push(MensajeEditor::BorrarHablante(hablante.id.clone()));
-                                ui.close();
-                            }
+                        let (respuesta_menu, _menu_interior) =
+                            egui::containers::menu::MenuButton::from_button(
+                                egui::Button::new(
+                                    egui::RichText::new(kit::glifo(kit::Icono::Puntos))
+                                        .font(egui::FontId::proportional(tema::TAMANO_ICONO))
+                                        .color(tema::TEXTO_2),
+                                )
+                                .frame(false),
+                            )
+                            .ui(ui, |ui| {
+                                if ui.button(textos.duplicar).clicked() {
+                                    mensajes
+                                        .push(MensajeEditor::DuplicarHablante(hablante.id.clone()));
+                                    ui.close();
+                                }
+                                if ui
+                                    .button(textos.comando(crate::comandos::Comando::Eliminar))
+                                    .clicked()
+                                {
+                                    mensajes
+                                        .push(MensajeEditor::BorrarHablante(hablante.id.clone()));
+                                    ui.close();
+                                }
+                            });
+                        respuesta_menu.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                true,
+                                textos.mas_acciones,
+                            )
                         });
+                        let _ = respuesta_menu.on_hover_text(textos.mas_acciones);
                     });
                     // Segunda línea: mute/solo y el selector de estilo a todo
                     // el ancho. Antes compartían fila con nombre y contador y

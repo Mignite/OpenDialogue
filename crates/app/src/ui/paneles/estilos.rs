@@ -410,10 +410,18 @@ fn editor_preset(
             let activo = valor_campo(preset, campo, &state.borradores_preset) == "true";
             let disponible = crate::ui::tipografia::variante_disponible(&preset.fontname, negrita);
             let boton = egui::Button::new(
-                RichText::new(texto).font(tema::fuente_segura(Estilo::CuerpoFuerte)),
+                RichText::new(texto)
+                    .font(tema::fuente_segura(Estilo::CuerpoFuerte))
+                    .color(if activo {
+                        tema::TEXTO
+                    } else if disponible {
+                        tema::TEXTO_2
+                    } else {
+                        tema::texto_disabled()
+                    }),
             )
             .fill(if activo {
-                tema::ACENTO
+                tema::SELECCION_FILA
             } else {
                 egui::Color32::TRANSPARENT
             })

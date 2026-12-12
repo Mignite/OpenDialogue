@@ -190,16 +190,10 @@ pub fn icon_button(
         .corner_radius(CornerRadius::same(tema::RADIO_CONTROL as u8))
         .min_size(tamaño),
     );
-    if respuesta.hovered() && !activo {
-        ui.painter().rect_filled(
-            respuesta.rect,
-            CornerRadius::same(tema::RADIO_CONTROL as u8),
-            tema::COLOR_HOVER,
-        );
-    }
     if respuesta.has_focus() {
         anillo_foco(ui, &respuesta);
     }
+    respuesta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tooltip));
     respuesta.on_hover_ui(|ui| {
         ui.label(RichText::new(tooltip).font(tema::fuente(Estilo::Base)));
         if let Some(atajo) = atajo {
@@ -245,6 +239,7 @@ pub fn icon_button_en(ui: &mut Ui, rect: Rect, icono: Icono, tooltip: &str) -> R
     if respuesta.has_focus() {
         anillo_foco(ui, &respuesta);
     }
+    respuesta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tooltip));
     respuesta.on_hover_ui(|ui| {
         ui.label(RichText::new(tooltip).font(tema::fuente(Estilo::Base)));
     })

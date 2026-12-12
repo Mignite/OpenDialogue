@@ -56,7 +56,7 @@ fn a_1100_px_el_editor_sigue_dibujando_sus_pestanas() {
             (app, medidas),
         );
     h.run();
-    for etiqueta in ["Subtítulos", "Hablantes", "Estilos"] {
+    for etiqueta in ["Subtítulos", "Hablantes", "Presets"] {
         assert!(h.query_all_by_label(etiqueta).count() >= 1, "{etiqueta}");
     }
 }

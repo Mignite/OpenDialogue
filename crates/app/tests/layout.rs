@@ -517,7 +517,7 @@ fn degradado_solo_cuando_hay_pistas_fuera_de_vista() {
 }
 
 #[test]
-fn cabecera_de_la_timeline_uso_botones_de_24px_y_cuatro_divisores() {
+fn cabecera_de_la_timeline_uso_botones_de_28px_y_cuatro_divisores() {
     use egui_kittest::kittest::Queryable;
     use rod_app::editor_app::EditorApp;
     use rod_app::textos::ES;
@@ -549,10 +549,10 @@ fn cabecera_de_la_timeline_uso_botones_de_24px_y_cuatro_divisores() {
     assert_eq!(botones.len(), 11, "tamaño, ajuste, edición y vista");
     for boton in botones {
         assert!(
-            (boton.rect().height() - tema::ALTO_CHIP).abs() < 1.0,
+            (boton.rect().height() - tema::ALTO_CONTROL).abs() < 1.0,
             "botón a {:?}, esperado {} px",
             boton.rect(),
-            tema::ALTO_CHIP
+            tema::ALTO_CONTROL
         );
     }
     let divisores = h

@@ -90,7 +90,10 @@ fn papelera_solo_se_dibuja_en_hover_o_seleccion_y_publica_el_borrado() {
     h.get_by_role_and_label(egui::accesskit::Role::Label, "texto original")
         .hover();
     h.run();
-    h.get_by_label(basura).click();
+    // Con widget_info el nombre accesible del botón es su tooltip («Eliminar (Delete)»),
+    // no el glifo que dibuja.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Eliminar (Delete)")
+        .click();
     h.run();
     assert!(
         mensajes
