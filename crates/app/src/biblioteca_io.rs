@@ -29,6 +29,68 @@ pub fn escribir(ruta: &Path, biblioteca: &Biblioteca) -> std::io::Result<()> {
     crate::escritura::atomica(ruta, texto.as_bytes())
 }
 
+/// Fusiona una biblioteca importada en la actual y devuelve cuántas
+/// plantillas entraron. Nunca pisa una entrada existente: si el id ya está,
+/// la importada recibe uno nuevo; si el nombre ya está, se renumera con
+/// `nombre_libre` (los nombres de plantilla son independientes por tipo).
+pub fn fusionar_biblioteca(destino: &mut Biblioteca, origen: Biblioteca) -> usize {
+    let mut anadidas = 0;
+    for mut entrada in origen.plantillas_estilo {
+        if destino
+            .plantillas_estilo
+            .iter()
+            .any(|existente| existente.preset.id == entrada.preset.id)
+        {
+            entrada.preset.id = rod_core::nuevo_preset().id;
+        }
+        let nombres: Vec<String> = destino
+            .plantillas_estilo
+            .iter()
+            .map(|existente| existente.preset.nombre.clone())
+            .collect();
+        entrada.preset.nombre = rod_core::nombre_libre(&entrada.preset.nombre, &nombres);
+        destino.plantillas_estilo.push(entrada);
+        anadidas += 1;
+    }
+    for mut entrada in origen.plantillas_hablante {
+        if destino
+            .plantillas_hablante
+            .iter()
+            .any(|existente| existente.id == entrada.id)
+        {
+            entrada.id = rod_core::nuevo_preset()
+                .id
+                .replacen("preset-", "hablante-", 1);
+        }
+        let nombres: Vec<String> = destino
+            .plantillas_hablante
+            .iter()
+            .map(|existente| existente.name.clone())
+            .collect();
+        entrada.name = rod_core::nombre_libre(&entrada.name, &nombres);
+        destino.plantillas_hablante.push(entrada);
+        anadidas += 1;
+    }
+    for mut entrada in origen.sets_hablantes {
+        if destino
+            .sets_hablantes
+            .iter()
+            .any(|existente| existente.id == entrada.id)
+        {
+            entrada.id = rod_core::nuevo_preset().id.replacen("preset-", "set-", 1);
+        }
+        let nombres: Vec<String> = destino
+            .sets_hablantes
+            .iter()
+            .map(|existente| existente.nombre.clone())
+            .collect();
+        entrada.nombre = rod_core::nombre_libre(&entrada.nombre, &nombres);
+        destino.sets_hablantes.push(entrada);
+        anadidas += 1;
+    }
+    anadidas
+}
+
 #[cfg(test)]
 mod tests {
     use super::{escribir, leer};
@@ -53,6 +115,38 @@ mod tests {
         assert_eq!(leer(&ruta), biblioteca);
         assert!(!ruta.with_extension("tmp").exists());
         std::fs::remove_file(&ruta).expect("limpia");
+    }
+
+    #[test]
+    fn fusionar_no_pisa_ids_y_renumera_nombres_duplicados() {
+        use rod_core::{Biblioteca, PlantillaEstilo};
+        let mut destino = Biblioteca::default();
+        destino.plantillas_estilo.push(PlantillaEstilo {
+            preset: rod_core::preset_por_defecto(),
+            rev: 1,
+            creado: 0.0,
+            actualizado: 0.0,
+            ultimo_uso: 0.0,
+        });
+        let mut origen = Biblioteca::default();
+        // Mismo id y mismo nombre que la entrada destino: debe entrar con id
+        // nuevo y nombre renumerado, sin tocar la existente.
+        origen.plantillas_estilo.push(PlantillaEstilo {
+            preset: rod_core::preset_por_defecto(),
+            rev: 5,
+            creado: 0.0,
+            actualizado: 0.0,
+            ultimo_uso: 0.0,
+        });
+        let anadidas = super::fusionar_biblioteca(&mut destino, origen);
+        assert_eq!(anadidas, 1);
+        assert_eq!(destino.plantillas_estilo.len(), 2);
+        assert_eq!(destino.plantillas_estilo[0].rev, 1);
+        assert_ne!(
+            destino.plantillas_estilo[1].preset.id,
+            destino.plantillas_estilo[0].preset.id
+        );
+        assert_eq!(destino.plantillas_estilo[1].preset.nombre, "Default 2");
     }
 
     #[test]

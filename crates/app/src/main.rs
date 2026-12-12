@@ -116,6 +116,8 @@ impl RustyDialogue {
             Tarea::CargarAss => dialogos::pedir_ass(tx.clone()),
             Tarea::GuardarJson => dialogos::pedir_json(tx.clone()),
             Tarea::GuardarAss => dialogos::pedir_ass_guardar(tx.clone()),
+            Tarea::AbrirBibliotecaJson => dialogos::pedir_biblioteca_json(tx.clone()),
+            Tarea::GuardarBibliotecaJson => dialogos::pedir_biblioteca_guardar(tx.clone()),
             Tarea::ImportarSrt => dialogos::pedir_autosubs_srt(tx.clone()),
             Tarea::ImportarTxt => dialogos::pedir_autosubs_txt(tx.clone()),
             Tarea::EnfocarTexto | Tarea::Ninguna => {}
@@ -217,6 +219,8 @@ impl RustyDialogue {
                     RespuestaDialogo::Guardar(ruta) => E::DialogoGuardarProyecto(ruta),
                     RespuestaDialogo::Carpeta(ruta) => E::DialogoCarpetaExportar(ruta),
                     RespuestaDialogo::Json(ruta) => E::DialogoJson(ruta),
+                    RespuestaDialogo::BibliotecaJson(ruta) => E::DialogoBibliotecaImportar(ruta),
+                    RespuestaDialogo::BibliotecaGuardar(ruta) => E::DialogoBibliotecaExportar(ruta),
                     RespuestaDialogo::AutosubsSrt(ruta) => E::DialogoAutosubsSrt(ruta),
                     RespuestaDialogo::AutosubsTxt(ruta) => E::DialogoAutosubsTxt(ruta),
                     RespuestaDialogo::Video(_) => return,

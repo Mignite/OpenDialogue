@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use egui::{RichText, Stroke, Vec2};
 
-use crate::editor_app::{CampoHablante, EditorApp, MensajeEditor};
+use crate::editor_app::{CampoHablante, ContextoBiblioteca, EditorApp, MensajeEditor};
 use crate::textos::Textos;
 use crate::ui::kit::{self, Icono};
 use crate::ui::tema::{self, Estilo};
@@ -69,22 +69,32 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
     let mut mensajes = Vec::new();
     let conteos = contadores(ui, state);
 
-    if ui
-        .add(
-            egui::Button::new(
-                RichText::new(format!(
-                    "{}  {}",
-                    kit::glifo(Icono::Mas),
-                    textos.agregar_hablante
-                ))
-                .font(tema::fuente(Estilo::Base)),
+    ui.horizontal(|ui| {
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new(format!(
+                        "{}  {}",
+                        kit::glifo(Icono::Mas),
+                        textos.agregar_hablante
+                    ))
+                    .font(tema::fuente(Estilo::Base)),
+                )
+                .frame(false),
             )
-            .frame(false),
-        )
-        .clicked()
-    {
-        mensajes.push(MensajeEditor::AgregarHablante);
-    }
+            .clicked()
+        {
+            mensajes.push(MensajeEditor::AgregarHablante);
+        }
+        if ui
+            .add(egui::Button::new(textos.desde_biblioteca).frame(false))
+            .clicked()
+        {
+            mensajes.push(MensajeEditor::AbrirBiblioteca(
+                ContextoBiblioteca::AnadirSpeaker,
+            ));
+        }
+    });
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         for (indice, hablante) in state.editor.proyecto().hablantes.iter().enumerate() {
@@ -264,6 +274,11 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                     // en el menú «···» de la cabecera) y el selector de estilo.
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = tema::ESP_8;
+                        if ui.button(textos.estilo_desde_biblioteca).clicked() {
+                            mensajes.push(MensajeEditor::AbrirBiblioteca(
+                                ContextoBiblioteca::Speaker(hablante.id.clone()),
+                            ));
+                        }
                         let guardar = ui.button(textos.guardar_hablante_biblioteca);
                         guardar.widget_info(|| {
                             egui::WidgetInfo::labeled(

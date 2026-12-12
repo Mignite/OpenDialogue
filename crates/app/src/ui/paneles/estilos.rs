@@ -36,6 +36,17 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
     {
         mensajes.push(MensajeEditor::NuevoPreset);
     }
+    if ui
+        .add_sized(
+            Vec2::new(ui.available_width(), tema::ALTO_NAV),
+            egui::Button::new(textos.desde_biblioteca).frame(false),
+        )
+        .clicked()
+    {
+        mensajes.push(MensajeEditor::AbrirBiblioteca(
+            crate::editor_app::ContextoBiblioteca::Proyecto,
+        ));
+    }
 
     let nombres: Vec<String> = state
         .editor
@@ -181,7 +192,8 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
 }
 
 /// Muestra el mismo raster libass que usa el overlay, en miniatura centrada.
-fn vista_previa(
+/// La reutiliza el selector de biblioteca para previsualizar plantillas.
+pub(crate) fn vista_previa(
     ui: &mut egui::Ui,
     state: &mut EditorApp,
     preset: &rod_core::PresetAss,

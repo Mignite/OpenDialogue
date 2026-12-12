@@ -21,6 +21,8 @@ pub enum RespuestaDialogo {
     Json(Option<PathBuf>),
     AutosubsSrt(Option<PathBuf>),
     AutosubsTxt(Option<PathBuf>),
+    BibliotecaJson(Option<PathBuf>),
+    BibliotecaGuardar(Option<PathBuf>),
 }
 
 pub fn pedir_video(tx: Sender<RespuestaDialogo>) {
@@ -145,6 +147,28 @@ pub fn pedir_autosubs_srt(tx: Sender<RespuestaDialogo>) {
         None,
         tx,
         RespuestaDialogo::AutosubsSrt,
+    );
+}
+
+pub fn pedir_biblioteca_json(tx: Sender<RespuestaDialogo>) {
+    abrir(
+        "Biblioteca",
+        &["json"],
+        false,
+        None,
+        tx,
+        RespuestaDialogo::BibliotecaJson,
+    );
+}
+
+pub fn pedir_biblioteca_guardar(tx: Sender<RespuestaDialogo>) {
+    abrir(
+        "Biblioteca",
+        &["json"],
+        true,
+        Some("biblioteca.json"),
+        tx,
+        RespuestaDialogo::BibliotecaGuardar,
     );
 }
 

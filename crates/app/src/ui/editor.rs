@@ -305,6 +305,7 @@ pub fn show(
 
     modal_importacion(ctx, state, textos, &mut mensajes);
     modal_confirmacion(ctx, state, textos, &mut mensajes);
+    crate::ui::paneles::biblioteca::mostrar(ctx, state, textos, &mut mensajes);
     mensajes
 }
 

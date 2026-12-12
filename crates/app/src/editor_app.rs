@@ -87,11 +87,32 @@ pub(crate) struct ImportacionPendiente {
     pub resumen: String,
 }
 
+/// Desde dónde se abrió el selector de biblioteca: qué hacer con lo aplicado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextoBiblioteca {
+    /// Aplicar la plantilla como copia suelta en el proyecto.
+    Proyecto,
+    /// Aplicar el estilo además al speaker indicado.
+    Speaker(String),
+    /// Crear un speaker en el proyecto desde una plantilla de hablante.
+    AnadirSpeaker,
+}
+
+/// Qué tipo de plantilla muestra el selector de biblioteca.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipoBiblioteca {
+    Estilo,
+    Hablante,
+    Set,
+}
+
 /// Acción destructiva que espera confirmación explícita del usuario.
 #[derive(Debug, Clone)]
 pub(crate) enum AccionConfirmable {
     SobrescribirPlantilla(String),
     EliminarHablante(String),
+    EliminarPlantillaEstilo(String),
+    EliminarPlantillaHablante(String),
 }
 
 /// Confirmación modal pendiente: sobrescribir una plantilla de la biblioteca
@@ -194,6 +215,19 @@ pub enum MensajeEditor {
     /// Confirma o descarta la acción destructiva pendiente.
     ConfirmarAccion,
     CancelarAccion,
+    AbrirBiblioteca(ContextoBiblioteca),
+    CerrarBiblioteca,
+    AplicarPlantillaEstilo(String),
+    AplicarPlantillaHablante(String),
+    AplicarSet(String),
+    RenombrarPlantillaEstilo(String, String),
+    RenombrarPlantillaHablante(String, String),
+    EliminarPlantillaEstilo(String),
+    EliminarPlantillaHablante(String),
+    SolicitarImportarBiblioteca,
+    SolicitarExportarBiblioteca,
+    DialogoBibliotecaImportar(Option<PathBuf>),
+    DialogoBibliotecaExportar(Option<PathBuf>),
     Timeline(timeline::Mensaje),
     /// Primera fila visible del timeline, ya limitada por la UI.
     ScrollPistas(f32),
@@ -484,6 +518,14 @@ pub struct EditorApp {
     pub(crate) importacion_pendiente: Option<ImportacionPendiente>,
     /// Acción destructiva esperando confirmación en el modal genérico.
     pub(crate) confirmacion_pendiente: Option<ConfirmacionPendiente>,
+    /// Selector de biblioteca: abierto, pestaña activa y contexto de aplicación.
+    pub(crate) biblioteca_abierta: bool,
+    pub(crate) bib_tipo: TipoBiblioteca,
+    pub(crate) bib_contexto: ContextoBiblioteca,
+    pub(crate) bib_busqueda: String,
+    pub(crate) bib_seleccion_id: Option<String>,
+    pub(crate) bib_renombrando: Option<String>,
+    pub(crate) bib_borrador: String,
     /// Borradores de tecla de hablante (mismo patrón que el nombre).
     pub(crate) borradores_tecla: HashMap<String, String>,
     /// Borradores de nombre de hablante: la vista no muta el proyecto antes del
@@ -711,6 +753,13 @@ impl EditorApp {
             borradores_hablante: HashMap::new(),
             borradores_tecla: HashMap::new(),
             confirmacion_pendiente: None,
+            biblioteca_abierta: false,
+            bib_tipo: TipoBiblioteca::Estilo,
+            bib_contexto: ContextoBiblioteca::Proyecto,
+            bib_busqueda: String::new(),
+            bib_seleccion_id: None,
+            bib_renombrando: None,
+            bib_borrador: String::new(),
             scrub_ui_time: None,
             busqueda_subtitulos: String::new(),
             editando_texto: None,
@@ -1113,6 +1162,43 @@ fn ahora_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Crea un speaker en el proyecto desde una plantilla de la biblioteca: el
+/// estilo entra como copia (id local nuevo, sin origen) y la tecla del
+/// template solo se respeta si está libre; si no, queda la libre automática.
+fn crear_speaker_desde_plantilla(state: &mut EditorApp, plantilla: &PlantillaHablante) -> String {
+    let mut estilo = plantilla.estilo.clone();
+    estilo.id = rod_core::nuevo_preset().id;
+    estilo.origin = None;
+    state.editor.proyecto_mut().presets.push(estilo.clone());
+    let nuevo_id = state.editor.agregar_hablante().unwrap_or_default();
+    let tecla_libre = plantilla.tecla.len() == 1
+        && !state
+            .editor
+            .proyecto()
+            .hablantes
+            .iter()
+            .any(|hablante| hablante.id != nuevo_id && hablante.tecla == plantilla.tecla);
+    if let Some(hablante) = state
+        .editor
+        .proyecto_mut()
+        .hablantes
+        .iter_mut()
+        .find(|hablante| hablante.id == nuevo_id)
+    {
+        if !plantilla.speaker_name.is_empty() {
+            hablante.nombre = plantilla.speaker_name.clone();
+        }
+        if !plantilla.color.is_empty() {
+            hablante.color = plantilla.color.clone();
+        }
+        hablante.preset_id = Some(estilo.id.clone());
+        if tecla_libre {
+            hablante.tecla = plantilla.tecla.clone();
+        }
+    }
+    nuevo_id
+}
+
 /// Borra un hablante y sus referencias, refrescando el preview si cambió algo.
 fn borrar_hablante_directo(state: &mut EditorApp, id: &str) {
     state.editando_hablante = None;
@@ -1259,6 +1345,12 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
         C::ExportarJson => update(state, MensajeEditor::ExportarJson),
         C::ExportarAss => update(state, MensajeEditor::ExportarAss),
         C::Estilos => update(state, MensajeEditor::Panel(Panel::Estilos)),
+        C::AbrirBiblioteca => update(
+            state,
+            MensajeEditor::AbrirBiblioteca(ContextoBiblioteca::Proyecto),
+        ),
+        C::ImportarBiblioteca => update(state, MensajeEditor::SolicitarImportarBiblioteca),
+        C::ExportarBiblioteca => update(state, MensajeEditor::SolicitarExportarBiblioteca),
         C::PanelSubtitulos => update(state, MensajeEditor::Panel(Panel::Subtitulos)),
         C::PanelHablantes => update(state, MensajeEditor::Panel(Panel::Hablantes)),
         C::PanelEstilos => update(state, MensajeEditor::Panel(Panel::Estilos)),
@@ -2682,6 +2774,24 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             match pendiente.accion {
+                AccionConfirmable::EliminarPlantillaEstilo(id) => {
+                    state
+                        .biblioteca
+                        .plantillas_estilo
+                        .retain(|entrada| entrada.preset.id != id);
+                    if guardar_biblioteca(state) {
+                        state.mensaje = Some("Plantilla eliminada de la biblioteca".to_owned());
+                    }
+                }
+                AccionConfirmable::EliminarPlantillaHablante(id) => {
+                    state
+                        .biblioteca
+                        .plantillas_hablante
+                        .retain(|entrada| entrada.id != id);
+                    if guardar_biblioteca(state) {
+                        state.mensaje = Some("Plantilla eliminada de la biblioteca".to_owned());
+                    }
+                }
                 AccionConfirmable::EliminarHablante(id) => {
                     borrar_hablante_directo(state, &id);
                 }
@@ -2750,6 +2860,249 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::CancelarAccion => {
             state.confirmacion_pendiente = None;
+        }
+        MensajeEditor::AbrirBiblioteca(contexto) => {
+            state.biblioteca_abierta = true;
+            state.bib_tipo = if matches!(contexto, ContextoBiblioteca::AnadirSpeaker) {
+                TipoBiblioteca::Hablante
+            } else {
+                TipoBiblioteca::Estilo
+            };
+            state.bib_contexto = contexto;
+            state.bib_seleccion_id = None;
+            state.bib_renombrando = None;
+        }
+        MensajeEditor::CerrarBiblioteca => {
+            state.biblioteca_abierta = false;
+            state.bib_renombrando = None;
+        }
+        MensajeEditor::SolicitarImportarBiblioteca => return Tarea::AbrirBibliotecaJson,
+        MensajeEditor::SolicitarExportarBiblioteca => return Tarea::GuardarBibliotecaJson,
+        MensajeEditor::DialogoBibliotecaImportar(ruta) => {
+            let Some(ruta) = ruta else {
+                return Tarea::Ninguna;
+            };
+            let texto = match std::fs::read_to_string(&ruta) {
+                Ok(texto) => texto,
+                Err(error) => {
+                    state.mensaje = Some(format!("No se pudo leer la biblioteca: {error}"));
+                    return Tarea::Ninguna;
+                }
+            };
+            let version = serde_json::from_str::<serde_json::Value>(&texto)
+                .ok()
+                .and_then(|valor| valor.get("version").and_then(|v| v.as_u64()));
+            if version != Some(u64::from(rod_core::BIBLIOTECA_VERSION)) {
+                state.mensaje = Some(format!("Biblioteca no compatible (versión {version:?})"));
+                return Tarea::Ninguna;
+            }
+            let origen = rod_core::biblioteca_desde_json(Some(&texto));
+            let anadidas = biblioteca_io::fusionar_biblioteca(&mut state.biblioteca, origen);
+            if guardar_biblioteca(state) {
+                state.mensaje = Some(format!(
+                    "Biblioteca importada: {anadidas} plantillas nuevas"
+                ));
+            }
+        }
+        MensajeEditor::DialogoBibliotecaExportar(ruta) => {
+            if let Some(ruta) = ruta {
+                state.mensaje = match biblioteca_io::escribir(&ruta, &state.biblioteca) {
+                    Ok(()) => Some(format!("Biblioteca exportada: {}", ruta.display())),
+                    Err(error) => Some(format!("No se pudo exportar la biblioteca: {error}")),
+                };
+            }
+        }
+        MensajeEditor::AplicarPlantillaEstilo(id) => {
+            let Some(entrada) = state
+                .biblioteca
+                .plantillas_estilo
+                .iter()
+                .find(|entrada| entrada.preset.id == id)
+                .cloned()
+            else {
+                return Tarea::Ninguna;
+            };
+            let mut copia = entrada.preset.clone();
+            copia.id = rod_core::nuevo_preset().id;
+            copia.origin = Some(OrigenPlantilla {
+                plantilla_id: entrada.preset.id.clone(),
+                nombre_biblioteca: entrada.preset.nombre.clone(),
+                rev: entrada.rev,
+                huella: hash_estilo(&copia),
+            });
+            let copia_id = copia.id.clone();
+            state.editor.proyecto_mut().presets.push(copia);
+            let asignado_a = match &state.bib_contexto {
+                ContextoBiblioteca::Speaker(id_speaker) => state
+                    .editor
+                    .proyecto_mut()
+                    .hablantes
+                    .iter_mut()
+                    .find(|hablante| &hablante.id == id_speaker)
+                    .map(|hablante| {
+                        hablante.preset_id = Some(copia_id.clone());
+                        hablante.nombre.clone()
+                    }),
+                _ => None,
+            };
+            if let Some(entrada_mut) = state
+                .biblioteca
+                .plantillas_estilo
+                .iter_mut()
+                .find(|entrada| entrada.preset.id == id)
+            {
+                entrada_mut.ultimo_uso = ahora_ms();
+            }
+            let guardada = guardar_biblioteca(state);
+            state.biblioteca_abierta = false;
+            if guardada {
+                state.mensaje = Some(match &asignado_a {
+                    Some(nombre) => format!(
+                        "Estilo «{}» copiado y asignado a {nombre} (solo este proyecto)",
+                        entrada.preset.nombre
+                    ),
+                    None => format!("Copia «{}» añadida a este proyecto", entrada.preset.nombre),
+                });
+            }
+            state.preset_seleccionado = Some(copia_id);
+            refrescar_preview(state);
+        }
+        MensajeEditor::AplicarPlantillaHablante(id) => {
+            let Some(plantilla) = state
+                .biblioteca
+                .plantillas_hablante
+                .iter()
+                .find(|entrada| entrada.id == id)
+                .cloned()
+            else {
+                return Tarea::Ninguna;
+            };
+            let nuevo_id = crear_speaker_desde_plantilla(state, &plantilla);
+            if let Some(entrada) = state
+                .biblioteca
+                .plantillas_hablante
+                .iter_mut()
+                .find(|entrada| entrada.id == id)
+            {
+                entrada.ultimo_uso = ahora_ms();
+            }
+            let guardada = guardar_biblioteca(state);
+            state.biblioteca_abierta = false;
+            if guardada {
+                state.mensaje = Some(format!(
+                    "Speaker «{}» añadido desde la biblioteca (copia)",
+                    state
+                        .editor
+                        .hablante(&nuevo_id)
+                        .map(|hablante| hablante.nombre.clone())
+                        .unwrap_or_default()
+                ));
+            }
+            refrescar_preview(state);
+        }
+        MensajeEditor::AplicarSet(id) => {
+            let Some(set) = state
+                .biblioteca
+                .sets_hablantes
+                .iter()
+                .find(|entrada| entrada.id == id)
+                .cloned()
+            else {
+                return Tarea::Ninguna;
+            };
+            for plantilla in &set.hablantes {
+                crear_speaker_desde_plantilla(state, plantilla);
+            }
+            if let Some(entrada) = state
+                .biblioteca
+                .sets_hablantes
+                .iter_mut()
+                .find(|entrada| entrada.id == id)
+            {
+                entrada.ultimo_uso = ahora_ms();
+            }
+            let guardada = guardar_biblioteca(state);
+            state.biblioteca_abierta = false;
+            if guardada {
+                state.mensaje = Some(format!(
+                    "Set «{}» añadido a este proyecto ({} speakers, copias)",
+                    set.nombre,
+                    set.hablantes.len()
+                ));
+            }
+            refrescar_preview(state);
+        }
+        MensajeEditor::RenombrarPlantillaEstilo(id, nombre) => {
+            let nombre = nombre.trim();
+            if !nombre.is_empty() {
+                let mut renombrada = false;
+                if let Some(entrada) = state
+                    .biblioteca
+                    .plantillas_estilo
+                    .iter_mut()
+                    .find(|entrada| entrada.preset.id == id)
+                {
+                    entrada.preset.nombre = nombre.to_owned();
+                    renombrada = true;
+                }
+                if renombrada && guardar_biblioteca(state) {
+                    state.mensaje = Some(format!("Plantilla renombrada a «{nombre}»"));
+                }
+            }
+            state.bib_renombrando = None;
+        }
+        MensajeEditor::RenombrarPlantillaHablante(id, nombre) => {
+            let nombre = nombre.trim();
+            if !nombre.is_empty() {
+                let mut renombrada = false;
+                if let Some(entrada) = state
+                    .biblioteca
+                    .plantillas_hablante
+                    .iter_mut()
+                    .find(|entrada| entrada.id == id)
+                {
+                    entrada.name = nombre.to_owned();
+                    renombrada = true;
+                }
+                if renombrada && guardar_biblioteca(state) {
+                    state.mensaje = Some(format!("Plantilla renombrada a «{nombre}»"));
+                }
+            }
+            state.bib_renombrando = None;
+        }
+        MensajeEditor::EliminarPlantillaEstilo(id) => {
+            let Some(entrada) = state
+                .biblioteca
+                .plantillas_estilo
+                .iter()
+                .find(|entrada| entrada.preset.id == id)
+            else {
+                return Tarea::Ninguna;
+            };
+            state.confirmacion_pendiente = Some(ConfirmacionPendiente {
+                titulo: format!("¿Eliminar la plantilla «{}»?", entrada.preset.nombre),
+                cuerpo: "Se borra de la biblioteca. Los proyectos que ya la copiaron no cambian (tienen su copia)."
+                    .to_owned(),
+                confirmar: "Eliminar plantilla".to_owned(),
+                accion: AccionConfirmable::EliminarPlantillaEstilo(id),
+            });
+        }
+        MensajeEditor::EliminarPlantillaHablante(id) => {
+            let Some(entrada) = state
+                .biblioteca
+                .plantillas_hablante
+                .iter()
+                .find(|entrada| entrada.id == id)
+            else {
+                return Tarea::Ninguna;
+            };
+            state.confirmacion_pendiente = Some(ConfirmacionPendiente {
+                titulo: format!("¿Eliminar la plantilla «{}»?", entrada.name),
+                cuerpo: "Se borra de la biblioteca. Los proyectos que ya la copiaron no cambian (tienen su copia)."
+                    .to_owned(),
+                confirmar: "Eliminar plantilla".to_owned(),
+                accion: AccionConfirmable::EliminarPlantillaHablante(id),
+            });
         }
         MensajeEditor::ScrollPistas(fila) => {
             state.scroll_pistas = fila.max(0.0);

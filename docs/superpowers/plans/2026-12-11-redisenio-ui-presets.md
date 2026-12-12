@@ -169,10 +169,10 @@
 **Interfaces:**
 - Produces: `preview_estilo(ui, preset, texto_muestra, alto)` usado en tarjetas y selector; aplicar = copia con id local nuevo y `origen` rellenado
 
-- [ ] **Step 1:** Extraer `preview_estilo` desde `render_subtitle` sin cambiar el pipeline libass (invariante preview = export).
-- [ ] **Step 2:** Modal de biblioteca (renombrar inline, eliminar con Deshacer; eliminar nunca toca copias en proyectos) e import/export con `version` comprobada.
-- [ ] **Step 3: Run** tests + captura del selector — Expected: aplicar una plantilla crea la copia y el toast lo confirma.
-- [ ] **Step 4: Commit** `feat(ui): selector de biblioteca global con preview unico`
+- [x] **Step 1:** Extraer `preview_estilo` desde `render_subtitle` sin cambiar el pipeline libass (invariante preview = export).
+- [x] **Step 2:** Modal de biblioteca (renombrar inline, eliminar con Deshacer; eliminar nunca toca copias en proyectos) e import/export con `version` comprobada.
+- [x] **Step 3: Run** tests + captura del selector — Expected: aplicar una plantilla crea la copia y el toast lo confirma.
+- [x] **Step 4: Commit** `feat(ui): selector de biblioteca global con preview unico`
 
 ### Task 11: Timeline legible y navegación única (slice G)
 

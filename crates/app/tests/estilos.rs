@@ -329,22 +329,23 @@ fn combo_box_cambia_la_fuente_del_preset() {
         );
     rod_app::ui::tema::aplicar(&h.ctx);
     h.run();
-    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    // Hay dos ComboBox en la tarjeta abierta (speaker y fuente) y ninguno
+    // expone etiqueta en el árbol accesskit; el de fuente es el último en
+    // el orden del árbol (el de speaker va primero).
+    let combos: Vec<_> = h
+        .query_all_by_role(egui::accesskit::Role::ComboBox)
+        .collect();
+    assert!(combos.len() >= 2, "speaker y fuente: {}", combos.len());
+    combos[combos.len() - 1].click();
     h.run();
     // La lista de fuentes depende del sistema (ni «Agency FB» ni «Arial»
     // existen en las runners). Se toma cualquier opción del popup y se
     // comprueba que el preset deja de tener la fuente inicial.
+    let fuentes = rod_app::ui::tipografia::fuentes_del_sistema();
     let fuente = h
         .query_all_by_role(egui::accesskit::Role::Button)
         .filter_map(|nodo| nodo.accesskit_node().label().map(|s| s.to_string()))
-        .find(|etiqueta| {
-            const UI: &[&str] = &["New preset", "Apply to", "Duplicate", "Delete"];
-            !etiqueta.is_empty()
-                && etiqueta != "Arial"
-                && etiqueta != "B"
-                && etiqueta != "I"
-                && !UI.iter().any(|rotulo| etiqueta.contains(rotulo))
-        })
+        .find(|etiqueta| etiqueta != "Arial" && fuentes.contains(etiqueta))
         .expect("opciones de fuente en el popup");
     h.get_by_role_and_label(egui::accesskit::Role::Button, &fuente)
         .click();
