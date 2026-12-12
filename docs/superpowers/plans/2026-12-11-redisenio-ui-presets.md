@@ -182,10 +182,10 @@
 **Interfaces:**
 - Consumes: `Vista { inicio, escala }` existente (`timeline.rs`)
 
-- [ ] **Step 1:** Zoom con ventana visible (`inicio..inicio+ancho`) y minimapa que la refleja; `Fit all` encaja de verdad en vídeos de 20 min.
-- [ ] **Step 2:** Clip con mínimo pintado y tooltip; marquesina visible al arrastrar; cursor de resize en asas.
-- [ ] **Step 3: Run** tests de timeline + captura a duración larga — Expected: clips legibles y navegación sin `fit` imposible.
-- [ ] **Step 4: Commit** `feat(timeline): navegacion unica y clips legibles a 20 min`
+- [x] **Step 1:** Zoom con ventana visible (`inicio..inicio+ancho`) y minimapa que la refleja; `Fit all` encaja de verdad en vídeos de 20 min.
+- [x] **Step 2:** Clip con mínimo pintado y tooltip; marquesina visible al arrastrar; cursor de resize en asas.
+- [x] **Step 3: Run** tests de timeline + captura a duración larga — Expected: clips legibles y navegación sin `fit` imposible.
+- [x] **Step 4: Commit** `feat(timeline): navegacion unica y clips legibles a 20 min`
 
 ### Task 12: Scroll/asignación (fixes R3) y verificación previa a exportar (slice G)
 

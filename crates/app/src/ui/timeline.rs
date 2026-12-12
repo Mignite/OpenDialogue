@@ -110,25 +110,34 @@ pub fn toolbar(
             tema::etiqueta(ui, textos.timeline.to_uppercase());
             ui.add_space(tema::ESP_8);
 
-            // Tamaño de pista.
-            for (altura, etiqueta) in [
-                (AlturaPista::Pequeña, "S"),
-                (AlturaPista::Mediana, "M"),
-                (AlturaPista::Grande, "L"),
-            ] {
-                if boton_toolbar(
-                    ui,
-                    etiqueta,
-                    false,
-                    etiqueta,
-                    textos.sin_atajo,
-                    medidas.altura_pista == altura,
+            // Vista: altura de pista y filtro de vacías viven en un menú
+            // (se tocan una vez); la toolbar deja solo lo frecuente.
+            let (respuesta_vista, _interior_vista) =
+                egui::containers::menu::MenuButton::from_button(
+                    egui::Button::new(textos.seccion_ver).frame(false),
                 )
-                .clicked()
-                {
-                    medidas.altura_pista = altura;
-                }
-            }
+                .ui(ui, |ui| {
+                    for (altura, etiqueta) in [
+                        (AlturaPista::Pequeña, "S"),
+                        (AlturaPista::Mediana, "M"),
+                        (AlturaPista::Grande, "L"),
+                    ] {
+                        ui.selectable_value(&mut medidas.altura_pista, altura, etiqueta);
+                    }
+                    ui.separator();
+                    let mut ocultar = medidas.ocultar_vacios;
+                    if ui
+                        .checkbox(&mut ocultar, textos.hide_empty_tracks)
+                        .changed()
+                    {
+                        medidas.ocultar_vacios = ocultar;
+                        state.scroll_pistas = 0.0;
+                    }
+                });
+            respuesta_vista.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, textos.seccion_ver)
+            });
+            let _ = respuesta_vista.on_hover_text(textos.seccion_ver);
             divisor_vertical(ui);
 
             // Ajuste y filtro.
@@ -150,19 +159,6 @@ pub fn toolbar(
             .clicked()
             {
                 state.vista = state.vista.encajar(state.duration, ancho);
-                state.scroll_pistas = 0.0;
-            }
-            if boton_toolbar(
-                ui,
-                textos.hide_empty_tracks,
-                false,
-                textos.hide_empty_tracks,
-                textos.sin_atajo,
-                medidas.ocultar_vacios,
-            )
-            .clicked()
-            {
-                medidas.ocultar_vacios = !medidas.ocultar_vacios;
                 state.scroll_pistas = 0.0;
             }
             let atajo_snap = atajos.atajo(Comando::AlternarSnap).map(|a| a.to_string());
@@ -800,6 +796,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // Clips: el color del hablante manda; el azul marca selección.
     let puntero = ui.ctx().input(|entrada| entrada.pointer.latest_pos());
     let mut id_bajo_puntero: Option<String> = None;
+    let mut cursor_borde = false;
     // Las etiquetas se pintan después de todos los clips y solo si no pisan a
     // otra: dos captions solapados en el mismo carril comparten rect y sus
     // textos se dibujaban uno encima de otro.
@@ -814,6 +811,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         };
         let x0 = area.min.x + vista.x_de(caption.inicio);
         let x1 = area.min.x + vista.x_de(caption.fin);
+        // Ancho mínimo pintado: a 20 min de vídeo una línea de 1 s mide ~1 px;
+        // sin mínimo desaparece del todo. El hit-test sigue usando el rect real.
+        let x1 = x1.max(x0 + tema::ESP_4);
         if x1 <= area.min.x || x0 >= area.max.x {
             continue;
         }
@@ -883,6 +883,27 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         };
         if puntero.is_some_and(|punto| clip_visible.contains(punto)) {
             id_bajo_puntero = Some(caption.id.clone());
+            let nombre_hablante = identidad
+                .map(|(_, hablante)| hablante.nombre.clone())
+                .filter(|nombre| !nombre.is_empty())
+                .unwrap_or_else(|| textos.sin_hablante.to_owned());
+            ui.interact(
+                clip_visible,
+                egui::Id::new(("clip-hover", &caption.id)),
+                egui::Sense::hover(),
+            )
+            .on_hover_text(format!(
+                "{} → {} · {} · {}",
+                crate::ui::texto::tiempo(caption.inicio),
+                crate::ui::texto::tiempo(caption.fin),
+                nombre_hablante,
+                caption.texto
+            ));
+            if let Some(punto) = puntero
+                && ((punto.x - x0).abs() <= tema::ESP_8 || (punto.x - x1).abs() <= tema::ESP_8)
+            {
+                cursor_borde = true;
+            }
         }
     }
 
@@ -901,6 +922,31 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         } else {
             painter_scroll.galley(rect.min, galley, tema::TEXTO);
         }
+    }
+
+    // Marquesina en vivo: durante el arrastre de selección se pinta el rect
+    // entre el origen del gesto y el puntero, no solo el resultado al soltar.
+    if matches!(
+        state.arrastre.as_ref().map(|arrastre| &arrastre.modo),
+        Some(crate::timeline::Modo::Marquesina { .. })
+    ) && let Some(actual) = respuesta.interact_pointer_pos()
+    {
+        let inicio = actual - respuesta.drag_delta();
+        let rect_marquesina = egui::Rect::from_two_pos(inicio, actual).intersect(rect);
+        painter.rect_filled(
+            rect_marquesina,
+            egui::CornerRadius::same(tema::RADIO_CONTROL as u8),
+            tema::mezclar(tema::ACENTO, tema::FONDO, 0.85),
+        );
+        painter.rect_stroke(
+            rect_marquesina,
+            egui::CornerRadius::same(tema::RADIO_CONTROL as u8),
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::ACENTO),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if cursor_borde {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
 
     // El menú se engancha a la respuesta del timeline, no a un widget por clip:
@@ -1015,6 +1061,64 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             mensajes.push(MensajeEditor::ScrollPistas(
                 (pos.y - barra.min.y) / barra.height() * max_scroll,
             ));
+        }
+    }
+
+    // Minimapa: la ventana visible sobre la duración completa. Arrastrarlo
+    // (o hacer clic fuera de la ventana) recentra la vista en ese tiempo.
+    if state.duration > 0.0 {
+        let mini = egui::Rect::from_min_max(
+            egui::pos2(area.min.x, rect.max.y - tema::ESP_16 - tema::ESP_8),
+            egui::pos2(area.max.x, rect.max.y - tema::ESP_8),
+        );
+        painter.rect_filled(mini, tema::radio_control(), tema::LATERAL);
+        painter.rect_stroke(
+            mini,
+            tema::radio_control(),
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
+            egui::StrokeKind::Inside,
+        );
+        let ancho_visible = vista.ancho_visible(area.width());
+        let win_x0 = mini.min.x + (vista.inicio / state.duration) as f32 * mini.width();
+        let win_x1 =
+            mini.min.x + ((vista.inicio + ancho_visible) / state.duration) as f32 * mini.width();
+        let ventana = egui::Rect::from_min_max(
+            egui::pos2(win_x0, mini.min.y),
+            egui::pos2(win_x1.max(win_x0 + tema::ESP_4), mini.max.y),
+        );
+        painter.rect_filled(
+            ventana,
+            tema::radio_control(),
+            tema::mezclar(tema::ACENTO, tema::FONDO, 0.85),
+        );
+        painter.rect_stroke(
+            ventana,
+            tema::radio_control(),
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::ACENTO),
+            egui::StrokeKind::Inside,
+        );
+        let tick_x = mini.min.x + (playhead(state) / state.duration) as f32 * mini.width();
+        painter.line_segment(
+            [
+                egui::pos2(tick_x, mini.min.y),
+                egui::pos2(tick_x, mini.max.y),
+            ],
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::ACENTO),
+        );
+        let respuesta_mini = ui.interact(
+            mini,
+            egui::Id::new("timeline-minimapa"),
+            egui::Sense::click_and_drag(),
+        );
+        if (respuesta_mini.clicked() || respuesta_mini.dragged())
+            && let Some(pos) = respuesta_mini.interact_pointer_pos()
+        {
+            let centro =
+                ((pos.x - mini.min.x) / mini.width()).clamp(0.0, 1.0) as f64 * state.duration;
+            state.vista =
+                state
+                    .vista
+                    .con_inicio(centro - ancho_visible / 2.0, state.duration, area.width());
         }
     }
 
