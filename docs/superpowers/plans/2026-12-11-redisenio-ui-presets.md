@@ -195,10 +195,10 @@
 **Interfaces:**
 - Consumes: filtros de la lista (`visibleLines` equivalente en Rust)
 
-- [ ] **Step 1:** El avance tras asignar usa la lista filtrada actual; el scroll se restaura tras re-renderizar y la activa se hace visible sin saltos.
-- [ ] **Step 2:** Resumen previo a exportar (sin hablante/vacías/solapes/CPS) con salto a la línea; Export lo muestra siempre antes de exportar.
-- [ ] **Step 3: Run** tests + captura — Expected: asignar 40 líneas con 1–5 sin perder de vista la activa.
-- [ ] **Step 4: Commit** `feat(ui): asignacion masiva sin perder el scroll y verificacion previa`
+- [x] **Step 1:** El avance tras asignar usa la lista filtrada actual; el scroll se restaura tras re-renderizar y la activa se hace visible sin saltos.
+- [x] **Step 2:** Resumen previo a exportar (sin hablante/vacías/solapes/CPS) con salto a la línea; Export lo muestra siempre antes de exportar.
+- [x] **Step 3: Run** tests + captura — Expected: asignar 40 líneas con 1–5 sin perder de vista la activa.
+- [x] **Step 4: Commit** `feat(ui): asignacion masiva sin perder el scroll y verificacion previa`
 
 ---
 

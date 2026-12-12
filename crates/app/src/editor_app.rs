@@ -113,6 +113,8 @@ pub(crate) enum AccionConfirmable {
     EliminarHablante(String),
     EliminarPlantillaEstilo(String),
     EliminarPlantillaHablante(String),
+    /// Exportar pese a los avisos: el payload es el formato («ASS»/«SRT»/«JSON»).
+    ExportarConAvisos(String),
 }
 
 /// Confirmación modal pendiente: sobrescribir una plantilla de la biblioteca
@@ -528,6 +530,9 @@ pub struct EditorApp {
     pub(crate) bib_borrador: String,
     /// Borradores de tecla de hablante (mismo patrón que el nombre).
     pub(crate) borradores_tecla: HashMap<String, String>,
+    /// Última fila a la que el panel de subtítulos hizo scroll_to_me: evita
+    /// pelear con el scroll manual en cada frame.
+    pub(crate) ultima_fila_scroll: Option<String>,
     /// Borradores de nombre de hablante: la vista no muta el proyecto antes del
     /// historial, así que renombrar sigue siendo deshacible en un paso.
     pub(crate) borradores_hablante: HashMap<String, String>,
@@ -752,6 +757,7 @@ impl EditorApp {
             importacion_pendiente: None,
             borradores_hablante: HashMap::new(),
             borradores_tecla: HashMap::new(),
+            ultima_fila_scroll: None,
             confirmacion_pendiente: None,
             biblioteca_abierta: false,
             bib_tipo: TipoBiblioteca::Estilo,
@@ -1981,6 +1987,51 @@ fn exportar_json_en(state: &mut EditorApp, ruta: PathBuf) {
     });
 }
 
+/// Conteos para el resumen previo a exportar: (sin hablante, vacías, solapes
+/// entre líneas, con CPS > 17). Los solapes salen del reporte del núcleo.
+fn contar_avisos(proyecto: &Proyecto) -> (usize, usize, usize, usize) {
+    let sin_hablante = proyecto
+        .captions
+        .iter()
+        .filter(|caption| caption.hablante_id.is_none())
+        .count();
+    let vacias = proyecto
+        .captions
+        .iter()
+        .filter(|caption| caption.texto.trim().is_empty())
+        .count();
+    let solapes = rod_core::build_overlap_report(&proyecto.captions, &proyecto.hablantes).len();
+    let cps_alto = proyecto
+        .captions
+        .iter()
+        .filter(|caption| {
+            !caption.texto.trim().is_empty()
+                && (caption.texto.chars().count() as f64 / (caption.fin - caption.inicio).max(0.1))
+                    > 17.0
+        })
+        .count();
+    (sin_hablante, vacias, solapes, cps_alto)
+}
+
+/// Si hay avisos, deja la confirmación lista y devuelve `true` para que el
+/// handler no abra el diálogo de exportación todavía.
+fn avisos_exportacion(state: &mut EditorApp, kind: &str) -> bool {
+    let (sin_hablante, vacias, solapes, cps_alto) = contar_avisos(state.editor.proyecto());
+    if sin_hablante + vacias + solapes + cps_alto == 0 {
+        return false;
+    }
+    state.confirmacion_pendiente = Some(ConfirmacionPendiente {
+        titulo: "Exportar con avisos".to_owned(),
+        cuerpo: format!(
+            "{sin_hablante} sin hablante · {vacias} vacías · {solapes} solapes · \
+             {cps_alto} con CPS > 17. Se exportarán tal cual (sin hablante usa el estilo por defecto)."
+        ),
+        confirmar: "Exportar de todos modos".to_owned(),
+        accion: AccionConfirmable::ExportarConAvisos(kind.to_owned()),
+    });
+    true
+}
+
 fn exportar_ass_en(state: &mut EditorApp, ruta: PathBuf) {
     // La misma cadena que rasteriza el preview: si el archivo y la imagen
     // divergieran, sería un bug (invariante del proyecto).
@@ -2096,6 +2147,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 state.mensaje = Some("No hay subtítulos para exportar.".into());
                 return Tarea::Ninguna;
             }
+            if avisos_exportacion(state, "SRT") {
+                return Tarea::Ninguna;
+            }
             return Tarea::DialogoCarpeta;
         }
         MensajeEditor::DialogoCarpetaExportar(carpeta) => {
@@ -2108,6 +2162,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 state.mensaje = Some("No hay subtítulos para exportar.".into());
                 return Tarea::Ninguna;
             }
+            if avisos_exportacion(state, "JSON") {
+                return Tarea::Ninguna;
+            }
             return Tarea::GuardarJson;
         }
         MensajeEditor::DialogoJson(ruta) => {
@@ -2118,6 +2175,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::ExportarAss => {
             if state.editor.proyecto().captions.is_empty() {
                 state.mensaje = Some("No hay subtítulos para exportar.".into());
+                return Tarea::Ninguna;
+            }
+            if avisos_exportacion(state, "ASS") {
                 return Tarea::Ninguna;
             }
             return Tarea::GuardarAss;
@@ -2504,8 +2564,34 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::AsignarHablante(hablante_id) => {
             state.editando_hablante = None;
+            // La siguiente línea se calcula antes de asignar, con el filtro
+            // tal cual se ve ahora: al asignar, una línea puede salir del filtro.
+            let filtro = state.busqueda_subtitulos.trim().to_lowercase();
+            let proyecto_actual = state.editor.proyecto();
+            let desde = proyecto_actual
+                .captions
+                .iter()
+                .rposition(|caption| state.editor.seleccion.contains(&caption.id))
+                .unwrap_or(0);
+            let siguiente = state.editor.siguiente_visible(desde, |caption| {
+                filtro.is_empty()
+                    || caption.texto.to_lowercase().contains(&filtro)
+                    || caption
+                        .hablante_id
+                        .as_deref()
+                        .and_then(|id| {
+                            proyecto_actual
+                                .hablantes
+                                .iter()
+                                .find(|hablante| hablante.id == id)
+                        })
+                        .is_some_and(|hablante| hablante.nombre.to_lowercase().contains(&filtro))
+            });
             if state.editor.asignar_a_seleccion(hablante_id) > 0 {
                 refrescar_preview(state);
+                if let Some(id) = siguiente {
+                    state.editor.seleccionar_uno(&id);
+                }
             }
         }
         MensajeEditor::AplicarPresetSeleccion(preset) => {
@@ -2774,6 +2860,13 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             match pendiente.accion {
+                AccionConfirmable::ExportarConAvisos(kind) => {
+                    return match kind.as_str() {
+                        "ASS" => Tarea::GuardarAss,
+                        "JSON" => Tarea::GuardarJson,
+                        _ => Tarea::DialogoCarpeta,
+                    };
+                }
                 AccionConfirmable::EliminarPlantillaEstilo(id) => {
                     state
                         .biblioteca

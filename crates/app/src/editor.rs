@@ -290,6 +290,21 @@ impl EstadoEditor {
         cambian
     }
 
+    /// Siguiente caption tras `desde` que pasa el predicado de visibilidad
+    /// (p. ej. el filtro de búsqueda de la lista). `None` si no queda ninguno.
+    pub fn siguiente_visible<F>(&self, desde: usize, visible: F) -> Option<String>
+    where
+        F: Fn(&Caption) -> bool,
+    {
+        self.documento
+            .proyecto
+            .captions
+            .iter()
+            .skip(desde + 1)
+            .find(|caption| visible(caption))
+            .map(|caption| caption.id.clone())
+    }
+
     /// Primera tecla libre entre `1`–`9` y `0`. Sin tecla libre devuelve la
     /// cadena vacía: el hablante se crea de todos modos, sin atajo asignado.
     fn tecla_libre(&self) -> String {

@@ -232,6 +232,19 @@ fn dibujar_lista(
                     // La papelera solo aparece donde tiene sentido: fila
                     // seleccionada o bajo el puntero. El lápiz era redundante
                     // con el doble clic y Enter, así que se retira.
+                    // La línea activa se trae a la vista solo cuando cambia:
+                    // el ScrollArea conserva su offset entre frames, y esto
+                    // no pelea con el scroll manual del usuario.
+                    if state
+                        .editor
+                        .seleccion
+                        .first()
+                        .is_some_and(|id| id == &caption.id)
+                        && state.ultima_fila_scroll.as_deref() != Some(caption.id.as_str())
+                    {
+                        respuesta.scroll_to_me(Some(egui::Align::Center));
+                        state.ultima_fila_scroll = Some(caption.id.clone());
+                    }
                     let mostrar_iconos = seleccionado || ui.rect_contains_pointer(fila);
                     let pintor = ui.painter();
                     if seleccionado {
