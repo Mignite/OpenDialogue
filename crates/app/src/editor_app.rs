@@ -1858,7 +1858,9 @@ fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
         (caption.id.clone(), caption.inicio)
     };
     state.editor.seleccionar_uno(&id);
-    state.texto.objetivo = Some(id);
+    // Sin fijar `texto.objetivo` a mano: si quedara igual al nuevo objetivo,
+    // la sincronización de la barra saldría temprano y el campo seguiría
+    // mostrando el borrador del diálogo anterior.
     state.texto.manual = true;
     sincronizar_borrador(state);
     buscar(state, inicio);
@@ -4395,6 +4397,27 @@ mod tests {
             "el playhead va al inicio del diálogo anterior: {}",
             editor.position
         );
+    }
+
+    #[test]
+    fn alt_a_la_derecha_actualiza_el_borrador_del_campo_de_texto() {
+        let mut editor = editor_dos_captions();
+        editor.set_position(1.5);
+        editor.texto.manual = false;
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+        // La barra de texto sincroniza su borrador en cada frame.
+        crate::ui::texto::sincronizar_objetivo(&mut editor);
+
+        assert_eq!(editor.texto.objetivo.as_deref(), Some("c2"));
+        assert_eq!(
+            editor.texto.borrador, "mundo",
+            "el campo muestra el texto del diálogo nuevo, no el anterior"
+        );
+        assert_eq!(editor.texto.original, "mundo");
     }
 
     #[test]
