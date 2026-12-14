@@ -48,6 +48,7 @@ pub fn cargar(texto: &str, ruta_video: impl Into<String>) -> Result<Documento, E
                 hablantes,
                 captions,
                 presets: Vec::new(),
+                vista: None,
                 playhead: 0.0,
             },
             formato: FormatoSubtitulo::Ass,
@@ -61,6 +62,7 @@ pub fn cargar(texto: &str, ruta_video: impl Into<String>) -> Result<Documento, E
             hablantes: Vec::new(),
             captions: parse_srt(texto),
             presets: Vec::new(),
+            vista: None,
             playhead: 0.0,
         },
         formato: FormatoSubtitulo::Srt,
@@ -275,6 +277,7 @@ mod tests {
                 hablante_id: Some("sp-1".into()),
             }],
             presets: Vec::new(),
+            vista: None,
             playhead: 7.25,
         }
     }
@@ -393,6 +396,7 @@ mod tests {
                 caption("c5", 8.0, 9.0, "suelto", None),
             ],
             presets: Vec::new(),
+            vista: None,
             playhead: 0.0,
         }
     }

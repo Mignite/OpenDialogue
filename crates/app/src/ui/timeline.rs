@@ -288,14 +288,17 @@ pub enum Rueda {
 /// Reparte la rueda según el modificador: sin modificador desplaza en el
 /// tiempo (lo más frecuente), Shift recorre las pistas y Ctrl hace zoom.
 /// egui 0.33 mueve la muesca a `.x` cuando Shift está pulsado y deja `.y` a
-/// 0, así que en ese caso las pistas leen `.x`.
+/// 0, así que en ese caso las pistas leen `.x`. El pan va invertido respecto
+/// al delta crudo: rueda arriba (delta positivo) lleva la ventana hacia el
+/// principio, como en el resto de editores.
 pub fn gesto_rueda(modificadores: egui::Modifiers, delta: egui::Vec2) -> Rueda {
     if modificadores.ctrl || modificadores.command {
         Rueda::Zoom(delta.y / 40.0)
     } else if modificadores.shift {
         Rueda::Pistas(-delta.x / 40.0)
     } else {
-        Rueda::Pan(delta.y / 40.0)
+        let vertical = if delta.y != 0.0 { delta.y } else { delta.x };
+        Rueda::Pan(-vertical / 40.0)
     }
 }
 
@@ -1286,7 +1289,13 @@ mod tests {
         let sin = egui::Modifiers::default();
         assert_eq!(
             super::gesto_rueda(sin, egui::vec2(0.0, 40.0)),
-            super::Rueda::Pan(1.0)
+            super::Rueda::Pan(-1.0),
+            "rueda arriba lleva la ventana hacia el principio"
+        );
+        assert_eq!(
+            super::gesto_rueda(sin, egui::vec2(40.0, 0.0)),
+            super::Rueda::Pan(-1.0),
+            "el gesto horizontal de trackpad sigue el mismo sentido"
         );
         let shift = egui::Modifiers {
             shift: true,

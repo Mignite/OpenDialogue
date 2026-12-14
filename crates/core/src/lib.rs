@@ -44,7 +44,7 @@ pub use editing::{
 };
 pub use historial::{Historial, Instantanea, LIMITE_HISTORIAL};
 pub use islands::{TramoAudio, buscar_tramo_audio, pico_en_rango};
-pub use model::{Preset, Proyecto};
+pub use model::{Preset, Proyecto, VistaProyecto};
 pub use portapapeles::{caption_a_portapapeles, texto_del_portapapeles};
 pub use proyecto_json::{a_json, desde_json};
 pub use recovery::{

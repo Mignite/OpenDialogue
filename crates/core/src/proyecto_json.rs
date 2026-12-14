@@ -28,7 +28,9 @@ pub fn desde_json(texto: &str) -> Result<Proyecto, Error> {
 #[cfg(test)]
 mod tests {
     use super::{a_json, desde_json};
-    use crate::{Caption, Hablante, OrigenPlantilla, PresetAss, Proyecto, preset_por_defecto};
+    use crate::{
+        Caption, Hablante, OrigenPlantilla, PresetAss, Proyecto, VistaProyecto, preset_por_defecto,
+    };
 
     fn proyecto() -> Proyecto {
         Proyecto {
@@ -48,6 +50,7 @@ mod tests {
                 hablante_id: Some("sp-1".into()),
             }],
             presets: vec![],
+            vista: None,
             playhead: 7.25,
         }
     }
@@ -100,6 +103,10 @@ mod tests {
         let proyecto = desde_json(viejo).expect("un archivo viejo carga");
         assert_eq!(proyecto.playhead, 0.0);
         assert!(proyecto.presets.is_empty());
+        assert!(
+            proyecto.vista.is_none(),
+            "sin vista guardada: la app usa defaults"
+        );
         assert_eq!(proyecto.hablantes[0].preset_id, None);
         assert_eq!(proyecto.captions[0].hablante_id, None);
     }
@@ -129,6 +136,10 @@ mod tests {
                 huella: 12345,
             }),
         }];
+        proyecto.vista = Some(VistaProyecto {
+            altura_pista: "pequena".into(),
+            ocultar_vacios: true,
+        });
         let texto = a_json(&proyecto).expect("serializa");
         assert!(texto.contains("\"presets\""), "{texto}");
         assert!(texto.contains("\"origin\""), "{texto}");

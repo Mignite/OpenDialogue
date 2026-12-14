@@ -182,6 +182,7 @@ mod tests {
                 hablante_id: Some("h1".into()),
             }],
             presets: vec![],
+            vista: None,
             playhead: 12.5,
         }
     }

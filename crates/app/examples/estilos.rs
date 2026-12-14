@@ -108,6 +108,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 hablante_id: Some("sp-1".into()),
             }],
             presets: Vec::new(),
+            vista: None,
             playhead: 2.0,
         },
         formato: FormatoSubtitulo::Srt,

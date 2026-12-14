@@ -28,6 +28,24 @@ pub enum AlturaPista {
 }
 
 impl AlturaPista {
+    /// Valor guardado en el proyecto (`VistaProyecto.altura_pista`).
+    pub fn como_texto(self) -> &'static str {
+        match self {
+            Self::Pequeña => "pequena",
+            Self::Mediana => "mediana",
+            Self::Grande => "grande",
+        }
+    }
+
+    /// Inverso de [`Self::como_texto`]; cualquier otra cosa cae al default.
+    pub fn desde_texto(texto: &str) -> Self {
+        match texto {
+            "pequena" => Self::Pequeña,
+            "mediana" => Self::Mediana,
+            _ => Self::default(),
+        }
+    }
+
     /// Tres alturas sin literales sueltos: todos vienen de `tema`.
     pub fn px(self) -> f32 {
         match self {
@@ -147,6 +165,10 @@ pub fn show(
     let _ = atajos;
     let mut mensajes = Vec::new();
     *medidas = medidas_en_ctx(ctx, medidas);
+    // La vista del timeline vive en el proyecto: manda el estado de la app
+    // sobre lo que la memoria de egui trajera de otro proyecto.
+    medidas.altura_pista = state.altura_pista;
+    medidas.ocultar_vacios = state.ocultar_vacios;
 
     if medidas.panel_visible {
         let ancho = medidas
@@ -270,6 +292,16 @@ pub fn show(
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
             }
             mensajes.extend(crate::ui::timeline::toolbar(ui, state, textos, medidas));
+            if medidas.altura_pista != state.altura_pista
+                || medidas.ocultar_vacios != state.ocultar_vacios
+            {
+                state.altura_pista = medidas.altura_pista;
+                state.ocultar_vacios = medidas.ocultar_vacios;
+                state.editor.proyecto_mut().vista = Some(rod_core::VistaProyecto {
+                    altura_pista: medidas.altura_pista.como_texto().to_owned(),
+                    ocultar_vacios: medidas.ocultar_vacios,
+                });
+            }
             guardar_medidas(ctx, medidas);
             mensajes.extend(crate::ui::timeline::mostrar(ui, state, textos));
         });

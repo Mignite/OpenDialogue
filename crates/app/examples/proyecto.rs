@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         ],
         presets: Vec::new(),
+        vista: None,
         playhead: 2.75,
     };
 

@@ -184,6 +184,7 @@ mod tests {
                 },
             ],
             presets: Vec::new(),
+            vista: None,
             playhead: 0.0,
         };
         rod_core::a_json(&proyecto).expect("serializa fixture")

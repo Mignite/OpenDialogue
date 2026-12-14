@@ -136,6 +136,7 @@ fn proyecto() -> Proyecto {
             },
         ],
         presets: Vec::new(),
+        vista: None,
         playhead: 2.0,
     }
 }

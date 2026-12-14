@@ -15,6 +15,7 @@ use crate::project_io::{
 use crate::recovery_io::{self, AvisoRecovery};
 use crate::tarea::Tarea;
 use crate::timeline::{self, Vista};
+use crate::ui::editor::AlturaPista;
 use crate::video::Capa;
 use crate::{recientes, thumbnail};
 use rod_core::{
@@ -539,6 +540,11 @@ pub struct EditorApp {
     /// Última fila a la que el panel de subtítulos hizo scroll_to_me: evita
     /// pelear con el scroll manual en cada frame.
     pub(crate) ultima_fila_scroll: Option<String>,
+    /// Vista del timeline del proyecto abierto (menú Vista): altura de carril
+    /// y filtro de vacías. Se siembra desde `proyecto.vista` con fallback a
+    /// los defaults de `MedidasEditor` si el proyecto no la trae.
+    pub(crate) altura_pista: AlturaPista,
+    pub(crate) ocultar_vacios: bool,
     /// Offset vertical conocido de la lista de subtítulos, sincronizado con
     /// el ScrollArea tras cada frame para poder traer la activa a la vista.
     pub(crate) scroll_lista_y: f32,
@@ -702,6 +708,13 @@ impl EditorApp {
         if editor.proyecto().presets.is_empty() {
             editor.proyecto_mut().presets.push(preset_por_defecto());
         }
+        let (altura_inicial, ocultar_inicial) = match &editor.proyecto().vista {
+            Some(vista) => (
+                AlturaPista::desde_texto(&vista.altura_pista),
+                vista.ocultar_vacios,
+            ),
+            None => (AlturaPista::default(), false),
+        };
         let preset_seleccionado = editor
             .proyecto()
             .presets
@@ -777,6 +790,8 @@ impl EditorApp {
             filtro_sin_asignar: false,
             ultima_fila_scroll: None,
             scroll_lista_y: 0.0,
+            altura_pista: altura_inicial,
+            ocultar_vacios: ocultar_inicial,
             confirmacion_pendiente: None,
             biblioteca_abierta: false,
             bib_tipo: TipoBiblioteca::Estilo,
@@ -1062,6 +1077,7 @@ fn cargar_proyecto(
             .presets
             .push(preset_por_defecto());
     }
+    aplicar_vista_del_proyecto(state);
     state.editando_hablante = None;
     state.arrastre = None;
     state.borrador = String::new();
@@ -1248,6 +1264,20 @@ fn crear_speaker_desde_plantilla(state: &mut EditorApp, plantilla: &PlantillaHab
         }
     }
     nuevo_id
+}
+
+/// Aplica al estado la vista del timeline guardada en el proyecto (o los
+/// defaults si el proyecto no trae ninguna: proyectos viejos).
+fn aplicar_vista_del_proyecto(state: &mut EditorApp) {
+    let (altura, ocultar) = match &state.editor.proyecto().vista {
+        Some(vista) => (
+            AlturaPista::desde_texto(&vista.altura_pista),
+            vista.ocultar_vacios,
+        ),
+        None => (AlturaPista::default(), false),
+    };
+    state.altura_pista = altura;
+    state.ocultar_vacios = ocultar;
 }
 
 /// Borra un hablante y sus referencias, refrescando el preview si cambió algo.
@@ -1955,6 +1985,7 @@ fn aplicar_importacion(
             .presets
             .push(preset_por_defecto());
     }
+    aplicar_vista_del_proyecto(state);
     // Recién importado: si hay líneas sin asignar, la lista abre filtrada por
     // ellas para asignarlas en cadena con las teclas.
     state.filtro_sin_asignar = state
@@ -3495,6 +3526,7 @@ mod tests {
                 hablante_id: None,
             }],
             presets: Vec::new(),
+            vista: None,
             playhead: 0.0,
         };
         let mut app =
@@ -3502,6 +3534,37 @@ mod tests {
                 .expect("abre el video de prueba");
         let _ = super::update(&mut app, MensajeEditor::Seleccionar("c1".into()));
         app
+    }
+
+    #[test]
+    fn la_vista_guardada_en_el_proyecto_se_aplica_al_abrir() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut proyecto = Proyecto::nuevo(video);
+        proyecto.vista = Some(rod_core::VistaProyecto {
+            altura_pista: "pequena".into(),
+            ocultar_vacios: true,
+        });
+        let editor =
+            super::EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
+                .expect("abre el clip de prueba");
+        assert_eq!(editor.altura_pista, crate::ui::editor::AlturaPista::Pequeña);
+        assert!(editor.ocultar_vacios);
+        // Y sin vista guardada, los defaults de la app.
+        let sin_vista = super::EditorApp::desde_proyecto_en(
+            Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el clip de prueba");
+        assert_eq!(
+            sin_vista.altura_pista,
+            crate::ui::editor::AlturaPista::default()
+        );
+        assert!(!sin_vista.ocultar_vacios);
     }
 
     #[test]
@@ -3556,6 +3619,7 @@ mod tests {
                 hablante_id: Some("sp1".into()),
             }],
             presets: Vec::new(),
+            vista: None,
             playhead: 0.0,
         };
         let ruta_cdp = carpeta.join("viejo.cdp");
@@ -3894,6 +3958,7 @@ mod tests {
             hablantes: Vec::new(),
             captions: Vec::new(),
             presets: Vec::new(),
+            vista: None,
             playhead: 3.25,
         };
         let mut editor =
@@ -3926,6 +3991,7 @@ mod tests {
             hablantes: Vec::new(),
             captions: Vec::new(),
             presets: Vec::new(),
+            vista: None,
             playhead: 3.25,
         };
         let editor =
@@ -4016,6 +4082,7 @@ mod tests {
                 hablante_id: None,
             }],
             presets: Vec::new(),
+            vista: None,
             playhead: 1.5,
         };
         let copia = rod_core::construir_recovery(proyecto, "C:/proyectos/mi-video.cdp", 1000.0);
