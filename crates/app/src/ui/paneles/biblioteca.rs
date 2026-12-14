@@ -131,7 +131,11 @@ pub fn mostrar(
     let modal = egui::Modal::new(egui::Id::new("rod.biblioteca"))
         .frame(marco)
         .show(ctx, |ui| {
-            ui.set_max_width(tema::ANCHO_PANEL_MAX * 2.0);
+            // Ancho cerrado, no solo máximo: el `Modal` mide su área con el
+            // contenido, y con solo máximo el scroll estiraba las tarjetas
+            // hasta el ancho de la pantalla (modal fuera de la ventana).
+            let ancho_modal = (tema::ANCHO_PANEL_MAX * 2.0).min(ui.available_width());
+            ui.set_width(ancho_modal);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(textos.biblioteca)
@@ -201,8 +205,12 @@ pub fn mostrar(
                             .color(tema::TEXTO_2),
                     );
                     ui.add_space(tema::ESP_8);
-                    for entrada in &resto {
-                        tarjeta(ui, state, textos, entrada, mensajes, ui.available_width());
+                    for grupo in resto.chunks(3) {
+                        ui.horizontal(|ui| {
+                            for entrada in grupo {
+                                tarjeta(ui, state, textos, entrada, mensajes, ancho_tarjeta);
+                            }
+                        });
                         ui.add_space(tema::ESP_8);
                     }
                 });
@@ -273,106 +281,117 @@ fn tarjeta(
         ),
         ..egui::Frame::NONE
     };
+    // `ancho` es el exterior; el marco consume su margen interior.
+    let ancho_contenido = (ancho - tema::ESP_8 * 2.0).max(tema::ESP_72);
     let respuesta = marco.show(ui, |ui| {
-        ui.set_width(ancho);
-        match &entrada.preset {
-            Some(preset) => vista_previa(ui, state, preset, textos),
-            None => {
-                let (rect, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), tema::ALTO_PREVIEW_STYLES),
-                    egui::Sense::hover(),
-                );
-                ui.painter().rect_filled(
-                    rect,
-                    egui::CornerRadius {
-                        nw: tema::RADIO_SUPERFICIE as u8,
-                        ne: tema::RADIO_SUPERFICIE as u8,
-                        sw: 0,
-                        se: 0,
-                    },
-                    tema::COLOR_PREVIEW_STYLES,
-                );
-                let total =
-                    entrada.colores.len() as f32 * (tema::ESP_16 + tema::ESP_4) - tema::ESP_4;
-                let mut x = rect.center().x - total / 2.0;
-                for color in &entrada.colores {
-                    ui.painter().rect_filled(
-                        egui::Rect::from_min_size(
-                            egui::pos2(x, rect.center().y - tema::ESP_8),
-                            Vec2::splat(tema::ESP_16),
-                        ),
-                        tema::radio_control(),
-                        tema::color(color),
+        // El marco hereda el layout del padre: en la fila de recientes ese
+        // layout es horizontal y encadenaba nombre y botones a la derecha
+        // del preview en vez de debajo. La tarjeta siempre es vertical.
+        ui.vertical(|ui| {
+            ui.set_width(ancho_contenido);
+            match &entrada.preset {
+                Some(preset) => vista_previa(ui, state, preset, textos),
+                None => {
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), tema::ALTO_PREVIEW_STYLES),
+                        egui::Sense::hover(),
                     );
-                    x += tema::ESP_16 + tema::ESP_4;
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius {
+                            nw: tema::RADIO_SUPERFICIE as u8,
+                            ne: tema::RADIO_SUPERFICIE as u8,
+                            sw: 0,
+                            se: 0,
+                        },
+                        tema::COLOR_PREVIEW_STYLES,
+                    );
+                    let total =
+                        entrada.colores.len() as f32 * (tema::ESP_16 + tema::ESP_4) - tema::ESP_4;
+                    let mut x = rect.center().x - total / 2.0;
+                    for color in &entrada.colores {
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(
+                                egui::pos2(x, rect.center().y - tema::ESP_8),
+                                Vec2::splat(tema::ESP_16),
+                            ),
+                            tema::radio_control(),
+                            tema::color(color),
+                        );
+                        x += tema::ESP_16 + tema::ESP_4;
+                    }
                 }
             }
-        }
-        if state.bib_renombrando.as_deref() == Some(entrada.id.as_str()) {
-            let respuesta_campo =
-                kit::campo_linea(ui, &mut state.bib_borrador, &entrada.nombre, ancho);
-            if respuesta_campo.lost_focus() {
-                let nombre = state.bib_borrador.clone();
-                mensajes.push(match entrada.kind {
-                    TipoBiblioteca::Estilo => {
-                        MensajeEditor::RenombrarPlantillaEstilo(entrada.id.clone(), nombre)
+            if state.bib_renombrando.as_deref() == Some(entrada.id.as_str()) {
+                let respuesta_campo = kit::campo_linea(
+                    ui,
+                    &mut state.bib_borrador,
+                    &entrada.nombre,
+                    ancho_contenido,
+                );
+                if respuesta_campo.lost_focus() {
+                    let nombre = state.bib_borrador.clone();
+                    mensajes.push(match entrada.kind {
+                        TipoBiblioteca::Estilo => {
+                            MensajeEditor::RenombrarPlantillaEstilo(entrada.id.clone(), nombre)
+                        }
+                        _ => MensajeEditor::RenombrarPlantillaHablante(entrada.id.clone(), nombre),
+                    });
+                }
+                if ui.button(textos.cancelar).clicked() {
+                    state.bib_renombrando = None;
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    if let Some(color) = &entrada.color {
+                        let (cuadro, _) =
+                            ui.allocate_exact_size(Vec2::splat(tema::ESP_12), egui::Sense::hover());
+                        ui.painter()
+                            .rect_filled(cuadro, tema::radio_control(), tema::color(color));
                     }
-                    _ => MensajeEditor::RenombrarPlantillaHablante(entrada.id.clone(), nombre),
+                    let etiqueta_nombre = ui.label(
+                        RichText::new(&entrada.nombre)
+                            .font(tema::fuente(Estilo::CuerpoFuerte))
+                            .color(tema::TEXTO),
+                    );
+                    if etiqueta_nombre.clicked() {
+                        state.bib_seleccion_id = Some(entrada.id.clone());
+                    }
                 });
             }
-            if ui.button(textos.cancelar).clicked() {
-                state.bib_renombrando = None;
-            }
-        } else {
+            ui.label(
+                RichText::new(format!(
+                    "rev {} · usado {} · {}",
+                    entrada.rev,
+                    relativo(entrada.ultimo_uso),
+                    entrada.meta
+                ))
+                .font(tema::fuente(Estilo::Pequeno))
+                .color(tema::TEXTO_3),
+            );
             ui.horizontal(|ui| {
-                if let Some(color) = &entrada.color {
-                    let (cuadro, _) =
-                        ui.allocate_exact_size(Vec2::splat(tema::ESP_12), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(cuadro, tema::radio_control(), tema::color(color));
-                }
-                let etiqueta_nombre = ui.label(
-                    RichText::new(&entrada.nombre)
-                        .font(tema::fuente(Estilo::CuerpoFuerte))
-                        .color(tema::TEXTO),
-                );
-                if etiqueta_nombre.clicked() {
+                if ui.button(textos.aplicar_plantilla).clicked() {
                     state.bib_seleccion_id = Some(entrada.id.clone());
                 }
+                if entrada.kind != TipoBiblioteca::Set {
+                    kit::menu_boton(ui, textos.mas_acciones, |ui| {
+                        if ui.button(textos.renombrar).clicked() {
+                            state.bib_renombrando = Some(entrada.id.clone());
+                            state.bib_borrador = entrada.nombre.clone();
+                            ui.close();
+                        }
+                        if ui.button(textos.eliminar_plantilla).clicked() {
+                            mensajes.push(match entrada.kind {
+                                TipoBiblioteca::Estilo => {
+                                    MensajeEditor::EliminarPlantillaEstilo(entrada.id.clone())
+                                }
+                                _ => MensajeEditor::EliminarPlantillaHablante(entrada.id.clone()),
+                            });
+                            ui.close();
+                        }
+                    });
+                }
             });
-        }
-        ui.label(
-            RichText::new(format!(
-                "rev {} · usado {} · {}",
-                entrada.rev,
-                relativo(entrada.ultimo_uso),
-                entrada.meta
-            ))
-            .font(tema::fuente(Estilo::Pequeno))
-            .color(tema::TEXTO_3),
-        );
-        ui.horizontal(|ui| {
-            if ui.button(textos.aplicar_plantilla).clicked() {
-                state.bib_seleccion_id = Some(entrada.id.clone());
-            }
-            if entrada.kind != TipoBiblioteca::Set {
-                kit::menu_boton(ui, textos.mas_acciones, |ui| {
-                    if ui.button(textos.renombrar).clicked() {
-                        state.bib_renombrando = Some(entrada.id.clone());
-                        state.bib_borrador = entrada.nombre.clone();
-                        ui.close();
-                    }
-                    if ui.button(textos.eliminar_plantilla).clicked() {
-                        mensajes.push(match entrada.kind {
-                            TipoBiblioteca::Estilo => {
-                                MensajeEditor::EliminarPlantillaEstilo(entrada.id.clone())
-                            }
-                            _ => MensajeEditor::EliminarPlantillaHablante(entrada.id.clone()),
-                        });
-                        ui.close();
-                    }
-                });
-            }
         });
     });
     if respuesta.response.clicked() && state.bib_renombrando.as_deref() != Some(entrada.id.as_str())

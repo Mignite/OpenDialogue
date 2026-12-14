@@ -407,3 +407,122 @@ fn un_solo_preset_abierto() {
     editor.preset_seleccionado = Some("p2".into());
     assert_ne!(editor.preset_seleccionado.as_deref(), Some("p1"));
 }
+
+/// Biblioteca temporal con ocho plantillas: tres recientes (las de mayor
+/// `ultimo_uso`) y cinco en «Todos los demás».
+fn ruta_biblioteca_semilla() -> std::path::PathBuf {
+    let mut biblioteca = rod_core::Biblioteca::default();
+    for (indice, nombre) in [
+        "L",
+        "Nachos",
+        "Gasben",
+        "RigsBoi",
+        "Shadow",
+        "Hablante 1",
+        "Extra Uno",
+        "Extra Dos",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut preset = rod_core::preset_por_defecto();
+        preset.id = format!("pb-{indice}");
+        preset.nombre = (*nombre).into();
+        biblioteca
+            .plantillas_estilo
+            .push(rod_core::PlantillaEstilo {
+                preset,
+                rev: 1,
+                creado: 0.0,
+                actualizado: 0.0,
+                ultimo_uso: (indice + 1) as f64 * 1000.0,
+            });
+    }
+    let ruta =
+        std::env::temp_dir().join(format!("rod-biblioteca-layout-{}.json", std::process::id()));
+    std::fs::write(
+        &ruta,
+        rod_core::biblioteca_a_json(&biblioteca).expect("serializa la biblioteca de prueba"),
+    )
+    .expect("escribe la biblioteca de prueba");
+    ruta
+}
+
+/// El selector no debe salirse de la ventana ni encadenar el contenido de
+/// una tarjeta a la derecha de su preview (regresión: el modal medía el
+/// ancho de la pantalla y, dentro de la fila horizontal de recientes, el
+/// marco heredaba el layout horizontal, solapando nombre y botones).
+#[test]
+fn biblioteca_sin_overflow() {
+    let mut editor = app("Arial");
+    editor.fijar_ruta_biblioteca(ruta_biblioteca_semilla());
+    let _ = rod_app::editor_app::update(
+        &mut editor,
+        rod_app::editor_app::MensajeEditor::AbrirBiblioteca(
+            rod_app::editor_app::ContextoBiblioteca::Proyecto,
+        ),
+    );
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, estado: &mut (EditorApp, bool)| {
+                rod_app::ui::tema::aplicar(ui.ctx());
+                // El primer frame del arnés corre antes de instalar las
+                // fuentes; ese solo instala el tema.
+                if !estado.1 {
+                    estado.1 = true;
+                    return;
+                }
+                let mut mensajes = Vec::new();
+                rod_app::ui::paneles::biblioteca::mostrar(
+                    ui.ctx(),
+                    &mut estado.0,
+                    &EN,
+                    &mut mensajes,
+                );
+                for mensaje in mensajes {
+                    let _ = rod_app::editor_app::update(&mut estado.0, mensaje);
+                }
+            },
+            (editor, false),
+        );
+    rod_app::ui::tema::aplicar(&h.ctx);
+    h.run();
+    h.run();
+
+    // Las tres recientes están en el árbol y dentro de la ventana en X.
+    for nombre in ["Extra Dos", "Extra Uno", "Hablante 1"] {
+        let nodo = h
+            .query_all_by_label(nombre)
+            .next()
+            .unwrap_or_else(|| panic!("la plantilla «{nombre}» no se pintó"));
+        let rect = nodo.rect();
+        assert!(
+            rect.min.x >= 0.0 && rect.max.x <= 1440.0,
+            "«{nombre}» fuera de la ventana en X: {rect:?}"
+        );
+    }
+
+    let mut formas = 0;
+    for recorte in &h.output().shapes {
+        let clip = recorte.clip_rect;
+        let invisible = matches!(
+            &recorte.shape,
+            egui::Shape::Rect(rectangulo)
+                if rectangulo.fill.a() == 0 && rectangulo.stroke.width == 0.0
+        );
+        if !invisible
+            && clip.is_finite()
+            && clip.max.x > 0.0
+            && let Some(rect) = rect_de_forma(&recorte.shape)
+        {
+            assert!(
+                rect.min.x >= clip.min.x - 1.0 && rect.max.x <= clip.max.x + 1.0,
+                "control fuera de su recorte: rect {rect:?}, clip {clip:?}, forma {:?}",
+                recorte.shape
+            );
+        }
+        formas += 1;
+    }
+    assert!(formas > 0, "el selector dibujó algo");
+}

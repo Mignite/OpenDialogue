@@ -1,5 +1,29 @@
 # Bitácora
 
+## 2026-12-14 — Foco al crear subtítulo y modal de biblioteca desbordado
+
+- **Problema (foco):** `agregar_fragmento` creaba la línea vacía pero no la
+  seleccionaba ni pedía el foco: el autoselector del playhead podía quedarse
+  con la línea anterior y las teclas iban a los atajos, no al texto.
+- **Decisión:** al crear, la línea queda seleccionada, con
+  `texto.manual = true` (el playhead no la roba), borrador/original vacíos y
+  `texto.foco = true`; el bucle de `ui/texto.rs` ya pide el foco del widget
+  cuando ese flag está puesto.
+- **Problema (biblioteca):** el modal medía 1935 px en una ventana de 1440
+  (marco en `x ∈ [-248, 1688]`). Dos causas: `set_max_width` no acota el área
+  que `Modal` mide desde el contenido (el scroll estiraba las tarjetas), y
+  `Frame::show` hereda el layout del padre, así que dentro de la fila
+  horizontal de recientes el contenido seguía en horizontal y nombre/botones
+  se encadenaban a la derecha del preview solapándose.
+- **Decisión:** ancho cerrado del modal (`set_width`), tarjeta siempre en
+  vertical con el ancho útil descontando el margen del marco, y «Todos los
+  demás» en la misma rejilla de 3 columnas que los recientes.
+- **Evidencia:** tests rojos antes de tocar producción
+  (`agregar_fragmento_selecciona_la_linea_y_captura_el_teclado`,
+  `biblioteca_sin_overflow`) y capturas kittest
+  `docs/checklists/rediseno/biblioteca-1440.png` /
+  `biblioteca-1914.png` (fase `biblioteca` del ejemplo `capturas`).
+
 ## 2026-12-11 — Revisión de código antes de 2.0.8
 
 Revisión completa del workspace (dos revisores en paralelo). Corregido y con

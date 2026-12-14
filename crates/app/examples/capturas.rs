@@ -187,8 +187,101 @@ fn capturar_editor(
     guardar(&mut harness, nombre);
 }
 
+fn capturar_biblioteca(nombre: &str, ancho: f32, alto: f32) {
+    let video = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/clip-15s-2audio.mp4"
+    );
+    let mut biblioteca = rod_core::Biblioteca::default();
+    for (indice, nombre_plantilla) in [
+        "L",
+        "Nachos",
+        "Gasben",
+        "RigsBoi",
+        "Shadow",
+        "Hablante 1",
+        "Extra Uno",
+        "Extra Dos",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut preset = rod_core::preset_por_defecto();
+        preset.id = format!("pb-{indice}");
+        preset.nombre = (*nombre_plantilla).into();
+        preset.fontname = if indice % 2 == 0 { "Arial" } else { "Georgia" }.into();
+        biblioteca
+            .plantillas_estilo
+            .push(rod_core::PlantillaEstilo {
+                preset,
+                rev: 1,
+                creado: 0.0,
+                actualizado: 0.0,
+                ultimo_uso: (indice + 1) as f64 * 1000.0,
+            });
+    }
+    let ruta_biblioteca = std::env::temp_dir().join("rod-biblioteca-diag.json");
+    std::fs::write(
+        &ruta_biblioteca,
+        rod_core::biblioteca_a_json(&biblioteca).expect("serializa la biblioteca de prueba"),
+    )
+    .expect("escribe la biblioteca de prueba");
+
+    let app = rod_app::editor_app::EditorApp::desde_proyecto_en(
+        rod_core::Proyecto::nuevo(video),
+        None,
+        0.0,
+        &std::env::temp_dir(),
+    )
+    .expect("abre el clip de prueba");
+    let mut app = app;
+    app.fijar_ruta_biblioteca(ruta_biblioteca);
+    let _ = rod_app::editor_app::update(
+        &mut app,
+        rod_app::editor_app::MensajeEditor::AbrirBiblioteca(
+            rod_app::editor_app::ContextoBiblioteca::Proyecto,
+        ),
+    );
+
+    let mut harness = Harness::builder()
+        .wgpu()
+        .with_size(egui::vec2(ancho, alto))
+        .build_state(
+            |ctx, (editor, medidas, listo)| {
+                // El primer frame del arnés corre antes de poder instalar las
+                // fuentes; ese solo instala el tema (el modal usa familias
+                // con nombre y sin registrar epaint entra en pánico).
+                rod_app::ui::tema::aplicar(ctx);
+                if !*listo {
+                    *listo = true;
+                    return;
+                }
+                rod_app::ui::editor::show(
+                    ctx,
+                    editor,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    std::sync::Arc::new(std::sync::Mutex::new(None)),
+                    &rod_app::textos::EN,
+                    &rod_app::comandos::MapaAtajos::por_defecto(),
+                    medidas,
+                );
+            },
+            (app, rod_app::ui::editor::MedidasEditor::default(), false),
+        );
+    rod_app::ui::tema::aplicar(&harness.ctx);
+    harness.run();
+    harness.run();
+    guardar(&mut harness, nombre);
+}
+
 fn main() {
     let fase = std::env::args().nth(1).unwrap_or_else(|| "antes".into());
+
+    if fase == "biblioteca" {
+        capturar_biblioteca("biblioteca-1440", 1440.0, 900.0);
+        capturar_biblioteca("biblioteca-1914", 1914.0, 1015.0);
+        return;
+    }
 
     capturar_con_cabecera(
         &format!("{fase}-cabecera-inicio"),

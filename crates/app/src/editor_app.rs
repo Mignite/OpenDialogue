@@ -1630,7 +1630,17 @@ fn agregar_fragmento(state: &mut EditorApp) -> Tarea {
         texto: String::new(),
         hablante_id: None,
     };
+    let id = caption.id.clone();
     state.editor.agregar(caption);
+    // La línea nace seleccionada y con el teclado capturado: crearla vacía
+    // y dejar el foco en la timeline obligaba a hacer clic en el campo.
+    state.editor.seleccionar_uno(&id);
+    state.texto.objetivo = Some(id);
+    state.texto.borrador = String::new();
+    state.texto.original = String::new();
+    state.texto.manual = true;
+    state.texto.foco = true;
+    state.texto.lineas = 1;
     refrescar_preview(state);
     Tarea::Ninguna
 }
@@ -4245,6 +4255,42 @@ mod tests {
         assert_eq!(editor.editor.proyecto().captions[0].texto, "Nuevo");
         assert!(editor.editor.deshacer());
         assert_eq!(editor.editor.proyecto().captions[0].texto, "Original");
+    }
+
+    #[test]
+    fn agregar_fragmento_selecciona_la_linea_y_captura_el_teclado() {
+        let mut editor = editor_con_caption();
+        editor.set_position(5.0);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::AgregarFragmento),
+        );
+
+        let captions = &editor.editor.proyecto().captions;
+        assert_eq!(captions.len(), 2, "debe crearse la línea nueva");
+        let nueva = captions
+            .iter()
+            .find(|caption| caption.texto.is_empty())
+            .expect("la línea nueva nace vacía");
+        assert_eq!(
+            editor.seleccion(),
+            std::slice::from_ref(&nueva.id),
+            "la línea nueva queda seleccionada, no la que había"
+        );
+        assert_eq!(
+            super::EstadoTexto::objetivo(&editor),
+            Some(nueva.id.clone()),
+            "la barra de texto tiene como objetivo la línea nueva"
+        );
+        assert!(
+            editor.texto.foco,
+            "el teclado queda capturado para escribir la línea de inmediato"
+        );
+        assert!(
+            editor.texto.manual,
+            "el playhead no debe robar la selección recién creada"
+        );
     }
 
     #[test]
