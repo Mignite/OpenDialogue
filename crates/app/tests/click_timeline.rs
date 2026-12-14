@@ -105,19 +105,12 @@ fn arrastrar(x0: f32, y0: f32, x1: f32, y1: f32) -> ResultadoArrastre {
         modifiers: egui::Modifiers::default(),
     });
     h.step();
-    // Movimientos cortos: un salto único haría que `drag_started` viera el
-    // puntero ya en el destino, no en el punto de pulsación.
-    let pasos = (((x1 - x0).abs() / 2.0) as usize).max(1);
-    for paso in 1..=pasos {
-        let t = paso as f32 / pasos as f32;
-        h.input_mut()
-            .events
-            .push(egui::Event::PointerMoved(egui::pos2(
-                x0 + (x1 - x0) * t,
-                y0 + (y1 - y0) * t,
-            )));
-        h.step();
-    }
+    // Salto único, como un gesto rápido real: egui declara el arrastre
+    // cuando el puntero ya se movió >6 px, lejos del punto de pulsación.
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(x1, y1)));
+    h.step();
     h.input_mut().events.push(egui::Event::PointerButton {
         pos: egui::pos2(x1, y1),
         button: egui::PointerButton::Primary,

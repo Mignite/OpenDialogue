@@ -1172,9 +1172,17 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         let fila = fila_en_y(&filas, y_audio - rect.min.y, scroll, rel.y).unwrap_or(0);
         punto_en_fila(rel.x - gutter_ancho, filas[fila].modelo)
     };
+    // La pulsación se mide en su origen, no en la posición actual: egui
+    // declara el arrastre tras mover >6 px y a esas alturas el puntero ya
+    // salió del clip (con un gesto rápido, `clip_en` no encontraba nada y
+    // el redimensionado nunca empezaba).
+    let pos_origen = ui
+        .input(|entrada| entrada.pointer.press_origin())
+        .filter(|pos| rect.contains(*pos))
+        .or_else(|| respuesta.interact_pointer_pos());
     if respuesta.clicked()
         && !clique_chevron
-        && let Some(pos) = respuesta.interact_pointer_pos()
+        && let Some(pos) = pos_origen
     {
         let punto = punto_en(pos);
         mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto)));
@@ -1190,9 +1198,10 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
-        mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto_en(pos))));
+        let origen = pos_origen.unwrap_or(pos);
+        mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto_en(origen))));
         if !con_shift {
-            let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
+            let tiempo = vista.tiempo_de(punto_en(origen).x).max(0.0);
             mensajes.push(MensajeEditor::ScrubInicio(tiempo));
         }
     }
