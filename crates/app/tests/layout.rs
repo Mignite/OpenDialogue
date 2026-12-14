@@ -1,16 +1,21 @@
 #[test]
-fn rueda_simple_baja_las_pistas_y_shift_hace_pan() {
+fn rueda_simple_desplaza_el_tiempo_shift_baja_las_pistas_y_ctrl_hace_zoom() {
     use rod_app::ui::timeline::{Rueda, gesto_rueda};
 
-    // winit entrega delta.y = -40 al girar hacia abajo: hay que avanzar filas.
+    // winit entrega delta.y = -40 al girar hacia abajo: la ventana avanza en
+    // el tiempo; al girar arriba (delta positivo) vuelve hacia el comienzo.
     assert_eq!(
         gesto_rueda(egui::Modifiers::NONE, egui::vec2(0.0, -40.0)),
-        Rueda::Pistas(1.0)
+        Rueda::Pan(1.0)
     );
-    // Con Shift, egui pone la muesca en .x y deja .y a 0.
+    assert_eq!(
+        gesto_rueda(egui::Modifiers::NONE, egui::vec2(0.0, 40.0)),
+        Rueda::Pan(-1.0)
+    );
+    // Con Shift, egui pone la muesca en .x y deja .y a 0: son las pistas.
     assert_eq!(
         gesto_rueda(egui::Modifiers::SHIFT, egui::vec2(40.0, 0.0)),
-        Rueda::Pan(1.0)
+        Rueda::Pistas(-1.0)
     );
     assert_eq!(
         gesto_rueda(egui::Modifiers::CTRL, egui::vec2(0.0, -40.0)),
@@ -223,7 +228,13 @@ fn buscar_fuente_no_cierra_el_desplegable() {
         );
     rod_app::ui::tema::aplicar(&h.ctx);
     h.run();
-    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    // Dos ComboBox en la tarjeta abierta (speaker y fuente); el de fuente
+    // es el último en el orden del árbol accesskit.
+    let combos: Vec<_> = h
+        .query_all_by_role(egui::accesskit::Role::ComboBox)
+        .collect();
+    assert!(combos.len() >= 2, "speaker y fuente: {}", combos.len());
+    combos[combos.len() - 1].click();
     h.run();
     // El campo de búsqueda del popup es el único TextInput vacío.
     let busqueda = h
@@ -367,7 +378,7 @@ fn el_picker_de_color_aparece_con_un_solo_clic() {
     // usuario la tarjeta puede quedar fuera del scroll y el clic no abre el
     // picker; además un cambio de color no debe escribir en su archivo.
     *editor.presets_mut() = vec![preset];
-    editor.fijar_ruta_presets(
+    editor.fijar_ruta_biblioteca(
         std::env::temp_dir().join(format!("rod-picker-{}.json", std::process::id())),
     );
     editor.preset_seleccionado = Some("p-color".into());
@@ -517,7 +528,7 @@ fn degradado_solo_cuando_hay_pistas_fuera_de_vista() {
 }
 
 #[test]
-fn cabecera_de_la_timeline_uso_botones_de_24px_y_cuatro_divisores() {
+fn cabecera_de_la_timeline_uso_botones_de_28px_y_cuatro_divisores() {
     use egui_kittest::kittest::Queryable;
     use rod_app::editor_app::EditorApp;
     use rod_app::textos::ES;
@@ -546,13 +557,13 @@ fn cabecera_de_la_timeline_uso_botones_de_24px_y_cuatro_divisores() {
     h.run();
 
     let botones: Vec<_> = h.query_all_by_role(egui::accesskit::Role::Button).collect();
-    assert_eq!(botones.len(), 11, "tamaño, ajuste, edición y vista");
+    assert_eq!(botones.len(), 8, "vista, encajar, ajuste, edición y vista");
     for boton in botones {
         assert!(
-            (boton.rect().height() - tema::ALTO_CHIP).abs() < 1.0,
+            (boton.rect().height() - tema::ALTO_CONTROL).abs() < 1.0,
             "botón a {:?}, esperado {} px",
             boton.rect(),
-            tema::ALTO_CHIP
+            tema::ALTO_CONTROL
         );
     }
     let divisores = h

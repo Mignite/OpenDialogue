@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDialogue — Mockup v2 por frecuencia de uso</title>
+<style>
+  :root{
+    --fondo:#1a1a1a; --riel:#1f1f1f; --panel:#232323; --control:#2c2c2c; --elevado:#333333;
+    --borde:#2e2e2e; --borde-control:#3a3a3a; --borde-hover:#4a4a4a;
+    --texto:#e6e6e6; --texto2:#a0a0a0; --texto3:#969696; --acento:#3b8eff;
+    --primario:#2766db; --primario-hover:#2b6bdd; --peligro:#c42b1c; --error:#ff6b5b;
+    --sel:#2c3a52; --preview-bg:#141414; --video-bg:#0f0f0f; --wave:#46586a;
+    --ambar:#ffb020; --ambar-txt:#ffc14d;
+    --r-control:4px; --r-sup:6px;
+    --sans:"Inter","Segoe UI",system-ui,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  body{background:#101010; color:var(--texto); font-family:var(--sans); font-size:13px; padding:26px 20px 44px}
+  ::selection{background:var(--sel); color:var(--texto)}
+  .page-title{max-width:1440px; margin:0 auto 6px; font-size:15px; font-weight:600}
+  .page-note{max-width:1440px; margin:0 auto 8px; color:var(--texto2); font-size:12px; line-height:1.55}
+  .page-note b{color:var(--texto)}
+  .frame-label{max-width:1440px; margin:28px auto 8px; font-size:12px; font-weight:600; letter-spacing:.04em}
+  .frame-note{max-width:1440px; margin:8px auto 0; color:var(--texto2); font-size:12px; line-height:1.55}
+  .frame-note b{color:var(--texto); font-weight:600}
+  button{font-family:var(--sans); color:var(--texto); background:none; border:0; cursor:pointer}
+  button:focus-visible, input:focus-visible{outline:2px solid var(--acento); outline-offset:1px}
+  .icon-btn{width:28px; height:28px; display:inline-flex; align-items:center; justify-content:center; border-radius:var(--r-control); color:var(--texto2); flex:none}
+  .icon-btn:hover{background:var(--control)}
+  .icon-btn.active{background:var(--sel); color:var(--texto)}
+  .icon-btn:disabled{color:#6f6f6f; cursor:default}
+  .icon-btn:disabled:hover{background:none}
+  .icon-btn svg{width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
+  .icon-btn svg .fill{fill:currentColor; stroke:none}
+  .chev{stroke:var(--texto2); stroke-width:2; fill:none; stroke-linecap:round; flex:none}
+  .btn{height:32px; border-radius:var(--r-control); padding:0 14px; font-size:12.5px; display:inline-flex; align-items:center; justify-content:center; gap:7px; white-space:nowrap}
+  .btn.ghost{background:transparent; color:var(--texto2); border:1px solid var(--borde-control)}
+  .btn.ghost:hover{background:var(--control); color:var(--texto)}
+  .btn.default{background:var(--control); color:var(--texto)}
+  .btn.default:hover{background:var(--elevado)}
+  .btn.primary{background:var(--primario); color:#fff}
+  .btn.primary:hover{background:var(--primario-hover)}
+  .btn.danger{background:var(--peligro); color:#fff}
+  .btn:disabled{background:var(--control); color:#7a7a7a; cursor:default}
+  .grow{flex:1}
+  .dot{width:10px; height:10px; border-radius:50%; flex:none}
+  .keycap{font-family:var(--mono); font-size:10.5px; background:var(--elevado); border:1px solid var(--borde-hover);
+    border-radius:4px; padding:1px 5px; color:var(--texto); flex:none}
+
+  /* ============ Marco app ============ */
+  .app{max-width:1440px; margin:0 auto; background:var(--fondo); border:1px solid var(--borde-control);
+       border-radius:var(--r-sup); overflow:hidden; box-shadow:0 18px 50px rgba(0,0,0,.55); position:relative}
+  .titlebar{height:40px; display:flex; align-items:center; gap:18px; padding:0 8px 0 14px; border-bottom:1px solid var(--borde)}
+  .brand{display:flex; align-items:center; gap:9px; font-weight:600}
+  .brand .logo{width:22px; height:22px; border-radius:5px; background:var(--panel); border:1px solid var(--borde-control);
+               display:flex; align-items:center; justify-content:center; color:#ffb020; font-size:11px; font-weight:700}
+  .menus{display:flex; gap:2px; color:var(--texto2)}
+  .menus button{height:28px; padding:0 10px; border-radius:var(--r-control); font-size:12.5px}
+  .menus button:hover{background:var(--control); color:var(--texto)}
+  .doc-title{flex:1; text-align:center; color:var(--texto2); font-size:11.5px; display:flex; align-items:center; justify-content:center; gap:7px}
+  .doc-title .dot{width:8px; height:8px; background:var(--ambar)}
+  .win-btns{display:flex; gap:2px}
+  .win-btn{width:42px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:var(--r-control); color:var(--texto2)}
+  .win-btn:hover{background:var(--control); color:var(--texto)}
+  .win-btn.close:hover{background:var(--peligro); color:#fff}
+  .win-btn svg{width:13px; height:13px; stroke:currentColor; stroke-width:1.5; fill:none; stroke-linecap:round}
+  .workspace{display:flex; align-items:stretch}
+  .center{flex:1; display:flex; flex-direction:column; min-width:0}
+
+  .video{flex:1; min-height:300px; background:var(--video-bg); position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden}
+  .video .scene{position:absolute; inset:0; opacity:.45}
+  .video .scene::before{content:""; position:absolute; left:16%; top:26%; width:34%; height:36%; background:#232629; clip-path:polygon(12% 0,100% 18%,78% 100%,0 82%)}
+  .video .scene::after{content:""; position:absolute; right:14%; top:14%; width:18%; height:24%; background:#1b1e20; transform:rotate(-14deg)}
+  .video .sub-preview{position:relative; z-index:1; text-align:center; padding:0 24px}
+  .video .sub-preview .line{display:inline; font-size:32px; line-height:1.25; color:#ffd23e;
+    text-shadow:2px 2px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000; padding:2px 6px}
+  .video .sub-preview .speaker-tag{display:block; margin-top:10px; font-size:11px; color:var(--texto2); letter-spacing:.04em}
+  .video .hint{position:absolute; left:14px; bottom:12px; font-size:11px; color:var(--texto3)}
+  .video .mock-tag{position:absolute; right:14px; top:12px; font-size:10.5px; color:var(--texto3);
+    border:1px solid var(--borde-control); border-radius:20px; padding:3px 10px; background:rgba(20,20,20,.7)}
+
+  /* Transporte reducido a lo frecuente */
+  .transport{min-height:52px; display:flex; align-items:center; gap:4px; padding:6px 10px; border-top:1px solid var(--borde)}
+  .play{width:36px; height:36px; background:var(--control); border-radius:var(--r-control); display:flex; align-items:center; justify-content:center; color:var(--texto); flex:none}
+  .play:hover{background:var(--elevado)}
+  .timecode{font-family:var(--mono); font-size:20px; margin:0 6px 0 10px; white-space:nowrap}
+  .timecode .dur{font-size:11px; color:var(--texto3); margin-left:5px}
+  .speaker-chip{display:flex; align-items:center; gap:7px; height:28px; padding:0 10px; border-radius:var(--r-control); color:var(--texto); white-space:nowrap}
+  .speaker-chip:hover{background:var(--control)}
+  .inline-edit{flex:1; min-width:120px; height:32px; display:flex; align-items:center; padding:0 10px; margin-left:6px;
+    border:1px solid var(--borde-control); border-radius:var(--r-control); font-size:13px}
+  .cps{font-family:var(--mono); font-size:11px; color:var(--texto2); white-space:nowrap; padding:0 4px}
+  .cps.bad{color:var(--ambar-txt)}
+  .single-track{font-size:11.5px; color:var(--texto3); white-space:nowrap; padding:0 6px}
+
+  /* Barra de verificación */
+  .verify-bar{display:flex; align-items:center; gap:8px; padding:6px 10px; border-top:1px solid var(--borde); background:var(--riel)}
+  .verify-bar .vb-label{font-size:11px; font-weight:600; letter-spacing:.05em; color:var(--texto2); text-transform:uppercase; margin-right:2px}
+  .vchip{display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 10px; border-radius:20px; font-size:11.5px;
+    border:1px solid var(--borde-hover); color:var(--texto2); background:var(--fondo)}
+  .vchip:hover{border-color:var(--ambar); color:var(--texto)}
+  .vchip.warn{border-color:#6b5518; color:var(--ambar-txt)}
+  .vchip b{font-family:var(--mono); font-weight:600}
+  .verify-bar .spacer{flex:1}
+  .export-pop{position:absolute; right:368px; bottom:238px; width:340px; z-index:30; background:var(--panel);
+    border:1px solid var(--borde-hover); border-radius:8px; box-shadow:0 20px 55px rgba(0,0,0,.6); padding:14px 16px 12px}
+  .export-pop h3{font-size:13.5px; margin-bottom:4px}
+  .export-pop .ep-sub{font-size:11.5px; color:var(--texto3); margin-bottom:10px}
+  .ep-row{display:flex; align-items:center; gap:9px; padding:7px 0; border-top:1px solid var(--borde); font-size:12.5px}
+  .ep-row .st{width:18px; text-align:center; flex:none; font-size:12px}
+  .ep-row .st.ok{color:#57d977}.ep-row .st.warn{color:var(--ambar-txt)}
+  .ep-row .cnt{margin-left:auto; font-family:var(--mono); font-size:11.5px; color:var(--texto2)}
+  .ep-row button{color:var(--acento); font-size:11.5px; padding:2px 4px}
+  .export-pop .ep-btns{display:flex; gap:8px; margin-top:12px}
+  .export-pop .ep-note{font-size:11px; color:var(--texto3); margin-top:9px; line-height:1.45}
+
+  /* Timeline slim */
+  .timeline{border-top:1px solid var(--borde); padding:6px 10px 8px; position:relative}
+  .tl-toolbar{display:flex; align-items:center; gap:4px; height:32px}
+  .tl-toolbar .tl-name{font-size:11px; font-weight:600; letter-spacing:.06em; margin-right:8px}
+  .vsep{width:1px; height:20px; background:var(--borde-control); margin:0 6px; flex:none}
+  .tl-toolbar .spacer{flex:1}
+  .tl-hint{font-size:11px; color:var(--texto3); white-space:nowrap}
+  .tl-hint kbd{font-family:var(--mono); background:var(--control); border:1px solid var(--borde-control); border-radius:3px; padding:0 4px; font-size:10px}
+  .vista-btn{display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:var(--r-control); font-size:12px; color:var(--texto2)}
+  .vista-btn:hover{background:var(--control); color:var(--texto)}
+  .vista-menu{position:absolute; left:150px; top:38px; z-index:26; width:230px; background:var(--elevado); border:1px solid var(--borde-hover);
+    border-radius:var(--r-sup); box-shadow:0 16px 44px rgba(0,0,0,.55); padding:8px}
+  .vista-menu .vm-title{font-size:10.5px; font-weight:600; letter-spacing:.05em; color:var(--texto3); text-transform:uppercase; padding:4px 8px 6px}
+  .vista-menu .vm-item{display:flex; align-items:center; gap:9px; width:100%; height:30px; padding:0 8px; border-radius:var(--r-control); font-size:12.5px; color:var(--texto2); text-align:left}
+  .vista-menu .vm-item:hover{background:var(--control); color:var(--texto)}
+  .vista-menu .vm-item .radio{width:14px; text-align:center; color:var(--acento); flex:none}
+  .vista-menu .vm-sep{height:1px; background:var(--borde-control); margin:6px 4px}
+  .vista-menu .vm-item .state{margin-left:auto; font-family:var(--mono); font-size:10.5px; color:var(--texto3)}
+  .tl-body{position:relative; margin-top:2px}
+  .ruler{position:relative; height:18px; margin-left:128px; border-bottom:1px solid var(--borde); color:var(--texto3); font-family:var(--mono); font-size:10.5px}
+  .ruler span{position:absolute; top:2px; transform:translateX(-50%)}
+  .track{display:flex; align-items:stretch; height:34px; border-bottom:1px solid #242424}
+  .track.audio{height:40px}
+  .track .gutter{width:128px; flex:none; display:flex; align-items:center; gap:7px; padding:0 10px; font-size:11px; color:var(--texto2); border-right:1px solid var(--borde); white-space:nowrap; overflow:hidden}
+  .track .gutter .dot{width:8px; height:8px}
+  .track .lane{flex:1; position:relative; overflow:hidden}
+  .wave{display:flex; align-items:center; gap:1px; height:100%; padding:0 2px}
+  .wave i{flex:1; background:var(--wave); min-width:1px; border-radius:1px}
+  .clip{position:absolute; top:7px; height:20px; border-radius:3px; border:1px solid; min-width:4px}
+  .clip.sel{border:2px solid var(--acento); height:22px; top:6px; z-index:3}
+  .playhead{position:absolute; top:0; bottom:0; width:2px; background:var(--acento); z-index:4}
+  .playhead::before{content:""; position:absolute; top:-1px; left:-7px; border:8px solid transparent; border-top:10px solid var(--acento); border-bottom:0}
+  .ctx-menu{position:absolute; z-index:28; width:238px; background:var(--elevado); border:1px solid var(--borde-hover); border-radius:var(--r-sup);
+    box-shadow:0 16px 44px rgba(0,0,0,.55); padding:6px}
+  .ctx-menu button{display:flex; align-items:center; gap:9px; width:100%; height:30px; padding:0 8px; border-radius:var(--r-control); font-size:12.5px; color:var(--texto); text-align:left}
+  .ctx-menu button:hover{background:var(--primario)}
+  .ctx-menu .sc{margin-left:auto; font-family:var(--mono); font-size:10.5px; color:var(--texto3)}
+  .ctx-menu button:hover .sc{color:#dbe9ff}
+  .ctx-menu .cm-sep{height:1px; background:var(--borde-control); margin:5px 4px}
+  .ctx-menu .cm-head{font-size:10.5px; font-weight:600; letter-spacing:.05em; color:var(--texto3); text-transform:uppercase; padding:5px 8px 4px}
+  .ctx-menu .ctx-assign{display:flex; gap:6px; padding:3px 8px 6px}
+  .ctx-menu .ctx-assign button{flex:1; width:auto; height:28px; display:flex; align-items:center; justify-content:center; gap:5px; padding:0; background:var(--control); border:1px solid var(--borde-control)}
+  .ctx-menu .ctx-assign button:hover{background:var(--primario); border-color:var(--primario)}
+  .ctx-menu .ctx-assign .dot{width:8px; height:8px}
+  .minimap{margin:8px 0 0 128px; height:16px; background:var(--riel); border:1px solid var(--borde); border-radius:3px; position:relative}
+  .minimap .win{position:absolute; top:0; bottom:0; left:4%; width:30%; border:1px solid var(--acento); border-radius:3px; background:rgba(59,142,255,.14)}
+
+  /* ============ Panel derecho ============ */
+  .panel{width:354px; flex:none; border-left:1px solid var(--borde); display:flex; flex-direction:column; min-height:0}
+  .tabs{display:flex; align-items:flex-end; gap:14px; padding:8px 14px 0; border-bottom:1px solid var(--borde)}
+  .tab{position:relative; display:flex; align-items:center; gap:7px; height:30px; font-size:12.5px; color:var(--texto2); padding:0 2px}
+  .tab:hover{color:var(--texto)}
+  .tab.on{color:var(--texto); font-weight:600}
+  .tab.on::after{content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--acento)}
+  .tab .count{background:var(--control); color:var(--texto2); border-radius:var(--r-control); font-size:10.5px; padding:2px 6px; font-weight:400}
+  .tab .count.warn{background:#4a3a10; color:var(--ambar-txt)}
+  .panel-body{flex:1; overflow:hidden; padding:12px; display:flex; flex-direction:column; gap:10px}
+  .search{height:32px; background:var(--control); border:1px solid var(--borde-control); border-radius:var(--r-control);
+    display:flex; align-items:center; gap:8px; padding:0 10px; color:var(--texto3)}
+  .search input{flex:1; background:none; border:0; outline:none; color:var(--texto); font-family:var(--sans); font-size:12.5px; min-width:0}
+  .search input::placeholder{color:var(--texto3)}
+  .filter-chips{display:flex; gap:6px; flex-wrap:wrap}
+  .fchip{height:26px; padding:0 10px; border-radius:20px; border:1px solid var(--borde-control); font-size:11.5px; color:var(--texto2); display:inline-flex; align-items:center; gap:6px}
+  .fchip:hover{color:var(--texto); border-color:var(--borde-hover)}
+  .fchip.on{background:var(--sel); color:var(--texto); border-color:var(--sel)}
+  .fchip.warn{border-color:#6b5518; color:var(--ambar-txt)}
+  .fchip b{font-family:var(--mono); font-weight:600}
+  .assign-box{border:1px solid var(--borde-control); border-radius:var(--r-sup); padding:10px 12px; background:var(--panel)}
+  .assign-box .ab-head{display:flex; align-items:baseline; gap:8px; margin-bottom:9px}
+  .assign-box .ab-head b{font-size:12.5px}
+  .assign-box .ab-head span{font-size:11px; color:var(--texto3)}
+  .assign-box .ab-head .keys{margin-left:auto; font-size:10.5px; color:var(--texto3)}
+  .assign-box .ab-head .keys kbd{font-family:var(--mono); background:var(--control); border:1px solid var(--borde-control); border-radius:3px; padding:0 4px}
+  .assign-chips{display:flex; flex-wrap:wrap; gap:7px}
+  .achip{display:inline-flex; align-items:center; gap:7px; height:30px; padding:0 11px 0 9px; border-radius:var(--r-control);
+    background:var(--control); border:1px solid var(--borde-control); font-size:12px; color:var(--texto)}
+  .achip:hover{background:var(--elevado); border-color:var(--borde-hover)}
+  .achip .keycap{background:var(--fondo)}
+  .sub-list{display:flex; flex-direction:column; gap:2px; overflow:hidden}
+  .sub-row{display:flex; gap:9px; padding:8px 9px; border-radius:var(--r-control); align-items:flex-start}
+  .sub-row:hover{background:var(--rial2, #262626)}
+  .sub-row.sel{background:var(--sel)}
+  .sub-row .sdot{width:9px; height:9px; border-radius:50%; margin-top:4px; flex:none}
+  .sub-row .txt{flex:1; min-width:0}
+  .sub-row .txt .l1{font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .sub-row .txt .l2{font-family:var(--mono); font-size:10.5px; color:var(--texto3); margin-top:3px}
+  .sub-row.sel .txt .l2{color:#c3d4ee}
+  .sub-row .flag{font-size:10px; font-weight:600; border-radius:3px; padding:2px 6px; flex:none; margin-top:1px}
+  .flag.empty{background:#4a1f1f; color:#ff9a8a}
+  .flag.overlap{background:#4a3a10; color:var(--ambar-txt)}
+  .flag.nospk{background:var(--elevado); color:var(--texto2)}
+  .sub-row .chk{width:15px; height:15px; border-radius:3px; flex:none; margin-top:2px; display:flex; align-items:center; justify-content:center; font-size:10px; color:#fff}
+  .sub-row .chk.on{background:var(--acento)}
+  .sub-row .chk.off{border:1px solid var(--borde-hover)}
+
+  /* Presets (marco 2) */
+  .preset-card{border:1px solid var(--borde); border-radius:var(--r-sup); overflow:hidden; background:var(--panel); flex:none; position:relative}
+  .preset-card.open{border-color:var(--borde-hover)}
+  .p-preview{height:56px; background:var(--preview-bg); display:flex; align-items:center; justify-content:center; border-bottom:1px solid var(--borde)}
+  .p-preview .sample{font-size:20px; line-height:1.2}
+  .p-head{display:flex; align-items:center; gap:8px; padding:8px 10px; min-height:38px}
+  .p-head .p-name{font-weight:600; font-size:13px}
+  .p-head .spacer{flex:1}
+  .assign-select{display:flex; align-items:center; gap:7px; height:28px; padding:0 9px; border-radius:var(--r-control);
+    background:var(--control); border:1px solid var(--borde-control); font-size:12px; color:var(--texto)}
+  .assign-select .lbl{font-size:10.5px; color:var(--texto3); letter-spacing:.03em}
+  .assign-select.unassigned{color:var(--texto2); border-style:dashed}
+  .badge-unassigned{font-size:10px; font-weight:600; letter-spacing:.03em; color:var(--texto3); border:1px dashed var(--borde-hover); border-radius:20px; padding:3px 8px}
+  .p-editor{padding:2px 12px 12px; display:flex; flex-direction:column; gap:10px}
+  .sect-label{font-size:11px; font-weight:600; letter-spacing:.05em; color:var(--texto2); text-transform:uppercase}
+  .field-row{display:flex; gap:8px; align-items:center}
+  .select{flex:1; height:30px; background:var(--control); border:1px solid var(--borde-control); border-radius:var(--r-control);
+    color:var(--texto); display:flex; align-items:center; justify-content:space-between; padding:0 10px; font-size:12.5px}
+  .num{height:30px; background:var(--control); border:1px solid var(--borde-control); border-radius:var(--r-control);
+    color:var(--texto); padding:0 9px; font-family:var(--mono); font-size:12px; display:flex; align-items:center; gap:4px}
+  .num .unit{color:var(--texto3); font-family:var(--sans); font-size:11px}
+  .tog{width:28px; height:28px; border-radius:var(--r-control); background:var(--control); color:var(--texto2); font-weight:700; font-size:13px}
+  .tog.on{background:var(--sel); color:var(--texto)}
+  .tog:hover{background:var(--elevado)}
+  .swatch-row{display:flex; align-items:center; gap:9px}
+  .swatch{width:26px; height:26px; border-radius:50%; border:1px solid var(--borde-hover); flex:none; padding:0}
+  .hex{flex:1; height:30px; background:var(--control); border:1px solid var(--borde-control); border-radius:var(--r-control);
+    color:var(--texto); font-family:var(--mono); font-size:12px; padding:0 10px; display:flex; align-items:center}
+  .origin-box{background:var(--sel); border-radius:var(--r-control); padding:9px 10px; display:flex; flex-direction:column; gap:8px}
+  .origin-box .o-text{font-size:11.5px; line-height:1.45}
+  .origin-box .o-text .dim{color:#bdbdbd}
+  .origin-box .o-btns{display:flex; flex-direction:column; gap:7px}
+  .o-btn{height:28px; padding:0 10px; border-radius:var(--r-control); background:var(--fondo); border:1px solid var(--borde-hover); font-size:11.5px; text-align:left}
+  .o-btn:hover{background:var(--elevado)}
+  .card-menu{position:absolute; right:10px; top:118px; z-index:32; width:216px; background:var(--elevado); border:1px solid var(--borde-hover);
+    border-radius:var(--r-sup); box-shadow:0 16px 44px rgba(0,0,0,.55); padding:6px}
+  .card-menu button{display:flex; align-items:center; gap:9px; width:100%; height:30px; padding:0 8px; border-radius:var(--r-control); font-size:12.5px; text-align:left}
+  .card-menu button:hover{background:var(--primario)}
+  .card-menu button.dng:hover{background:var(--peligro)}
+  .card-menu .cm-sep{height:1px; background:var(--borde-control); margin:5px 4px}
+
+  /* Confirmación + toast (marco 2, sobre el vídeo) */
+  .confirm-modal{position:absolute; z-index:40; left:50%; top:46%; transform:translate(-50%,-50%); width:400px; max-width:92%;
+    background:var(--panel); border:1px solid var(--borde-hover); border-radius:8px; box-shadow:0 26px 70px rgba(0,0,0,.65); padding:18px 18px 14px}
+  .confirm-modal h3{font-size:14.5px; margin-bottom:8px}
+  .confirm-modal p{font-size:12.5px; color:var(--texto2); line-height:1.55}
+  .confirm-modal p b{color:var(--texto)}
+  .confirm-modal .undo-note{margin-top:10px; font-size:11.5px; color:var(--texto3); display:flex; gap:7px; align-items:center}
+  .confirm-modal .cm-btns{display:flex; justify-content:flex-end; gap:8px; margin-top:16px}
+  .toast{position:absolute; z-index:39; left:16px; bottom:16px; display:flex; align-items:center; gap:10px;
+    background:var(--elevado); border:1px solid var(--borde-hover); border-radius:var(--r-sup); box-shadow:0 14px 40px rgba(0,0,0,.55);
+    padding:10px 12px; font-size:12.5px}
+  .toast .ok{color:#57d977; font-weight:700}
+  .toast button{color:var(--acento); font-weight:600; padding:2px 4px}
+  .scrim{position:absolute; inset:0; background:rgba(8,8,8,.45); z-index:35}
+
+  /* Muestras */
+  .sample-neon{color:#d004d2; font-style:italic; font-family:Georgia,serif}
+  .sample-cine{color:#ffe9a8; font-family:Georgia,serif}
+  .sample-nach{color:#19d3c5; font-family:var(--mono); font-size:17px}
+  .sample-gas{color:#57d977; font-weight:700}
+  .sample-default{color:#fff}
+  .sample-notes{color:#9db8ff; font-family:var(--mono); font-size:16px}
+
+  /* ============ Marco diálogo nuevo proyecto ============ */
+  .dialog-wrap{max-width:1440px; margin:0 auto; background:#171717; border:1px solid var(--borde-control); border-radius:10px; padding:30px 20px; display:flex; justify-content:center}
+  .dialog{width:min(640px,100%); background:var(--panel); border:1px solid var(--borde-hover); border-radius:8px; box-shadow:0 24px 70px rgba(0,0,0,.6); padding:18px}
+  .dialog h2{font-size:15px; margin-bottom:14px}
+  .file-row{display:flex; gap:8px; align-items:center; margin-bottom:16px}
+  .file-path{flex:1; height:34px; background:var(--control); border:1px solid var(--borde-control); border-radius:var(--r-control);
+    display:flex; align-items:center; padding:0 11px; font-family:var(--mono); font-size:12px; color:var(--texto2); overflow:hidden; white-space:nowrap}
+  .radio-card{display:flex; gap:11px; align-items:flex-start; border:1px solid var(--borde); border-radius:var(--r-sup); padding:11px 13px; margin-bottom:9px; background:var(--fondo)}
+  .radio-card.on{border-color:var(--acento); background:var(--sel)}
+  .radio-card .rad{width:16px; height:16px; border-radius:50%; border:2px solid var(--borde-hover); flex:none; margin-top:2px; position:relative}
+  .radio-card.on .rad{border-color:var(--acento)}
+  .radio-card.on .rad::after{content:""; position:absolute; inset:2.5px; border-radius:50%; background:var(--acento)}
+  .radio-card .rc-title{font-size:13px; font-weight:600}
+  .radio-card .rc-sub{font-size:11.5px; color:var(--texto2); margin-top:2px; line-height:1.45}
+  .radio-card .rc-sub .mono{font-family:var(--mono); font-size:11px}
+  .radio-card .spk-chips{display:flex; gap:6px; flex-wrap:wrap; margin-top:8px}
+  .spk-chip{display:inline-flex; align-items:center; gap:6px; font-size:11px; background:var(--control); border:1px solid var(--borde-control); border-radius:20px; padding:3px 9px 3px 7px}
+  .dialog .d-foot{display:flex; justify-content:flex-end; gap:8px; margin-top:16px}
+  .checkrow{display:flex; align-items:center; gap:9px; padding:6px 0 0; font-size:12.5px}
+  .cbx{width:16px; height:16px; border-radius:3px; background:var(--acento); color:#fff; display:flex; align-items:center; justify-content:center; font-size:11px; flex:none}
+
+  /* ============ Selector biblioteca gestionar ============ */
+  .selector-wrap{max-width:1440px; margin:0 auto; background:#171717; border:1px solid var(--borde-control); border-radius:10px; padding:30px 20px 34px; display:flex; justify-content:center}
+  .modal{width:min(920px,100%); background:var(--panel); border:1px solid var(--borde-hover); border-radius:8px; box-shadow:0 24px 70px rgba(0,0,0,.6); overflow:hidden}
+  .modal-head{display:flex; align-items:center; gap:10px; padding:14px 16px 10px}
+  .modal-head h2{font-size:15px}
+  .modal-head .sub{color:var(--texto3); font-size:11.5px}
+  .modal-head .spacer{flex:1}
+  .lib-tabs{display:flex; gap:4px; padding:0 16px}
+  .lib-tab{height:30px; padding:0 12px; border-radius:var(--r-control); color:var(--texto2); font-size:12.5px}
+  .lib-tab:hover{background:var(--control); color:var(--texto)}
+  .lib-tab.on{background:var(--sel); color:var(--texto); font-weight:600}
+  .search-row{padding:12px 16px 2px}
+  .lib-section{padding:14px 16px 2px}
+  .lib-section h3{font-size:11px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:var(--texto2); margin-bottom:10px}
+  .lib-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:10px}
+  .lib-card{position:relative; border:1px solid var(--borde); border-radius:var(--r-sup); overflow:visible; background:var(--fondo); text-align:left; padding:0; width:100%}
+  .lib-card:hover{border-color:var(--borde-hover)}
+  .lib-card.sel{border:2px solid var(--acento)}
+  .lib-card .p-preview{height:52px; border-radius:6px 6px 0 0}
+  .lib-card .meta{display:block; padding:8px 10px 9px}
+  .lib-card .nm{font-size:12.5px; font-weight:600; display:flex; align-items:center; gap:7px}
+  .lib-card .dt{display:block; font-size:11px; color:var(--texto3); margin-top:3px; font-family:var(--mono)}
+  .lib-card .kind{display:block; font-size:10.5px; color:var(--texto2); margin-top:5px}
+  .lib-card .card-kebab{position:absolute; top:6px; right:6px; width:26px; height:26px; border-radius:var(--r-control);
+    background:rgba(20,20,20,.75); color:var(--texto); font-weight:700; letter-spacing:1px; font-size:12px; line-height:1}
+  .mini-menu{position:absolute; z-index:36; top:34px; right:6px; width:196px; background:var(--elevado); border:1px solid var(--borde-hover);
+    border-radius:var(--r-sup); box-shadow:0 16px 44px rgba(0,0,0,.55); padding:6px}
+  .mini-menu button{display:flex; width:100%; height:30px; align-items:center; padding:0 8px; border-radius:var(--r-control); font-size:12.5px; text-align:left}
+  .mini-menu button:hover{background:var(--primario)}
+  .mini-menu button.dng:hover{background:var(--peligro)}
+  .lib-row{display:flex; align-items:center; gap:10px; padding:9px 10px; border:1px solid var(--borde); border-radius:var(--r-sup); background:var(--fondo); margin-bottom:8px}
+  .lib-row .mini-prev{width:110px; height:34px; flex:none; background:var(--preview-bg); border:1px solid var(--borde); border-radius:var(--r-control); display:flex; align-items:center; justify-content:center; overflow:hidden}
+  .lib-row .nm{font-weight:600; font-size:12.5px}
+  .lib-row .dt{font-size:11px; color:var(--texto3); font-family:var(--mono); margin-top:2px}
+  .rename-input{height:30px; background:var(--control); border:2px solid var(--acento); border-radius:var(--r-control); color:var(--texto);
+    padding:0 9px; font-family:var(--sans); font-size:12.5px; width:170px; outline:none}
+  .modal-foot{display:flex; gap:8px; align-items:center; padding:14px 16px 16px; border-top:1px solid var(--borde); margin-top:14px}
+  .modal-foot .spacer{flex:1}
+  .foot-note{font-size:11px; color:var(--texto3)}
+  .foot-note kbd{font-family:var(--mono); background:var(--control); border:1px solid var(--borde-control); border-radius:3px; padding:0 4px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path class="fill" d="M7 4.5v15l13-7.5z"/></symbol>
+  <symbol id="i-prev-frame" viewBox="0 0 24 24"><path class="fill" d="M6 5h2.4v14H6zM19 5v14L9.5 12z"/></symbol>
+  <symbol id="i-next-frame" viewBox="0 0 24 24"><path class="fill" d="M15.6 5H18v14h-2.4zM5 5v14l9.5-7z"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></symbol>
+  <symbol id="i-magnet" viewBox="0 0 24 24"><path d="M6 3v8a6 6 0 0 0 12 0V3"/><path d="M6 3h4v5H6zM14 3h4v5h-4z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
+
+<p class="page-title">OpenDialogue — mockup v2: la superficie sigue la frecuencia de uso</p>
+<p class="page-note">Lo de cientos de veces (<b>asignar hablante, editar, ajustar timing</b>) va visible con tecla. Lo de una vez (<b>estilos, biblioteca, vista del timeline, empezar proyecto</b>) baja un nivel. Sin fusionar Speakers y Presets.</p>
+
+<!-- ================= MARCO 0 · EMPEZAR PROYECTO ================= -->
+<p class="frame-label">0 · EMPEZAR PROYECTO — 1 VEZ POR VÍDEO</p>
+<div class="dialog-wrap">
+  <div class="dialog" role="img" aria-label="Mockup del diálogo de nuevo proyecto con set de speakers">
+    <h2>Nuevo proyecto</h2>
+    <div class="file-row">
+      <div class="file-path">C:\Videos\2026-12-10 21-55-37.mp4</div>
+      <button class="btn ghost">Elegir vídeo…</button>
+    </div>
+    <div class="sect-label" style="margin-bottom:9px">Empezar con</div>
+    <div class="radio-card">
+      <span class="rad"></span>
+      <div><div class="rc-title">Proyecto en blanco</div><div class="rc-sub">Sin speakers. Los creas al asignar la primera línea.</div></div>
+    </div>
+    <div class="radio-card on">
+      <span class="rad"></span>
+      <div>
+        <div class="rc-title">Set de la biblioteca</div>
+        <div class="rc-sub">«Voces del canal» <span class="mono">· rev 2 · 5 speakers con su estilo copiado</span></div>
+        <div class="spk-chips">
+          <span class="spk-chip"><span class="dot" style="background:#ff6b4a;width:8px;height:8px"></span><span class="keycap">1</span> Hablante 1</span>
+          <span class="spk-chip"><span class="dot" style="background:#ffb020;width:8px;height:8px"></span><span class="keycap">2</span> Shadow</span>
+          <span class="spk-chip"><span class="dot" style="background:#d7e021;width:8px;height:8px"></span><span class="keycap">3</span> L</span>
+          <span class="spk-chip"><span class="dot" style="background:#57d977;width:8px;height:8px"></span><span class="keycap">4</span> Gasben</span>
+          <span class="spk-chip"><span class="dot" style="background:#19d3c5;width:8px;height:8px"></span><span class="keycap">5</span> Nachos</span>
+        </div>
+      </div>
+    </div>
+    <div class="radio-card">
+      <span class="rad"></span>
+      <div style="flex:1">
+        <div class="rc-title">Speakers sueltos</div>
+        <div class="rc-sub">Elige plantillas de hablante de la biblioteca:</div>
+        <div class="checkrow"><span class="cbx">✓</span> <span class="dot" style="background:#ffb020;width:8px;height:8px"></span> Shadow <span style="color:var(--texto3)">· estilo «Neón»</span></div>
+        <div class="checkrow"><span class="cbx">✓</span> <span class="dot" style="background:#57d977;width:8px;height:8px"></span> Gasben <span style="color:var(--texto3)">· estilo «Gasben»</span></div>
+        <div class="checkrow"><span class="cbx" style="background:transparent;border:1px solid var(--borde-hover)"></span> <span class="dot" style="background:#9db8ff;width:8px;height:8px"></span> Notas <span style="color:var(--texto3)">· estilo «Notas»</span></div>
+      </div>
+    </div>
+    <div class="d-foot"><button class="btn ghost">Cancelar</button><button class="btn primary">Crear proyecto</button></div>
+  </div>
+</div>
+<p class="frame-note"><b>El set con estilos se elige aquí, una sola vez</b> — antes estaba escondido tras una pestaña del selector. Todo entra como copia: ids nuevos, teclas 1–5 ya asignadas.</p>
+
+<!-- ================= MARCO 1 · EDITOR / SUBTITLES ================= -->
+<p class="frame-label">1 · EDITOR — ASIGNAR Y VERIFICAR (LO FRECUENTE)</p>
+<div class="app">
+  <div class="titlebar">
+    <div class="brand"><span class="logo">OD</span> OpenDialogue</div>
+    <nav class="menus"><button>File</button><button>Import</button><button>Edit</button><button>Export</button><button>Help</button></nav>
+    <div class="doc-title"><span class="dot"></span> 2026-12-10 21-55-37.mp4 · Sin guardar</div>
+    <div class="win-btns">
+      <button class="win-btn" title="Minimizar"><svg><use href="#i-min"/></svg></button>
+      <button class="win-btn" title="Maximizar"><svg><use href="#i-max"/></svg></button>
+      <button class="win-btn close" title="Cerrar"><svg><use href="#i-x"/></svg></button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="center">
+      <div class="video">
+        <div class="scene"></div>
+        <span class="mock-tag">Preview libass · mismo pipeline que el export</span>
+        <div class="sub-preview">
+          <span class="line">Vamos hasta aprender<br>cómo no chocar una.</span>
+          <span class="speaker-tag">SHADOW · TECLA 2</span>
+        </div>
+        <span class="hint">Clic en el vídeo: reproducir/pausar · Inicio/Fin: ir al principio/final</span>
+      </div>
+
+      <div class="transport">
+        <button class="icon-btn" title="Retroceder un cuadro (0,04 s) · ,"><svg><use href="#i-prev-frame"/></svg></button>
+        <button class="play" title="Reproducir/Pausar · Espacio"><svg style="width:18px;height:18px;fill:currentColor"><use href="#i-play"/></svg></button>
+        <button class="icon-btn" title="Avanzar un cuadro (0,04 s) · ."><svg><use href="#i-next-frame"/></svg></button>
+        <span class="timecode" title="Inicio/Fin mueven el playhead al principio/final">00:51.05<span class="dur">/ 20:47.23</span></span>
+        <button class="speaker-chip" title="Hablante de la línea activa · teclas 1–5 reasignan"><span class="dot" style="background:#ffb020"></span>Shadow <svg class="chev" style="width:10px;height:10px"><use href="#i-chev"/></svg></button>
+        <div class="inline-edit" title="Enter confirma · Esc revierte · ↑↓ cambia de línea · Shift+Enter añade">Vamos hasta aprender</div>
+        <span class="cps" title="Caracteres por segundo de la línea activa">14,2 CPS</span>
+        <button class="icon-btn" title="Volumen (1 pista de audio: sin selector)"><svg><use href="#i-vol"/></svg></button>
+        <span class="single-track" title="El selector de pista solo aparece con más de una pista">1 pista</span>
+      </div>
+
+      <div class="verify-bar">
+        <span class="vb-label">Verificar</span>
+        <button class="vchip warn" title="Filtrar líneas sin hablante"><b>3</b> sin hablante</button>
+        <button class="vchip warn" title="Filtrar líneas vacías"><b>2</b> vacías</button>
+        <button class="vchip warn" title="Filtrar líneas solapadas"><b>1</b> solape</button>
+        <button class="vchip warn" title="Filtrar líneas con CPS > 17"><b>4</b> CPS alto</button>
+        <span class="spacer"></span>
+        <button class="btn primary" style="height:28px">Preparar exportación…</button>
+      </div>
+
+      <div class="timeline">
+        <div class="tl-toolbar">
+          <span class="tl-name">TIMELINE</span>
+          <button class="icon-btn active" title="Ajustar a bordes (imán)"><svg><use href="#i-magnet"/></svg></button>
+          <button class="icon-btn active" title="Seguir el playhead"><svg><use href="#i-target"/></svg></button>
+          <button class="vista-btn" title="Ajustes de vista del timeline">Vista <svg class="chev" style="width:10px;height:10px"><use href="#i-chev"/></svg></button>
+          <span class="vsep"></span>
+          <span class="tl-hint"><kbd>Ctrl</kbd>+rueda zoom · <kbd>Shift</kbd>+rueda desplazamiento · clic derecho en un clip: dividir/unir/eliminar</span>
+          <span class="spacer"></span>
+          <span class="tl-hint" style="font-family:var(--mono)">0,42 s/px</span>
+        </div>
+        <div class="vista-menu" aria-hidden="true">
+          <div class="vm-title">Altura de pistas</div>
+          <button class="vm-item"><span class="radio"></span>Pequeña<span class="state">S</span></button>
+          <button class="vm-item"><span class="radio">●</span>Mediana<span class="state">M</span></button>
+          <button class="vm-item"><span class="radio"></span>Grande<span class="state">L</span></button>
+          <div class="vm-sep"></div>
+          <button class="vm-item"><span class="radio">✓</span>Ocultar pistas vacías<span class="state">on</span></button>
+        </div>
+        <div class="tl-body" id="tl-body">
+          <div class="ruler" id="ruler"></div>
+          <div class="track audio"><div class="gutter"><span class="dot" style="background:#8a97a5"></span>Audio</div><div class="lane"><div class="wave" id="wave"></div></div></div>
+          <div class="track"><div class="gutter"><span class="dot" style="background:#ff6b4a"></span>Hablante 1</div><div class="lane" data-clips="h1"></div></div>
+          <div class="track"><div class="gutter"><span class="dot" style="background:#ffb020"></span>Shadow</div><div class="lane" data-clips="shadow"></div></div>
+          <div class="track"><div class="gutter"><span class="dot" style="background:#d7e021"></span>L</div><div class="lane" data-clips="l"></div></div>
+          <div class="playhead" id="playhead"></div>
+          <div class="ctx-menu" id="ctx-menu" aria-hidden="true">
+            <button>Dividir en el playhead <span class="sc">S</span></button>
+            <button>Unir con la anterior <span class="sc">M</span></button>
+            <button>Eliminar <span class="sc">Supr</span></button>
+            <div class="cm-sep"></div>
+            <div class="cm-head">Asignar hablante · tecla</div>
+            <div class="ctx-assign">
+              <button title="1 · Hablante 1"><span class="keycap">1</span><span class="dot" style="background:#ff6b4a"></span></button>
+              <button title="2 · Shadow (actual)"><span class="keycap">2</span><span class="dot" style="background:#ffb020"></span></button>
+              <button title="3 · L"><span class="keycap">3</span><span class="dot" style="background:#d7e021"></span></button>
+              <button title="4 · Gasben"><span class="keycap">4</span><span class="dot" style="background:#57d977"></span></button>
+              <button title="5 · Nachos"><span class="keycap">5</span><span class="dot" style="background:#19d3c5"></span></button>
+            </div>
+          </div>
+        </div>
+        <div class="minimap" title="Única navegación por zoom: minimapa + Ctrl+rueda"><div class="win"></div></div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="tabs">
+        <button class="tab on">Subtitles <span class="count">506</span></button>
+        <button class="tab">Speakers <span class="count">5</span></button>
+        <button class="tab">Presets <span class="count warn" title="3 líneas con avisos">3</span></button>
+      </div>
+      <div class="panel-body">
+        <label class="search"><svg style="width:15px;height:15px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round"><use href="#i-search"/></svg><input type="text" placeholder="Buscar texto o hablante…"></label>
+        <div class="filter-chips">
+          <button class="fchip on">Todos <b>506</b></button>
+          <button class="fchip warn">Sin asignar <b>3</b></button>
+          <button class="fchip warn">Con avisos <b>7</b></button>
+        </div>
+        <div class="assign-box">
+          <div class="ab-head"><b>3 líneas seleccionadas</b><span>· 2 ya tienen hablante</span><span class="keys">asignar: <kbd>1</kbd>–<kbd>5</kbd></span></div>
+          <div class="assign-chips">
+            <button class="achip"><span class="keycap">1</span><span class="dot" style="background:#ff6b4a;width:8px;height:8px"></span>Hablante 1</button>
+            <button class="achip"><span class="keycap">2</span><span class="dot" style="background:#ffb020;width:8px;height:8px"></span>Shadow</button>
+            <button class="achip"><span class="keycap">3</span><span class="dot" style="background:#d7e021;width:8px;height:8px"></span>L</button>
+            <button class="achip"><span class="keycap">4</span><span class="dot" style="background:#57d977;width:8px;height:8px"></span>Gasben</button>
+            <button class="achip"><span class="keycap">5</span><span class="dot" style="background:#19d3c5;width:8px;height:8px"></span>Nachos</button>
+          </div>
+        </div>
+        <div class="sub-list">
+          <div class="sub-row sel"><span class="chk on">✓</span><span class="sdot" style="background:#ffb020"></span><div class="txt"><div class="l1">Vamos hasta aprender cómo no chocar una.</div><div class="l2">00:09,97 → 00:11,24 · 1,27 s</div></div></div>
+          <div class="sub-row sel"><span class="chk on">✓</span><span class="sdot" style="background:var(--texto3)"></span><div class="txt"><div class="l1">especial de Navidad.</div><div class="l2">00:13,95 → 00:14,94 · 0,99 s</div></div><span class="flag nospk">SIN HABLANTE</span></div>
+          <div class="sub-row sel"><span class="chk on">✓</span><span class="sdot" style="background:#ff6b4a"></span><div class="txt"><div class="l1">Grabando, grabando, grabando.</div><div class="l2">00:00,68 → 00:03,23 · 2,55 s</div></div><span class="flag overlap">SOLAPE</span></div>
+          <div class="sub-row"><span class="chk off"></span><span class="sdot" style="background:#d7e021"></span><div class="txt"><div class="l1">navidades otra vez en Roblox</div><div class="l2">00:05,65 → 00:07,09 · 1,44 s</div></div></div>
+          <div class="sub-row"><span class="chk off"></span><span class="sdot" style="background:#57d977"></span><div class="txt"><div class="l1" style="color:var(--texto3)"><i>— línea vacía —</i></div><div class="l2">00:20,24 → 00:21,41 · 1,17 s</div></div><span class="flag empty">VACÍA</span></div>
+          <div class="sub-row"><span class="chk off"></span><span class="sdot" style="background:#ff6b4a"></span><div class="txt"><div class="l1">Por favor, no vuelvan a trolear, por favor</div><div class="l2">00:22,87 → 00:24,94 · 2,07 s · 24 CPS</div></div><span class="flag overlap">CPS 24</span></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="export-pop" role="img" aria-label="Resumen previo a exportar">
+    <h3>Exportar — resumen</h3>
+    <div class="ep-sub">506 líneas · 5 hablantes · ASS con estilos del proyecto</div>
+    <div class="ep-row"><span class="st warn">⚠</span> Sin hablante <span class="cnt">3</span><button>ver</button></div>
+    <div class="ep-row"><span class="st warn">⚠</span> Líneas vacías <span class="cnt">2</span><button>ver</button></div>
+    <div class="ep-row"><span class="st warn">⚠</span> Solapes entre hablantes <span class="cnt">1</span><button>ver</button></div>
+    <div class="ep-row"><span class="st ok">✓</span> CPS ≤ 17 en el resto <span class="cnt">499</span></div>
+    <div class="ep-btns">
+      <button class="btn ghost grow">Cancelar</button>
+      <button class="btn default grow">Exportar SRT</button>
+      <button class="btn primary grow">Exportar ASS</button>
+    </div>
+    <p class="ep-note">Las líneas sin hablante salen con el estilo por defecto; nada se exporta sin pasar por este resumen.</p>
+  </div>
+</div>
+<p class="frame-note"><b>Asignar es ahora superficie propia:</b> barra «Asignar a» con teclas 1–5 para la multiselección, filtros Sin asignar/Con avisos y el mismo gesto en el clic derecho del clip. <b>Verificar:</b> barra de avisos (sin hablante, vacías, solapes, CPS) que filtra la lista, y resumen previo a exportar. <b>Transporte reducido:</b> fuera Inicio/Fin (teclas) y el selector de audio con 1 sola pista; frame-step se queda. <b>Timeline:</b> fuera «Encajar todo» y el slider — queda minimapa + Ctrl+rueda; S/M/L y «Ocultar vacías» viven en el menú <b>Vista</b>; dividir/unir/eliminar salieron de la toolbar al menú contextual. Presets deja de destacar: el contador de su pestaña muestra solo los avisos.</p>
+
+<!-- ================= MARCO 2 · PRESETS COMPACTO ================= -->
+<p class="frame-label">2 · PRESETS — CASI NUNCA, Y SIN PESO DE MÁS</p>
+<div class="app">
+  <div class="titlebar">
+    <div class="brand"><span class="logo">OD</span> OpenDialogue</div>
+    <nav class="menus"><button>File</button><button>Import</button><button>Edit</button><button>Export</button><button>Help</button></nav>
+    <div class="doc-title"><span class="dot"></span> 2026-12-10 21-55-37.mp4 · Sin guardar</div>
+    <div class="win-btns">
+      <button class="win-btn" title="Minimizar"><svg><use href="#i-min"/></svg></button>
+      <button class="win-btn" title="Maximizar"><svg><use href="#i-max"/></svg></button>
+      <button class="win-btn close" title="Cerrar"><svg><use href="#i-x"/></svg></button>
+    </div>
+  </div>
+  <div class="workspace">
+    <div class="center">
+      <div class="video" style="min-height:430px">
+        <div class="scene"></div>
+        <div class="sub-preview">
+          <span class="line">Vamos hasta aprender<br>cómo no chocar una.</span>
+          <span class="speaker-tag">SHADOW · PRESET «NEÓN»</span>
+        </div>
+      </div>
+    </div>
+    <aside class="panel">
+      <div class="tabs">
+        <button class="tab">Subtitles <span class="count">506</span></button>
+        <button class="tab">Speakers <span class="count">5</span></button>
+        <button class="tab on">Presets</button>
+      </div>
+      <div class="panel-body">
+        <div class="field-row">
+          <button class="btn default grow">+ Nuevo preset</button>
+          <button class="btn ghost grow" title="Copiar una plantilla de la biblioteca a este proyecto">Desde biblioteca…</button>
+        </div>
+
+        <div class="preset-card open">
+          <div class="p-preview"><span class="sample sample-neon">Preview</span></div>
+          <div class="p-head">
+            <span class="p-name">Neón</span><span class="dot" style="background:#ffb020"></span>
+            <span class="spacer"></span>
+            <button class="icon-btn" title="Más acciones" style="font-weight:700;letter-spacing:1px">···</button>
+          </div>
+          <div class="card-menu" aria-hidden="true">
+            <button>Guardar en biblioteca</button>
+            <button>Duplicar</button>
+            <button>Renombrar</button>
+            <div class="cm-sep"></div>
+            <button class="dng">Eliminar preset</button>
+          </div>
+          <div class="p-editor">
+            <div class="field-row">
+              <button class="assign-select grow" title="Qué speaker usa este preset en este proyecto"><span class="lbl">SPEAKER</span> Shadow <svg class="chev" style="width:10px;height:10px"><use href="#i-chev"/></svg></button>
+            </div>
+            <div>
+              <div class="sect-label">Fuente</div>
+              <div class="field-row" style="margin-top:6px">
+                <div class="select">Playball <svg style="width:10px;height:10px;stroke:var(--texto2);stroke-width:2;fill:none;stroke-linecap:round"><use href="#i-chev"/></svg></div>
+              </div>
+              <div class="field-row" style="margin-top:8px">
+                <div class="num" style="flex:1">48 <span class="unit">px</span></div>
+                <button class="tog on" title="Negrita">B</button>
+                <button class="tog" title="Cursiva">I</button>
+              </div>
+            </div>
+            <div>
+              <div class="sect-label">Color</div>
+              <div class="swatch-row" style="margin-top:6px">
+                <button class="swatch" style="background:#d004d2" title="Elegir color"></button>
+                <div class="hex">#d004d2</div>
+              </div>
+            </div>
+            <div class="origin-box" title="Este preset es una copia local de una plantilla de la biblioteca">
+              <p class="o-text">Origen: plantilla <b>«Neón»</b> <span class="dim">rev 2 · la biblioteca tiene rev 3</span></p>
+              <div class="o-btns">
+                <button class="o-btn">Actualizar desde biblioteca</button>
+                <button class="o-btn">Sobrescribir plantilla…</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="preset-card">
+          <div class="p-preview"><span class="sample sample-notes">Preview</span></div>
+          <div class="p-head">
+            <span class="p-name">Notas</span><span class="dot" style="background:#9db8ff"></span>
+            <span class="badge-unassigned">Sin asignar</span><span class="spacer"></span>
+            <button class="assign-select unassigned" title="Asignar este preset a un speaker">— ninguno — <svg class="chev" style="width:10px;height:10px"><use href="#i-chev"/></svg></button>
+          </div>
+        </div>
+        <p style="font-size:11px;color:var(--texto3);line-height:1.5">El estilo va <b style="color:var(--texto2)">por speaker</b>: se asigna aquí o con el combo de Speakers. No hay overrides por línea ni botón «Aplicar a N líneas».</p>
+      </div>
+    </aside>
+  </div>
+  <div class="scrim"></div>
+  <div class="confirm-modal" role="img" aria-label="Confirmación de sobrescritura de plantilla">
+    <h3>¿Sobrescribir la plantilla «Neón»?</h3>
+    <p>La <b>rev 3</b> de la biblioteca se reemplazará por la copia de este proyecto. Los proyectos que ya la aplicaron <b>no cambian</b> (tienen su copia): solo afecta a aplicaciones futuras.</p>
+    <p class="undo-note"><svg style="width:14px;height:14px;stroke:var(--acento);stroke-width:2;fill:none;stroke-linecap:round"><use href="#i-check"/></svg> Podrás deshacerlo durante 10 s desde el aviso.</p>
+    <div class="cm-btns"><button class="btn ghost">Cancelar</button><button class="btn danger">Sobrescribir rev 3</button></div>
+  </div>
+  <div class="toast" role="img" aria-label="Aviso con deshacer">
+    <span class="ok">✓</span><span>«Neón» guardada en la biblioteca</span><button>Deshacer</button>
+  </div>
+</div>
+<p class="frame-note"><b>Asignar desde Presets:</b> cada tarjeta lleva su selector de speaker («Shadow» o «— ninguno —»), y lo sin asignar se distingue con badge discontinuo. <b>Acciones por tarjeta reducidas a lo visible:</b> Duplicar/Renombrar/Eliminar viven en el menú <b>···</b>; Actualizar/Sobrescribir solo aparecen con origen divergente. <b>Sobrescribir</b> pide confirmación con su alcance explicado y deja <b>Deshacer</b> en el toast. El botón «Aplicar a N líneas» desaparece: el modelo es por speaker.</p>
+
+<!-- ================= MARCO 3 · BIBLIOTECA GESTIONABLE ================= -->
+<p class="frame-label">3 · BIBLIOTECA — APLICAR Y GESTIONAR</p>
+<div class="selector-wrap">
+  <div class="modal" role="img" aria-label="Mockup del selector y gestión de biblioteca">
+    <div class="modal-head">
+      <div><h2>Desde biblioteca</h2><div class="sub">Aplicar copia al proyecto · gestionar con «···» en cada tarjeta</div></div>
+      <span class="spacer"></span>
+      <button class="icon-btn" title="Cerrar"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="lib-tabs">
+      <button class="lib-tab on">Estilos</button>
+      <button class="lib-tab">Hablantes</button>
+      <button class="lib-tab">Sets de hablantes</button>
+    </div>
+    <div class="search-row">
+      <label class="search"><svg style="width:15px;height:15px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round"><use href="#i-search"/></svg><input type="text" placeholder="Buscar por nombre, hablante o fuente…"></label>
+    </div>
+    <div class="lib-section">
+      <h3>Recientes</h3>
+      <div class="lib-grid">
+        <div class="lib-card sel">
+          <span class="p-preview"><span class="sample sample-neon" style="font-size:19px">Preview</span></span>
+          <button class="card-kebab" title="Gestionar plantilla">···</button>
+          <span class="mini-menu" aria-hidden="true">
+            <button>Renombrar</button>
+            <button class="dng">Eliminar plantilla</button>
+          </span>
+          <span class="meta"><span class="nm"><i class="dot" style="background:#ffb020;width:9px;height:9px"></i>Neón</span><span class="dt">rev 3 · usado hace 2 d</span><span class="kind">Playball · 48 px · #d004d2</span></span>
+        </div>
+        <div class="lib-card">
+          <span class="p-preview"><span class="sample sample-cine" style="font-size:19px">Preview</span></span>
+          <button class="card-kebab" title="Gestionar plantilla">···</button>
+          <span class="meta"><span class="nm"><i class="dot" style="background:#ffe9a8;width:9px;height:9px"></i>Cine</span><span class="dt">rev 1 · usado hace 5 d</span><span class="kind">Georgia · 72 px · #ffe9a8</span></span>
+        </div>
+        <div class="lib-card">
+          <span class="p-preview"><span class="sample sample-nach">PREVIEW</span></span>
+          <button class="card-kebab" title="Gestionar plantilla">···</button>
+          <span class="meta"><span class="nm"><i class="dot" style="background:#19d3c5;width:9px;height:9px"></i>Nachos</span><span class="dt">rev 2 · usado hace 1 sem</span><span class="kind">JetBrains Mono · 40 px</span></span>
+        </div>
+      </div>
+    </div>
+    <div class="lib-section">
+      <h3>Todos los estilos</h3>
+      <div class="lib-row">
+        <span class="mini-prev"><span class="sample sample-default" style="font-size:13px;font-weight:600">Preview</span></span>
+        <input class="rename-input" value="Default" aria-label="Renombrar plantilla">
+        <button class="icon-btn active" title="Confirmar renombre"><svg><use href="#i-check"/></svg></button>
+        <button class="icon-btn" title="Cancelar renombre"><svg><use href="#i-x"/></svg></button>
+        <span style="font-size:11px;color:var(--texto3)">renombrando la plantilla (los proyectos con copia no cambian)</span>
+      </div>
+      <div class="lib-row">
+        <span class="mini-prev"><span class="sample sample-notes">Preview</span></span>
+        <div><div class="nm">Notas</div><div class="dt">rev 4 · JetBrains Mono 32 · #9db8ff</div></div>
+        <span style="flex:1"></span><span style="font-size:11px;color:var(--texto3)">Actualizado hace 3 sem</span>
+        <button class="icon-btn" title="Gestionar plantilla" style="font-weight:700;letter-spacing:1px">···</button>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="foot-note">Importar/Exportar biblioteca: <kbd>Archivo ▸ Biblioteca</kbd> · biblioteca.json v1</span>
+      <span class="spacer"></span>
+      <button class="btn ghost">Cancelar</button>
+      <button class="btn primary">Aplicar plantilla</button>
+    </div>
+  </div>
+</div>
+<p class="frame-note"><b>La biblioteca se gestiona donde se usa:</b> cada tarjeta/fila lleva su <b>···</b> con Renombrar (edición inline, con confirmación) y Eliminar plantilla — eliminar solo borra de la biblioteca, nunca toca las copias ya aplicadas en proyectos. Importar/Exportar salen del pie del selector a <b>Archivo ▸ Biblioteca</b>.</p>
+
+<script>
+  (function () {
+    var wave = document.getElementById('wave'); if (!wave) return;
+    var seed = 7;
+    function rnd(){ seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    for (var i = 0; i < 160; i++) {
+      var b = document.createElement('i');
+      var h = rnd() < 0.18 ? 2 + rnd() * 3 : 5 + Math.abs(Math.sin(i / 9)) * 20 * (0.35 + rnd() * 0.65);
+      b.style.height = Math.min(30, h) + 'px'; wave.appendChild(b);
+    }
+    var ruler = document.getElementById('ruler');
+    for (var m = 0; m <= 20; m += 2) {
+      var s = document.createElement('span');
+      s.style.left = (m / 20 * 100) + '%';
+      if (m === 20) s.style.transform = 'translateX(-92%)'; else if (m > 0) s.style.transform = 'translateX(-50%)';
+      s.textContent = m + ':00'; ruler.appendChild(s);
+    }
+    var sets = {
+      h1:    [[2,1.2],[6,2],[14,1],[22,2.4],[33,1.2],[47,1],[58,3],[71,1.4],[83,2],[92,1.2]],
+      shadow:[[2,1.6],[8,1],[15,1.8],[24,1.1],[31,2.2],[40,1.4],[52,2.6],[63,1.2],[74,3],[86,1.6],[95,1.1]],
+      l:     [[4,1],[12,1.4],[19,1],[28,1.8],[38,1.2],[49,2],[60,1.3],[70,1],[80,2],[90,1.4]]
+    };
+    var colors = { h1:'#ff6b4a', shadow:'#ffb020', l:'#d7e021' };
+    document.querySelectorAll('[data-clips]').forEach(function (lane) {
+      var key = lane.getAttribute('data-clips');
+      var selIdx = key === 'shadow' ? 5 : -1;
+      sets[key].forEach(function (c, idx) {
+        var d = document.createElement('div');
+        d.className = 'clip' + (idx === selIdx ? ' sel' : '');
+        d.style.left = c[0] + '%'; d.style.width = c[1] + '%';
+        d.style.background = colors[key] + '59';
+        d.style.borderColor = idx === selIdx ? '#3b8eff' : colors[key];
+        lane.appendChild(d);
+      });
+    });
+    var body = document.getElementById('tl-body'), ph = document.getElementById('playhead'),
+        ctx = document.getElementById('ctx-menu');
+    function place() {
+      var w = body.clientWidth, gutter = 128 + 10, laneW = w - gutter;
+      ph.style.left = (gutter + laneW * 0.052) + 'px';
+      var clipX = gutter + laneW * 0.40, clipY = 18 + 40 + 34 + 6; // ruler + audio + pista 1
+      ctx.style.left = Math.min(clipX + 6, w - 252) + 'px';
+      ctx.style.top = '30px';
+    }
+    place(); window.addEventListener('resize', place);
+  })();
+</script>
+</body>
+</html>

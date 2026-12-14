@@ -1,0 +1,1502 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDialogue — Prototipo interactivo R1</title>
+<style>
+  /* Tokens -> tema.rs. 4 tamaños de texto: 11 / 12 / 14 / 20. Radios: 4 y 6. Espaciados múltiplos de 4. */
+  :root{
+    --fondo:#1a1a1a; --riel:#1f1f1f; --panel:#232323; --control:#2c2c2c; --elevado:#333333;
+    --borde:#2e2e2e; --borde-control:#3a3a3a; --borde-hover:#4a4a4a;
+    --texto:#e6e6e6; --texto2:#a0a0a0; --texto3:#969696; --texto-disabled:#969696;
+    --acento:#3b8eff; --primario:#2766db; --primario-hover:#2b6bdd;
+    --peligro:#c42b1c; --error:#ff6b5b; --sel:#2c3a52; --preview-bg:#141414; --video-bg:#0f0f0f;
+    --wave:#46586a; --ambar-txt:#ffc14d; --ok:#57d977;
+    --sans:"Inter","Segoe UI",system-ui,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+    --track-h:36px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  body{background:#101010; color:var(--texto); font-family:var(--sans); font-size:12px; padding:16px}
+  ::selection{background:var(--sel); color:var(--texto)}
+  .t11{font-size:11px}.t12{font-size:12px}.t14{font-size:14px}.t20{font-size:20px}
+  .mono{font-family:var(--mono)}
+  .dim{color:var(--texto2)} .dim3{color:var(--texto3)}
+  button{font-family:var(--sans); font-size:12px; color:var(--texto); background:none; border:0; cursor:pointer; transition:background-color .12s linear}
+  button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible{outline:2px solid var(--acento); outline-offset:1px}
+  input,select{font-family:var(--sans); font-size:12px; color:var(--texto)}
+  .icon-btn{width:28px; height:28px; display:inline-flex; align-items:center; justify-content:center; border-radius:4px; color:var(--texto2); flex:none}
+  .icon-btn:hover{background:var(--control)}
+  .icon-btn.active{background:var(--sel); color:var(--texto)}
+  .icon-btn:disabled{color:var(--texto-disabled); cursor:default}
+  .icon-btn:disabled:hover{background:none}
+  .icon-btn svg{width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
+  .icon-btn svg .fill{fill:currentColor; stroke:none}
+  .btn{height:32px; border-radius:4px; padding:0 16px; display:inline-flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap}
+  .btn.ghost{background:transparent; color:var(--texto2); border:1px solid var(--borde-control)}
+  .btn.ghost:hover{background:var(--control); color:var(--texto)}
+  .btn.default{background:var(--control)}
+  .btn.default:hover{background:var(--elevado)}
+  .btn.primary{background:var(--primario); color:#fff}
+  .btn.primary:hover{background:var(--primario-hover)}
+  .btn.danger{background:var(--peligro); color:#fff}
+  .btn:disabled{background:var(--control); color:var(--texto-disabled); cursor:default}
+  .btn:disabled:hover{background:var(--control)}
+  .grow{flex:1}
+  .field{height:28px; background:var(--control); border:1px solid var(--borde-control); border-radius:4px; padding:0 8px}
+  .field:focus{outline:2px solid var(--acento); outline-offset:0}
+  .field.bad{border-color:var(--error)}
+  select.field{padding-right:4px}
+  .dot{width:12px; height:12px; border-radius:4px; flex:none}
+  .keycap{font-family:var(--mono); font-size:11px; background:var(--elevado); border:1px solid var(--borde-hover); border-radius:4px; padding:0 4px; color:var(--texto); flex:none; line-height:20px}
+  .chip{display:inline-flex; align-items:center; gap:8px; height:28px; padding:0 12px; border-radius:4px; background:var(--control); border:1px solid var(--borde-control); font-size:12px}
+  .chip:hover{background:var(--elevado)}
+  .chip.warn{color:var(--ambar-txt); border-color:#6b5518}
+  .menu{position:absolute; z-index:60; min-width:200px; background:var(--elevado); border:1px solid var(--borde-hover); border-radius:6px; padding:4px}
+  .menu button{display:flex; align-items:center; gap:8px; width:100%; height:28px; padding:0 8px; border-radius:4px; text-align:left}
+  .menu button:hover{background:var(--primario); color:#fff}
+  .menu button.dng:hover{background:var(--peligro)}
+  .menu .sc{margin-left:auto; font-family:var(--mono); font-size:11px; color:var(--texto3)}
+  .menu button:hover .sc{color:#dbe9ff}
+  .menu .m-sep{height:1px; background:var(--borde-control); margin:4px}
+  .menu .m-head{font-size:11px; font-weight:600; letter-spacing:.04em; color:var(--texto3); padding:4px 8px; text-transform:uppercase}
+  .menu .m-item-static{display:flex; align-items:center; gap:8px; height:28px; padding:0 8px; color:var(--texto2)}
+  .hidden{display:none !important}
+
+  /* ===== App frame ===== */
+  .app{position:relative; max-width:1440px; margin:0 auto; height:880px; background:var(--fondo); border:1px solid var(--borde-control); border-radius:6px; overflow:hidden}
+  .titlebar{height:40px; display:flex; align-items:center; gap:16px; padding:0 8px 0 12px; border-bottom:1px solid var(--borde)}
+  .brand{display:flex; align-items:center; gap:8px; font-weight:600}
+  .brand .logo{width:24px; height:24px; border-radius:4px; background:var(--panel); border:1px solid var(--borde-control); display:flex; align-items:center; justify-content:center; color:var(--ambar-txt); font-weight:700}
+  .menus{display:flex; gap:4px; color:var(--texto2)}
+  .menus>button{height:28px; padding:0 12px; border-radius:4px}
+  .menus>button:hover,.menus>button.open{background:var(--control); color:var(--texto)}
+  .doc-title{flex:1; text-align:center; color:var(--texto2); display:flex; align-items:center; justify-content:center; gap:8px}
+  .doc-title .sdot{width:8px; height:8px; border-radius:4px; background:var(--ambar-txt)}
+  .win-btns{display:flex; gap:4px}
+  .win-btn{width:40px; height:28px; border-radius:4px; color:var(--texto2); display:flex; align-items:center; justify-content:center}
+  .win-btn:hover{background:var(--control); color:var(--texto)}
+  .win-btn.close:hover{background:var(--peligro); color:#fff}
+  .win-btn svg{width:12px; height:12px; stroke:currentColor; stroke-width:1.5; fill:none; stroke-linecap:round}
+  .workspace{display:flex; height:calc(100% - 40px)}
+  .center{flex:1; display:flex; flex-direction:column; min-width:0}
+
+  .video{flex:1; min-height:200px; background:var(--video-bg); position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden}
+  .video .rect-a{position:absolute; left:16%; top:24%; width:32%; height:36%; background:#232629}
+  .video .rect-b{position:absolute; right:14%; top:16%; width:18%; height:24%; background:#1b1e20; border:1px solid var(--borde-control)}
+  .video .sub-preview{position:relative; z-index:1; text-align:center; padding:0 24px}
+  .video .sub-preview .line{display:inline; font-size:20px; line-height:1.4; padding:4px 8px; text-shadow:1px 1px 0 #000}
+  .video .hint{position:absolute; left:12px; bottom:12px; color:var(--texto3)}
+  .video .proto-tag{position:absolute; right:12px; top:12px; color:var(--texto3); border:1px solid var(--borde-control); border-radius:4px; padding:4px 8px; background:var(--fondo)}
+
+  .transport{min-height:48px; display:flex; align-items:center; gap:4px; padding:8px 12px; border-top:1px solid var(--borde)}
+  .play{width:36px; height:36px; background:var(--control); border-radius:4px; display:flex; align-items:center; justify-content:center; color:var(--texto); flex:none}
+  .play:hover{background:var(--elevado)}
+  .play svg{width:16px; height:16px; fill:currentColor}
+  .timecode{margin:0 8px 0 12px; white-space:nowrap}
+  .speaker-chip{display:flex; align-items:center; gap:8px; height:28px; padding:0 12px; border-radius:4px; white-space:nowrap}
+  .speaker-chip:hover{background:var(--control)}
+  .inline-edit{flex:1; min-width:120px; height:32px; padding:0 12px; margin-left:8px}
+  .time-edit{width:80px; font-family:var(--mono); text-align:center; flex:none}
+  .timecode .dur{color:var(--texto3); margin-left:8px}
+  .cps{white-space:nowrap; padding:0 4px}
+  .cps.bad{color:var(--ambar-txt)}
+
+  .verify-bar{display:flex; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--borde); background:var(--riel)}
+  .verify-bar .vb-label{font-weight:600; letter-spacing:.04em; color:var(--texto2); text-transform:uppercase; margin-right:4px}
+  .vchip{height:28px; padding:0 12px; border-radius:4px; border:1px solid var(--borde-control); color:var(--texto2); background:var(--fondo); display:inline-flex; align-items:center; gap:8px}
+  .vchip:hover{color:var(--texto); border-color:var(--borde-hover)}
+  .vchip.warn{border-color:#6b5518; color:var(--ambar-txt)}
+  .vchip b{font-family:var(--mono); font-weight:600}
+  .verify-bar .spacer{flex:1}
+  .export-pop{position:absolute; right:372px; bottom:252px; width:340px; z-index:55; background:var(--panel); border:1px solid var(--borde-hover); border-radius:6px; padding:16px}
+  .export-pop h3{margin-bottom:4px}
+  .ep-row{display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--borde)}
+  .ep-row .st{width:16px; text-align:center; flex:none}
+  .ep-row .st.ok{color:var(--ok)} .ep-row .st.warn{color:var(--ambar-txt)}
+  .ep-row .cnt{margin-left:auto; color:var(--texto2)}
+  .ep-row button{color:var(--acento); padding:4px}
+  .export-pop .ep-btns{display:flex; gap:8px; margin-top:12px}
+  .export-pop .ep-note{margin-top:8px; line-height:1.5}
+
+  .timeline{border-top:1px solid var(--borde); padding:8px 12px; position:relative}
+  .tl-toolbar{display:flex; align-items:center; gap:4px; min-height:32px}
+  .tl-toolbar .tl-name{font-weight:600; letter-spacing:.04em; margin-right:8px}
+  .vsep{width:1px; height:20px; background:var(--borde-control); margin:0 8px; flex:none}
+  .tl-toolbar .spacer{flex:1}
+  .tl-hint{color:var(--texto3); white-space:nowrap}
+  .tl-hint kbd{font-family:var(--mono); font-size:11px; background:var(--control); border:1px solid var(--borde-control); border-radius:4px; padding:0 4px}
+  .tl-body{position:relative; margin-top:4px}
+  .ruler{position:relative; height:20px; margin-left:128px; border-bottom:1px solid var(--borde); color:var(--texto3)}
+  .ruler span{position:absolute; top:4px; transform:translateX(-50%)}
+  .track{display:flex; align-items:stretch; height:var(--track-h); border-bottom:1px solid var(--borde)}
+  .track.audio{height:40px}
+  .track .gutter{width:128px; flex:none; display:flex; align-items:center; gap:8px; padding:0 12px; color:var(--texto2); border-right:1px solid var(--borde); overflow:hidden; white-space:nowrap}
+  .track .lane{flex:1; position:relative; overflow:hidden}
+  .wave{display:flex; align-items:center; gap:1px; height:100%; padding:0 4px}
+  .wave i{flex:1; background:var(--wave); min-width:1px}
+  .clip{position:absolute; top:8px; height:20px; border-radius:4px; border:1px solid; min-width:4px; cursor:pointer}
+  .clip:hover{border-color:var(--texto)}
+  .clip.sel{border:2px solid var(--acento); z-index:3}
+  .playhead{position:absolute; top:0; bottom:0; width:2px; background:var(--acento); z-index:4; pointer-events:none}
+  .minimap{margin:8px 0 0 128px; height:16px; background:var(--riel); border:1px solid var(--borde); border-radius:4px; position:relative; cursor:pointer}
+  .minimap .tick{position:absolute; top:0; bottom:0; width:2px; background:var(--acento)}
+  .minimap .win{position:absolute; top:0; bottom:0; left:0; width:100%; border:1px solid var(--borde-control); border-radius:4px}
+
+  /* Panel */
+  .panel{width:352px; flex:none; border-left:1px solid var(--borde); display:flex; flex-direction:column; min-height:0}
+  .tabs{display:flex; align-items:flex-end; gap:16px; padding:8px 16px 0; border-bottom:1px solid var(--borde)}
+  .tab{position:relative; display:flex; align-items:center; gap:8px; height:32px; padding:0 4px; color:var(--texto2)}
+  .tab:hover{color:var(--texto)}
+  .tab.on{color:var(--texto); font-weight:600}
+  .tab.on::after{content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--acento)}
+  .tab .count{background:var(--control); color:var(--texto2); border-radius:4px; font-size:11px; padding:0 8px; line-height:20px}
+  .tab .count.warn{background:#4a3a10; color:var(--ambar-txt)}
+  .panel-body{flex:1; overflow:hidden; padding:12px; display:flex; flex-direction:column; gap:12px; min-height:0}
+  .search{height:32px; background:var(--control); border:1px solid var(--borde-control); border-radius:4px; display:flex; align-items:center; gap:8px; padding:0 12px; color:var(--texto3); flex:none}
+  .search svg{width:16px; height:16px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; flex:none}
+  .search input{flex:1; min-width:0; background:none; border:0; outline:none; color:var(--texto); font-size:12px}
+  .filter-chips{display:flex; gap:8px; flex-wrap:wrap; flex:none}
+  .fchip{height:28px; padding:0 12px; border-radius:4px; border:1px solid var(--borde-control); color:var(--texto2); display:inline-flex; align-items:center; gap:8px}
+  .fchip:hover{color:var(--texto); border-color:var(--borde-hover)}
+  .fchip.on{background:var(--sel); color:var(--texto); border-color:var(--sel)}
+  .fchip.warn{border-color:#6b5518; color:var(--ambar-txt)}
+  .assign-box{border:1px solid var(--borde-control); border-radius:6px; padding:12px; background:var(--panel); flex:none}
+  .assign-box .ab-head{display:flex; align-items:baseline; gap:8px; margin-bottom:8px; flex-wrap:wrap}
+  .assign-box .ab-head .keys{margin-left:auto; color:var(--texto3)}
+  .assign-box .ab-head .keys kbd{font-family:var(--mono); font-size:11px; background:var(--control); border:1px solid var(--borde-control); border-radius:4px; padding:0 4px}
+  .assign-chips{display:flex; flex-wrap:wrap; gap:8px}
+  .achip{display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 12px; border-radius:4px; background:var(--control); border:1px solid var(--borde-control)}
+  .achip:hover{background:var(--elevado); border-color:var(--borde-hover)}
+  .achip .dot{width:12px; height:12px}
+  .sub-list{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding-right:4px; scrollbar-width:thin; scrollbar-color:var(--elevado) transparent}
+  .sub-row{display:flex; gap:8px; padding:8px; border-radius:4px; align-items:flex-start; cursor:pointer; flex:none}
+  .sub-row:hover{background:#262626}
+  .sub-row.sel{background:var(--sel)}
+  .sub-row .sdot{width:12px; height:12px; border-radius:4px; margin-top:4px; flex:none}
+  .sub-row .txt{flex:1; min-width:0}
+  .sub-row .txt .l1{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .sub-row .txt .l2{margin-top:4px; color:#c3d4ee}
+  .sub-row:not(.sel) .txt .l2{color:var(--texto3)}
+  .flag{font-size:11px; font-weight:600; border-radius:4px; padding:0 8px; line-height:20px; flex:none}
+  .flag.empty{background:#4a1f1f; color:#ff9a8a}
+  .flag.warn{background:#4a3a10; color:var(--ambar-txt)}
+  .flag.nospk{background:var(--elevado); color:#c3d4ee}
+  .sub-row .chk{width:16px; height:16px; border-radius:4px; flex:none; margin-top:2px; display:flex; align-items:center; justify-content:center; font-size:11px; color:#fff}
+  .sub-row .chk.on{background:var(--acento)}
+  .sub-row .chk.off{border:1px solid var(--borde-hover)}
+  .empty-state{color:var(--texto3); text-align:center; padding:24px 12px; line-height:1.6}
+
+  /* Speakers */
+  .spk-card{border:1px solid var(--borde); border-radius:6px; background:var(--panel); padding:12px; display:flex; flex-direction:column; gap:8px; flex:none}
+  .spk-card:hover{border-color:var(--borde-hover)}
+  .spk-head{display:flex; align-items:center; gap:8px}
+  .swatch-btn{width:24px; height:24px; border-radius:4px; border:1px solid var(--borde-hover); flex:none; padding:0}
+  .spk-name{flex:1; min-width:0; background:none; border:1px solid transparent; border-radius:4px; height:28px; padding:0 8px; font-weight:600; font-size:12px}
+  .spk-name:hover{border-color:var(--borde-control); background:var(--control)}
+  .spk-name:focus{border-color:var(--acento); background:var(--control); outline:none}
+  .spk-meta{color:var(--texto3)}
+  .spk-row2{display:flex; align-items:center; gap:8px}
+  .spk-row2 .lbl{color:var(--texto3); flex:none}
+  .spk-row2 select{flex:1; min-width:0}
+
+  /* Presets */
+  .preset-card{border:1px solid var(--borde); border-radius:6px; overflow:hidden; background:var(--panel); flex:none}
+  .preset-card.open{border-color:var(--borde-hover)}
+  .p-preview{height:56px; background:var(--preview-bg); display:flex; align-items:center; justify-content:center; border-bottom:1px solid var(--borde); padding:0 12px; text-align:center}
+  .p-preview .sample{font-size:20px; line-height:1.4; overflow:hidden}
+  .p-head{display:flex; align-items:center; gap:8px; padding:8px 12px; min-height:40px}
+  .p-name{flex:1; min-width:0; background:none; border:1px solid transparent; border-radius:4px; height:28px; padding:0 8px; font-weight:600; font-size:12px}
+  .p-name:hover{border-color:var(--borde-control); background:var(--control)}
+  .p-name:focus{border-color:var(--acento); background:var(--control); outline:none}
+  .badge-unassigned{font-size:11px; font-weight:600; color:var(--texto2); border:1px dashed var(--borde-hover); border-radius:4px; padding:0 8px; line-height:20px; flex:none}
+  .badge-assigned{font-size:11px; font-weight:600; color:var(--texto); background:var(--sel); border-radius:4px; padding:0 8px; line-height:20px; flex:none}
+  .p-editor{padding:0 12px 12px; display:flex; flex-direction:column; gap:12px}
+  .sect-label{font-weight:600; letter-spacing:.04em; color:var(--texto2); text-transform:uppercase}
+  .field-row{display:flex; gap:8px; align-items:center}
+  .tog{width:28px; height:28px; border-radius:4px; background:var(--control); color:var(--texto2); font-weight:700; flex:none}
+  .tog.on{background:var(--sel); color:var(--texto)}
+  .tog:hover{background:var(--elevado)}
+  .tog:disabled{color:var(--texto-disabled); cursor:default}
+  .swatch-row{display:flex; align-items:center; gap:8px}
+  .origin-box{background:var(--sel); border:1px solid var(--borde-hover); border-radius:4px; padding:12px; display:flex; flex-direction:column; gap:8px}
+  .origin-box .o-text{line-height:1.5}
+  .origin-box .o-text .dim2{color:#c3d4ee}
+  .origin-box .o-btns{display:flex; flex-direction:column; gap:8px}
+  .o-btn{height:28px; padding:0 12px; border-radius:4px; background:var(--fondo); border:1px solid var(--borde-hover); text-align:left}
+  .o-btn:hover{background:var(--elevado)}
+  .card-foot{display:flex; gap:8px; align-items:center}
+
+  /* Overlays */
+  .overlay{position:fixed; inset:0; background:rgba(8,8,8,.6); z-index:80; display:flex; align-items:center; justify-content:center; padding:16px}
+  .dialog{width:640px; max-width:100%; max-height:calc(100vh - 32px); overflow-y:auto; background:var(--panel); border:1px solid var(--borde-hover); border-radius:6px; padding:16px}
+  .dialog h2{margin-bottom:12px}
+  .file-row{display:flex; gap:8px; align-items:center; margin-bottom:16px}
+  .file-path{flex:1; height:32px; background:var(--control); border:1px solid var(--borde-control); border-radius:4px; display:flex; align-items:center; padding:0 12px; overflow:hidden; white-space:nowrap}
+  .radio-card{display:flex; gap:12px; align-items:flex-start; width:100%; border:1px solid var(--borde); border-radius:6px; padding:12px; margin-bottom:8px; background:var(--fondo); text-align:left}
+  .radio-card:hover{border-color:var(--borde-hover)}
+  .radio-card.on{border-color:var(--acento); background:var(--sel)}
+  .radio-card .rad{width:16px; height:16px; border-radius:4px; border:2px solid var(--borde-hover); flex:none; margin-top:4px; position:relative}
+  .radio-card.on .rad{border-color:var(--acento)}
+  .radio-card.on .rad::after{content:""; position:absolute; inset:2px; border-radius:4px; background:var(--acento)}
+  .radio-card .rc-sub{margin-top:4px; line-height:1.5}
+  .radio-card .rc-sub .dim2{color:#c3d4ee}
+  .spk-chips{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px}
+  .spk-chip{display:inline-flex; align-items:center; gap:8px; font-size:11px; background:var(--control); border:1px solid var(--borde-control); border-radius:4px; padding:0 8px; line-height:24px}
+  .checkrow{display:flex; align-items:center; gap:8px; padding:4px 0; width:100%; text-align:left; color:var(--texto)}
+  .cbx{width:16px; height:16px; border-radius:4px; flex:none; display:flex; align-items:center; justify-content:center; font-size:11px; color:#fff; background:transparent; border:1px solid var(--borde-hover)}
+  .cbx.on{background:var(--acento); border-color:var(--acento)}
+  .d-foot{display:flex; justify-content:flex-end; gap:8px; margin-top:16px}
+  #libOverlay{z-index:90}
+  #mapOverlay{z-index:85}
+  .np-subopts{margin:8px 0 0 24px; display:flex; flex-direction:column; gap:4px}
+  .np-file{display:flex; align-items:center; gap:8px; margin-top:8px}
+  .map-row{display:grid; grid-template-columns:1fr 24px 1.2fr; gap:8px; align-items:center; padding:8px 0; border-top:1px solid var(--borde)}
+  .map-row .found-name{font-weight:600}
+  .map-row .found-count{color:var(--texto3); margin-top:4px}
+  .map-row .arrow{color:var(--texto3); text-align:center}
+  .map-row select{width:100%}
+  .confirm-box{width:400px; max-width:100%; background:var(--panel); border:1px solid var(--borde-hover); border-radius:6px; padding:16px}
+  .confirm-box h3{margin-bottom:8px}
+  .confirm-box p{color:var(--texto2); line-height:1.6}
+  .confirm-box p b{color:var(--texto)}
+  .confirm-box .cm-btns{display:flex; justify-content:flex-end; gap:8px; margin-top:16px}
+
+  /* Biblioteca modal */
+  .lib-modal{width:920px; max-width:100%; max-height:calc(100vh - 32px); overflow-y:auto; background:var(--panel); border:1px solid var(--borde-hover); border-radius:6px}
+  .modal-head{display:flex; align-items:center; gap:12px; padding:16px 16px 8px}
+  .modal-head .spacer{flex:1}
+  .lib-tabs{display:flex; gap:4px; padding:0 16px}
+  .lib-tab{height:32px; padding:0 12px; border-radius:4px; color:var(--texto2)}
+  .lib-tab:hover{background:var(--control); color:var(--texto)}
+  .lib-tab.on{background:var(--sel); color:var(--texto); font-weight:600}
+  .search-row{padding:12px 16px 4px}
+  .lib-section{padding:12px 16px 4px}
+  .lib-section h3{margin-bottom:12px; color:var(--texto2)}
+  .lib-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:12px}
+  .lib-card{position:relative; border:1px solid var(--borde); border-radius:6px; background:var(--fondo); text-align:left; padding:0; width:100%; cursor:pointer}
+  .lib-card:hover{border-color:var(--borde-hover)}
+  .lib-card.sel{border:2px solid var(--acento)}
+  .lib-card .p-preview{height:52px; border-radius:6px 6px 0 0}
+  .lib-card .meta{display:block; padding:8px 12px 12px}
+  .lib-card .nm{font-weight:600; display:flex; align-items:center; gap:8px}
+  .lib-card .dt{display:block; margin-top:4px; color:var(--texto3)}
+  .lib-card .kind{display:block; margin-top:4px; color:var(--texto2)}
+  .card-kebab{position:absolute; top:8px; right:8px; width:28px; height:28px; border-radius:4px; background:var(--fondo); border:1px solid var(--borde-control); color:var(--texto); font-weight:700}
+  .card-kebab:hover{background:var(--elevado)}
+  .lib-row{display:flex; align-items:center; gap:12px; padding:8px 12px; border:1px solid var(--borde); border-radius:6px; background:var(--fondo); margin-bottom:8px}
+  .lib-row .mini-prev{width:112px; height:36px; flex:none; background:var(--preview-bg); border:1px solid var(--borde); border-radius:4px; display:flex; align-items:center; justify-content:center; overflow:hidden; padding:0 8px}
+  .lib-row .mini-prev .sample{font-size:14px}
+  .lib-row .nm{font-weight:600}
+  .lib-row .dt{color:var(--texto3); margin-top:4px}
+  .lib-row .spacer{flex:1}
+  .rename-input{width:176px}
+  .modal-foot{display:flex; gap:8px; align-items:center; padding:16px; border-top:1px solid var(--borde); margin-top:12px}
+  .modal-foot .spacer{flex:1}
+  .modal-foot kbd{font-family:var(--mono); font-size:11px; background:var(--control); border:1px solid var(--borde-control); border-radius:4px; padding:0 4px}
+
+  .toast-wrap{position:fixed; left:16px; bottom:16px; z-index:100; display:flex; flex-direction:column; gap:8px}
+  .toast{display:flex; align-items:center; gap:12px; background:var(--elevado); border:1px solid var(--borde-hover); border-radius:6px; padding:12px 16px; max-width:480px}
+  .toast .ok{color:var(--ok); font-weight:700}
+  .toast button{color:var(--acento); font-weight:600; padding:4px}
+  .page-note{max-width:1440px; margin:0 auto 12px; color:var(--texto2); line-height:1.6}
+  .page-note b{color:var(--texto)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path class="fill" d="M7 4.5v15l13-7.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path class="fill" d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+  <symbol id="i-prev-frame" viewBox="0 0 24 24"><path class="fill" d="M6 5h2.4v14H6zM19 5v14L9.5 12z"/></symbol>
+  <symbol id="i-next-frame" viewBox="0 0 24 24"><path class="fill" d="M15.6 5H18v14h-2.4zM5 5v14l9.5-7z"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></symbol>
+  <symbol id="i-magnet" viewBox="0 0 24 24"><path d="M6 3v8a6 6 0 0 0 12 0V3"/><path d="M6 3h4v5H6zM14 3h4v5h-4z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9l6 6M22 9l-6 6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-head" viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="1.5"/><rect x="17" y="14" width="4" height="7" rx="1.5"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H5z"/><path d="M8 3v5h8V3M8 21v-7h8v7"/></symbol>
+</svg>
+
+<p class="page-note"><b>Prototipo interactivo R1</b> — estados falsos, sin lógica real de app. Empieza en «Nuevo proyecto». Atajos: <b>1–5</b> asignar y avanzar · <b>↑↓</b> línea · <b>Ctrl+clic</b> multiselección · <b>Espacio</b> reproducir/pausar · <b>Supr</b> eliminar línea activa. Todo lo visual usa solo tokens de <span class="mono">:root</span> (radios 4/6, 4 tamaños de texto: 11/12/14/20).</p>
+
+<div class="app" id="app">
+  <div class="titlebar">
+    <div class="brand"><span class="logo">OD</span> OpenDialogue</div>
+    <nav class="menus" id="menus">
+      <button data-menu="file" aria-haspopup="menu">File</button>
+      <button data-menu="import" aria-haspopup="menu">Import</button>
+      <button data-menu="edit" aria-haspopup="menu">Edit</button>
+      <button data-menu="export" aria-haspopup="menu">Export</button>
+      <button data-menu="help" aria-haspopup="menu">Help</button>
+    </nav>
+    <div class="doc-title"><span class="sdot"></span><span id="docTitle">2026-12-10 21-55-37.mp4 · Sin guardar</span></div>
+    <div class="win-btns">
+      <button class="win-btn" aria-label="Minimizar ventana" title="Minimizar"><svg><use href="#i-min"/></svg></button>
+      <button class="win-btn" aria-label="Maximizar ventana" title="Maximizar"><svg><use href="#i-max"/></svg></button>
+      <button class="win-btn close" aria-label="Cerrar ventana" title="Cerrar"><svg><use href="#i-x"/></svg></button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="center">
+      <div class="video" id="videoBox" title="Clic: reproducir/pausar">
+        <div class="rect-a"></div><div class="rect-b"></div>
+        <span class="proto-tag t11" id="protoTag">Preview libass · mismo pipeline que el export</span>
+        <div class="sub-preview">
+          <span class="line" id="videoLine" style="color:#ffd23e">Selecciona una línea</span>
+        </div>
+        <span class="hint t11">Clic: reproducir/pausar · Inicio/Fin: extremos del vídeo</span>
+      </div>
+
+      <div class="transport">
+        <button class="icon-btn" id="frameBack" aria-label="Retroceder un cuadro" title="Retroceder un cuadro (0,04 s) · ,"><svg><use href="#i-prev-frame"/></svg></button>
+        <button class="play" id="playBtn" aria-label="Reproducir" title="Reproducir/Pausar · Espacio"><svg id="playIco"><use href="#i-play"/></svg></button>
+        <button class="icon-btn" id="frameFwd" aria-label="Avanzar un cuadro" title="Avanzar un cuadro (0,04 s) · ."><svg><use href="#i-next-frame"/></svg></button>
+        <span class="timecode t20 mono" id="timecode" title="Inicio/Fin mueven el playhead a los extremos">00:00.00<span class="dur t11">/ 01:52.00</span></span>
+        <button class="speaker-chip chip" id="speakerChip" title="Hablante de la línea activa. Clic: asignar el siguiente hablante. Teclas 1–5 asignan y avanzan."></button>
+        <input class="field inline-edit" id="textInput" aria-label="Texto de la línea activa" title="Editar texto · Enter confirma y salta · Esc revierte · ↑↓ cambia de línea · Shift+Enter añade línea" autocomplete="off">
+        <input class="field time-edit t11 mono" id="startInput" aria-label="Tiempo de entrada de la línea activa" title="Entrada (mm:ss,cc) · Enter confirma">
+        <input class="field time-edit t11 mono" id="endInput" aria-label="Tiempo de salida de la línea activa" title="Salida (mm:ss,cc) · Enter confirma">
+        <span class="cps t11 mono" id="cpsLabel" title="Caracteres por segundo de la línea activa. Ámbar si supera 17.">0,0 CPS</span>
+        <button class="icon-btn" id="volBtn" aria-label="Volumen" title="Volumen · clic: silenciar/reactivar"><svg id="volIco"><use href="#i-vol"/></svg></button>
+        <span class="t11 dim3" id="trackLabel" title="El selector de pista solo aparece con más de una pista de audio">1 pista</span>
+      </div>
+
+      <div class="verify-bar" id="verifyBar"></div>
+
+      <div class="timeline" id="timeline">
+        <div class="tl-toolbar">
+          <span class="tl-name t11">TIMELINE</span>
+          <button class="icon-btn active" id="snapBtn" aria-label="Ajustar a bordes" title="Ajustar a bordes (imán)"><svg><use href="#i-magnet"/></svg></button>
+          <button class="icon-btn active" id="followBtn" aria-label="Seguir el playhead" title="Seguir el playhead"><svg><use href="#i-target"/></svg></button>
+          <button class="chip" id="vistaBtn" aria-haspopup="menu" title="Ajustes de vista del timeline (uso ocasional)">Vista <svg class="chev" style="width:12px;height:12px;stroke:var(--texto2);stroke-width:2;fill:none;stroke-linecap:round"><use href="#i-chev"/></svg></button>
+          <span class="vsep"></span>
+          <span class="tl-hint t11"><kbd>Ctrl</kbd>+rueda zoom · <kbd>Shift</kbd>+rueda desplaza · clic derecho en un clip: dividir/unir/eliminar</span>
+          <span class="spacer" style="flex:1"></span>
+          <span class="tl-hint t11 mono" id="zoomLabel">fit · 112 s</span>
+        </div>
+        <div class="tl-body" id="tlBody"></div>
+        <div class="minimap" id="minimap" title="Minimapa: clic para mover el playhead (única navegación por zoom junto a Ctrl+rueda)"><div class="win"></div><div class="tick" id="miniTick"></div></div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <div class="panel-body" id="panelBody"></div>
+    </aside>
+  </div>
+
+  <div class="export-pop hidden" id="exportPop" role="dialog" aria-label="Resumen previo a exportar"></div>
+  <div class="menu hidden" id="vistaMenu" role="menu"></div>
+  <div class="menu hidden" id="ctxMenu" role="menu"></div>
+  <div class="menu hidden" id="appMenu" role="menu"></div>
+</div>
+
+<!-- Nuevo proyecto -->
+<div class="overlay" id="newProjectOverlay">
+  <div class="dialog" role="dialog" aria-label="Nuevo proyecto">
+    <h2 class="t14" id="npTitle">Nuevo proyecto</h2>
+    <div class="file-row">
+      <div class="file-path mono t11">C:\Videos\2026-12-10 21-55-37.mp4</div>
+      <button class="btn ghost" id="chooseVideoBtn">Elegir vídeo…</button>
+    </div>
+    <div class="sect-label t11" style="margin-bottom:8px">Empezar con</div>
+    <div id="npOptions"></div>
+    <div class="d-foot">
+      <button class="btn ghost" id="npCancel">Cancelar</button>
+      <button class="btn primary" id="npCreate">Crear proyecto</button>
+    </div>
+  </div>
+</div>
+
+<!-- Biblioteca -->
+<div class="overlay hidden" id="libOverlay">
+  <div class="lib-modal" role="dialog" aria-label="Biblioteca global">
+    <div class="modal-head">
+      <div><h2 class="t14" id="libTitle">Desde biblioteca</h2><div class="t11 dim3" id="libSub">Aplicar copia al proyecto · la biblioteca no se modifica</div></div>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="libClose" aria-label="Cerrar biblioteca" title="Cerrar"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="lib-tabs" id="libTabs"></div>
+    <div class="search-row">
+      <label class="search"><svg><use href="#i-search"/></svg><input type="text" id="libSearch" placeholder="Buscar por nombre, hablante o fuente…" aria-label="Buscar en la biblioteca"></label>
+    </div>
+    <div id="libContent"></div>
+    <div class="modal-foot">
+      <span class="t11 dim3">Importar/Exportar biblioteca: <kbd>File ▸ Biblioteca</kbd></span>
+      <span class="spacer"></span>
+      <button class="btn ghost" id="libCancel">Cancelar</button>
+      <button class="btn primary" id="libApply" disabled>Aplicar plantilla</button>
+    </div>
+  </div>
+</div>
+
+<!-- Mapeo AutoSubs -->
+<div class="overlay hidden" id="mapOverlay">
+  <div class="dialog" role="dialog" aria-label="Mapear hablantes de AutoSubs">
+    <h2 class="t14">Importar AutoSubs — mapear hablantes</h2>
+    <p class="t11 dim2" style="margin-bottom:12px;line-height:1.5">Cada hablante encontrado en el resultado se corresponde con un hablante de este proyecto, se crea uno nuevo desde la biblioteca o queda sin asignar. Sugerencia automática por nombre y, en su defecto, por orden.</p>
+    <div id="mapRows"></div>
+    <div class="d-foot">
+      <button class="btn ghost" id="mapCancel">Cancelar</button>
+      <button class="btn primary" id="mapApply">Importar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirmación genérica -->
+<div class="overlay hidden" id="confirmOverlay">
+  <div class="confirm-box" role="alertdialog" aria-label="Confirmar">
+    <h3 class="t14" id="confirmTitle"></h3>
+    <p id="confirmBody"></p>
+    <div class="cm-btns">
+      <button class="btn ghost" id="confirmCancel">Cancelar</button>
+      <button class="btn danger" id="confirmOk">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+(function(){
+"use strict";
+const $ = s => document.querySelector(s);
+const DUR = 112;
+const esc = s => String(s==null?"":s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let _uid = 1; const nid = p => p + "-" + (_uid++);
+const clone = o => JSON.parse(JSON.stringify(o));
+function hashStyle(p){ const s=[p.fontname,p.fontsize,p.color,p.outlineColor,p.outline,p.shadow,p.alignment,p.marginL,p.marginR,p.marginV,p.bold,p.italic].join("|"); let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
+function styleFields(p){ return {fontname:p.fontname,fontsize:p.fontsize,color:p.color,outlineColor:p.outlineColor,outline:p.outline,shadow:p.shadow,alignment:p.alignment,marginL:p.marginL,marginR:p.marginR,marginV:p.marginV,bold:p.bold,italic:p.italic}; }
+function fmtT(sec){ sec=Math.max(0,sec||0); const m=Math.floor(sec/60), s=sec-m*60; return String(m).padStart(2,"0")+":"+s.toFixed(2).padStart(5,"0"); }
+function parseT(txt){ const m=String(txt).trim().match(/^(?:(\d+):)?(\d{1,2})(?:[.,](\d{1,2}))?$/); if(!m) return null; const v=(+m[1]||0)*60 + (+m[2]) + (m[3]? +("0."+m[3]) : 0); return isFinite(v)? v : null; }
+function fmtDur(sec){ const m=Math.floor(sec/60), s=Math.floor(sec%60); return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0"); }
+function fontStack(name){ return name==="Georgia" ? 'Georgia,serif' : name==="JetBrains Mono" ? 'var(--mono)' : 'var(--sans)'; }
+function previewStyle(p){ return "color:"+p.color+";font-family:"+fontStack(p.fontname)+";font-weight:"+(p.bold?"700":"400")+";font-style:"+(p.italic?"italic":"normal"); }
+
+/* ---------- Biblioteca global (demo) ---------- */
+const LIB = {
+  styles: [
+    {id:"tpl-neon", name:"Neón", rev:3, creado:1700000000000, actualizado:1730000000000, ultimoUso:1735000000000, style:{fontname:"Playball",fontsize:48,color:"#d004d2",outlineColor:"#000000",outline:3,shadow:1,alignment:2,marginL:10,marginR:10,marginV:40,bold:false,italic:true}},
+    {id:"tpl-cine", name:"Cine", rev:1, creado:1700000000000, actualizado:1700000000000, ultimoUso:1720000000000, style:{fontname:"Georgia",fontsize:72,color:"#ffe9a8",outlineColor:"#000000",outline:2,shadow:2,alignment:2,marginL:10,marginR:10,marginV:40,bold:false,italic:false}},
+    {id:"tpl-nachos", name:"Nachos", rev:2, creado:1700000000000, actualizado:1710000000000, ultimoUso:1715000000000, style:{fontname:"JetBrains Mono",fontsize:40,color:"#19d3c5",outlineColor:"#000000",outline:1,shadow:1,alignment:2,marginL:10,marginR:10,marginV:40,bold:true,italic:false}},
+    {id:"tpl-default", name:"Default", rev:1, creado:1700000000000, actualizado:1700000000000, ultimoUso:1700000000000, style:{fontname:"Arial",fontsize:48,color:"#ffffff",outlineColor:"#000000",outline:2,shadow:1,alignment:2,marginL:10,marginR:10,marginV:40,bold:false,italic:false}},
+    {id:"tpl-notas", name:"Notas", rev:4, creado:1700000000000, actualizado:1725000000000, ultimoUso:1700000000000, style:{fontname:"JetBrains Mono",fontsize:32,color:"#9db8ff",outlineColor:"#000000",outline:1,shadow:0,alignment:2,marginL:10,marginR:10,marginV:40,bold:false,italic:false}}
+  ],
+  speakers: [
+    {id:"lib-h1", name:"Hablante 1", speakerName:"Hablante 1", tecla:"1", color:"#ff6b4a", rev:1, ultimoUso:1730000000000, style:{fontname:"Georgia",fontsize:56,color:"#ffe9a8",outlineColor:"#000000",outline:2,shadow:2,alignment:2,marginL:10,marginR:10,marginV:40,bold:false,italic:false}},
+    {id:"lib-shadow", name:"Shadow", speakerName:"Shadow", tecla:"2", color:"#ffb020", rev:2, ultimoUso:1735000000000, style:{fontname:"Playball",fontsize:48,color:"#d004d2",outlineColor:"#000000",outline:3,shadow:1,alignment:2,marginL:10,marginR:10,marginV:40,bold:false,italic:true}},
+    {id:"lib-l", name:"L", speakerName:"L", tecla:"3", color:"#d7e021", rev:1, ultimoUso:1720000000000, style:{fontname:"JetBrains Mono",fontsize:36,color:"#9db8ff",outlineColor:"#000000",outline:1,shadow:0,alignment:2,marginL:10,marginR:10,marginV:40,bold:true,italic:false}},
+    {id:"lib-gasben", name:"Gasben", speakerName:"Gasben", tecla:"4", color:"#57d977", rev:1, ultimoUso:1710000000000, style:{fontname:"Arial",fontsize:48,color:"#57d977",outlineColor:"#000000",outline:2,shadow:1,alignment:2,marginL:10,marginR:10,marginV:40,bold:true,italic:false}},
+    {id:"lib-nachos", name:"Nachos", speakerName:"Nachos", tecla:"5", color:"#19d3c5", rev:1, ultimoUso:1715000000000, style:{fontname:"JetBrains Mono",fontsize:40,color:"#19d3c5",outlineColor:"#000000",outline:1,shadow:1,alignment:2,marginL:10,marginR:10,marginV:40,bold:true,italic:false}}
+  ],
+  sets: [
+    {id:"set-voces", name:"Voces del canal", rev:2, ultimoUso:1735000000000, speakerIds:["lib-h1","lib-shadow","lib-l","lib-gasben","lib-nachos"]}
+  ]
+};
+const PALETTE = ["#ff6b4a","#ffb020","#d7e021","#57d977","#19d3c5","#9db8ff","#d004d2","#ffe9a8","#ffffff"];
+function defaultPreset(){ return Object.assign({id:nid("p"), name:"Default"}, clone(LIB.styles[3].style), {origin:null}); }
+
+/* ---------- Estado ---------- */
+const S = {
+  tab:"subs", filter:"all", query:"", lines:[], speakers:[], presets:[],
+  selected:new Set(), activeId:null, anchorId:null, playing:false, muted:false,
+  currentTime:0, trackH:"36px", hideEmpty:false, snap:true, follow:true,
+  libCtx:null, libType:"estilo", libSelId:null, libQuery:"", libMenuId:null, libRenamingId:null,
+  presetMenuId:null, openPresetId:null, confirmCb:null, npMode:"set", npChecked:new Set(["lib-shadow","lib-gasben"]),
+  npOrigin:"video", npImportTarget:"new", npFile:{}, mapRows:[], autosubsFound:[], mapPrevChoice:{},
+  menuOpen:null
+};
+function spk(id){ return S.speakers.find(s=>s.id===id); }
+function presetOfSpeaker(sp){ return sp ? S.presets.find(p=>p.id===sp.presetId) : null; }
+function presetForLine(l){ const sp=l.speakerId?spk(l.speakerId):null; return presetOfSpeaker(sp); }
+function lineById(id){ return S.lines.find(l=>l.id===id); }
+function activeLine(){ return lineById(S.activeId); }
+function cpsOf(l){ const d=Math.max(.1,l.end-l.start); return l.text.length/d; }
+function isEmpty(l){ return l.text.trim()===""; }
+function overlaps(l){ return S.lines.some(o=>o.id!==l.id && l.start<o.end && o.start<l.end); }
+function lineIssues(l){
+  const out=[];
+  if(!l.speakerId) out.push("nospk");
+  if(isEmpty(l)) out.push("empty");
+  if(overlaps(l)) out.push("overlap");
+  if(cpsOf(l)>17) out.push("cps");
+  return out;
+}
+function counts(){
+  let nospk=0, empty=0, overlap=0, cps=0;
+  S.lines.forEach(l=>{ const i=lineIssues(l); if(i.includes("nospk"))nospk++; if(i.includes("empty"))empty++; if(i.includes("overlap"))overlap++; if(i.includes("cps"))cps++; });
+  return {nospk, empty, overlap, cps, warn: S.lines.filter(l=>lineIssues(l).length).length};
+}
+function speakerFromTemplate(tpl, presetName){
+  const p = Object.assign({id:nid("p"), name:presetName||tpl.styleNombre||tpl.name}, clone(tpl.style), {origin:null});
+  S.presets.push(p);
+  return {id:nid("sp"), name:tpl.speakerName||tpl.name, tecla:tpl.tecla||"", color:tpl.color||"#ffffff", presetId:p.id, mute:false, solo:false};
+}
+function buildProject(mode, checked){
+  S.speakers=[]; S.presets=[];
+  const addTpl = tpl => { const sp=speakerFromTemplate(tpl); S.speakers.push(sp); return sp; };
+  if(mode==="set"){
+    LIB.sets[0].speakerIds.forEach(id=>{ const t=LIB.speakers.find(x=>x.id===id); if(t) addTpl(t); });
+  } else if(mode==="sueltos"){
+    checked.forEach(id=>{ const t=LIB.speakers.find(x=>x.id===id); if(t) addTpl(t); });
+  }
+  if(!S.presets.length) S.presets.push(defaultPreset());
+  // teclas consecutivas si venían repetidas/vacías
+  const used=new Set();
+  S.speakers.forEach((sp,i)=>{ if(!sp.tecla || used.has(sp.tecla)) sp.tecla=String(i+1); used.add(sp.tecla); });
+  seedLines();
+  S.selected=new Set(); S.activeId=S.lines[0]?S.lines[0].id:null; S.anchorId=S.activeId;
+  if(S.activeId) S.selected.add(S.activeId);
+  S.openPresetId = S.presets[0] ? S.presets[0].id : null;
+}
+function seedLines(){
+  const sp = i => S.speakers[i] ? S.speakers[i].id : null;
+  const curated = [
+    [0.68,3.23,"Grabando, grabando, grabando.",0],
+    [3.24,5.10,"Grabando, están, están, están.",0],
+    [4.70,5.65,"Voy que hacer algo para estas Voy…",1],
+    [5.65,7.09,"navidades otra vez en Roblox",1],
+    [7.09,8.09,"obviamente.",1],
+    [9.97,11.24,"Vamos hasta aprender cómo no chocar una.",1],
+    [11.24,12.65,"cómo no chocar una.",2],
+    [12.99,13.94,"Nada, por eso es un",0],
+    [13.95,14.94,"especial de Navidad.",null],
+    [20.24,21.41,"Oh, I mean, Wales.",null],
+    [22.87,24.94,"Por favor, no vuelvan a trolear, por favor",1],
+    [28.55,34.00,"A ver, antorcha de propano me la quedo, destornillador lo quieres",1],
+    [36.00,37.17,"",4]
+  ];
+  S.lines = curated.map(c=>({id:nid("ln"), start:c[0], end:c[1], text:c[2], speakerId: c[3]===null?null:sp(c[3])}));
+  const bank=["seguimos grabando esto","mira cómo se mueve","esto es una prueba","de nuevo por aquí","quédate con esto","vamos otra vez","justo en ese momento","no puede ser verdad","otra vez por aquí","fíjate en esto","seguimos en directo","esto ya está casi"];
+  for(let i=0;i<31;i++){
+    const start=38.5+i*2.2, end=start+1.6;
+    S.lines.push({id:nid("ln"), start:+start.toFixed(2), end:+end.toFixed(2), text:bank[i%bank.length]+" "+(Math.floor(i/bank.length)+1), speakerId: i%4===3?null:sp(i%Math.max(1,S.speakers.length))});
+  }
+  S.lines.sort((a,b)=>a.start-b.start);
+}
+
+/* ---------- Toast ---------- */
+let toastTimer=null;
+function showToast(msg, undoFn){
+  const w=$("#toastWrap"); w.innerHTML="";
+  const t=document.createElement("div"); t.className="toast";
+  t.innerHTML='<span class="ok">✓</span><span></span>' + (undoFn?'<button type="button">Deshacer</button>':"");
+  t.querySelector("span:last-of-type").textContent=msg;
+  if(undoFn){ t.querySelector("button").addEventListener("click",()=>{ undoFn(); w.innerHTML=""; clearTimeout(toastTimer); }); }
+  w.appendChild(t);
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>{ w.innerHTML=""; }, 6000);
+}
+
+/* ---------- Confirmación ---------- */
+function openConfirm(title, bodyHtml, okLabel, danger, cb){
+  $("#confirmTitle").textContent=title; $("#confirmBody").innerHTML=bodyHtml;
+  const ok=$("#confirmOk"); ok.textContent=okLabel; ok.className="btn "+(danger?"danger":"primary");
+  S.confirmCb=cb; $("#confirmOverlay").classList.remove("hidden");
+}
+function closeConfirm(){ $("#confirmOverlay").classList.add("hidden"); S.confirmCb=null; }
+$("#confirmCancel").addEventListener("click", closeConfirm);
+$("#confirmOk").addEventListener("click", ()=>{ const cb=S.confirmCb; closeConfirm(); if(cb)cb(); });
+
+/* ---------- Render: pestañas y panel ---------- */
+function renderTabs(){
+  const c=counts();
+  const tabs=[["subs","Subtitles",S.lines.length,""],["speakers","Speakers",S.speakers.length,""],["presets","Presets",0,c.warn?String(c.warn):""]];
+  $("#tabs").innerHTML = tabs.map(t=>
+    '<button class="tab'+(S.tab===t[0]?" on":"")+'" role="tab" data-act="tab" data-tab="'+t[0]+'" aria-selected="'+(S.tab===t[0])+'">'+t[1]+(t[2]?'<span class="count'+(t[3]?" warn":"")+'">'+t[2]+'</span>':"")+'</button>'
+  ).join("");
+}
+function renderPanel(){
+  renderTabs();
+  const b=$("#panelBody");
+  if(S.tab==="subs") renderSubsPane(b);
+  else if(S.tab==="speakers") b.innerHTML = speakersPaneHtml(), bindSpeakersPane();
+  else b.innerHTML = presetsPaneHtml(), bindPresetsPane();
+  renderVerifyBar();
+}
+function visibleLines(){
+  const q=S.query.toLowerCase();
+  return S.lines.filter(l=>{
+    if(S.filter==="nospk" && l.speakerId) return false;
+    if(S.filter==="warn" && !lineIssues(l).length) return false;
+    if(q){ const sp=l.speakerId?spk(l.speakerId):null; if(!(l.text.toLowerCase().includes(q)||(sp&&sp.name.toLowerCase().includes(q)))) return false; }
+    return true;
+  });
+}
+function renderSubsPane(b){
+  const c=counts();
+  b.innerHTML =
+    '<label class="search"><svg><use href="#i-search"/></svg><input type="text" id="subSearch" placeholder="Buscar texto o hablante…" aria-label="Buscar texto o hablante" value="'+esc(S.query)+'"></label>' +
+    '<div class="filter-chips">' +
+      '<button class="fchip'+(S.filter==="all"?" on":"")+'" data-act="filter" data-f="all">Todos <b>'+S.lines.length+'</b></button>' +
+      '<button class="fchip warn'+(S.filter==="nospk"?" on":"")+'" data-act="filter" data-f="nospk" title="Líneas sin hablante asignado">Sin asignar <b>'+c.nospk+'</b></button>' +
+      '<button class="fchip warn'+(S.filter==="warn"?" on":"")+'" data-act="filter" data-f="warn" title="Líneas vacías, solapadas o con CPS alto">Con avisos <b>'+c.warn+'</b></button>' +
+    '</div>' +
+    '<div class="assign-box"><div class="ab-head"><b id="assignCount"></b><span class="keys t11">asignar: <kbd>1</kbd>–<kbd>5</kbd> o clic</span></div><div class="assign-chips" id="assignChips"></div></div>' +
+    '<div class="sub-list" id="subList" tabindex="0" aria-label="Lista de subtítulos"></div>';
+  const si=$("#subSearch");
+  si.addEventListener("input",()=>{ S.query=si.value; renderSubsList(); });
+  renderAssignBox(); renderSubsList(false);
+}
+function renderAssignBox(){
+  const cnt=$("#assignCount"), chips=$("#assignChips"); if(!cnt||!chips) return;
+  const n=S.selected.size;
+  cnt.textContent = n===1 ? "1 línea seleccionada" : n+" líneas seleccionadas";
+  chips.innerHTML = S.speakers.map(sp=>
+    '<button class="achip" data-act="assign-speaker" data-id="'+sp.id+'" title="Asignar a '+esc(sp.name)+' (tecla '+esc(sp.tecla||"·")+')"><span class="keycap">'+esc(sp.tecla||"·")+'</span><span class="dot" style="background:'+esc(sp.color)+'"></span>'+esc(sp.name)+'</button>'
+  ).join("") || '<span class="t11 dim3">Sin speakers: crea uno en Speakers o empieza con un set.</span>';
+}
+function flagHtml(l){
+  const i=lineIssues(l); let out="";
+  if(i.includes("empty")) out+='<span class="flag empty">VACÍA</span>';
+  else if(i.includes("overlap")) out+='<span class="flag warn">SOLAPE</span>';
+  else if(i.includes("cps")) out+='<span class="flag warn">CPS '+Math.round(cpsOf(l))+'</span>';
+  if(i.includes("nospk")) out+='<span class="flag nospk">SIN HABLANTE</span>';
+  return out;
+}
+function renderSubsList(scrollActive){
+  const list=$("#subList"); if(!list) return;
+  const rows=visibleLines();
+  if(!rows.length){ list.innerHTML='<div class="empty-state">Sin resultados para este filtro.<br><button class="btn ghost" data-act="filter" data-f="all" style="margin-top:12px">Ver todas</button></div>'; return; }
+  list.innerHTML = rows.map(l=>{
+    const sp=l.speakerId?spk(l.speakerId):null;
+    const sel=S.selected.has(l.id);
+    return '<div class="sub-row'+(sel?" sel":"")+'" data-line="'+l.id+'" role="option" aria-selected="'+sel+'">' +
+      '<span class="chk '+(sel?"on":"off")+'">'+(sel?"✓":"")+'</span>' +
+      '<span class="sdot" style="background:'+(sp?esc(sp.color):"var(--texto3)")+'"></span>' +
+      '<div class="txt"><div class="l1" title="'+esc(l.text)+'">'+esc(isEmpty(l)?"— línea vacía —":l.text)+'</div>' +
+      '<div class="l2 t11 mono">'+fmtT(l.start)+' → '+fmtT(l.end)+' · '+((l.end-l.start).toFixed(2).replace(".",","))+' s</div></div>' +
+      flagHtml(l)+'</div>';
+  }).join("");
+  if(scrollActive!==false){
+    const act=list.querySelector('[data-line="'+S.activeId+'"]');
+    if(act) act.scrollIntoView({block:"nearest"});
+  }
+}
+function activateLine(id, selectMode){
+  const idx=S.lines.findIndex(l=>l.id===id); if(idx<0) return;
+  if(selectMode==="range" && S.anchorId){
+    const a=S.lines.findIndex(l=>l.id===S.anchorId);
+    const [lo,hi]=[Math.min(a,idx),Math.max(a,idx)];
+    S.selected=new Set(S.lines.slice(lo,hi+1).map(l=>l.id));
+  } else if(selectMode==="toggle"){
+    if(S.selected.has(id)) S.selected.delete(id); else S.selected.add(id);
+    S.anchorId=id;
+  } else {
+    S.selected=new Set([id]); S.anchorId=id;
+  }
+  S.activeId=id;
+  const l=activeLine(); if(l) S.currentTime=l.start;
+  renderAll(false);
+}
+function moveActive(delta){
+  const idx=S.lines.findIndex(l=>l.id===S.activeId); if(idx<0) return;
+  const n=Math.min(S.lines.length-1, Math.max(0, idx+delta));
+  activateLine(S.lines[n].id);
+}
+function assignSpeaker(speakerId, advance){
+  const targets = S.selected.size ? [...S.selected] : (S.activeId?[S.activeId]:[]);
+  targets.forEach(id=>{ const l=lineById(id); if(l) l.speakerId=speakerId; });
+  if(advance){
+    const lastIdx=Math.max(...targets.map(id=>S.lines.findIndex(l=>l.id===id)), S.lines.findIndex(l=>l.id===S.activeId));
+    const next=S.lines[Math.min(S.lines.length-1, lastIdx+1)];
+    if(next){ S.activeId=next.id; S.selected=new Set([next.id]); S.anchorId=next.id; S.currentTime=next.start; }
+  }
+  renderAll(false);
+}
+
+/* ---------- Speakers ---------- */
+function speakerPresetName(sp){ const p=presetOfSpeaker(sp); return p?p.name:"Sin estilo"; }
+function speakersPaneHtml(){
+  if(!S.speakers.length) return '<div class="empty-state">Aún no hay speakers.<br>Empieza un proyecto con un set o guarda uno desde la biblioteca al crear el proyecto.</div>';
+  return S.speakers.map(sp=>{
+    const n=S.lines.filter(l=>l.speakerId===sp.id).length;
+    const opts=S.presets.map(p=>'<option value="'+p.id+'"'+(p.id===sp.presetId?" selected":"")+'>'+esc(p.name)+'</option>').join("");
+    return '<div class="spk-card">'+
+      '<div class="spk-head">' +
+        '<button class="swatch-btn" style="background:'+esc(sp.color)+'" data-act="sp-color" data-id="'+sp.id+'" aria-label="Cambiar color de '+esc(sp.name)+'" title="Color del hablante (clic: siguiente color)"></button>' +
+        '<input class="spk-name" data-field="sp-name" data-id="'+sp.id+'" value="'+esc(sp.name)+'" aria-label="Nombre del hablante">' +
+        '<span class="keycap" title="Tecla de asignación">'+esc(sp.tecla||"·")+'</span>' +
+      '</div>' +
+      '<div class="spk-meta t11 mono">'+n+' líneas</div>' +
+      '<div class="spk-row2"><span class="lbl t11">ESTILO</span><select class="field" data-field="sp-preset" data-id="'+sp.id+'" aria-label="Estilo del proyecto para '+esc(sp.name)+'" title="Preset del proyecto (copia local, no de la biblioteca)"><option value="">Sin estilo</option>'+opts+'</select></div>' +
+      '<div class="spk-row2">' +
+        '<button class="chip" data-act="sp-lib" data-id="'+sp.id+'" title="Copiar un estilo de la biblioteca y asignarlo a este speaker">Desde biblioteca…</button>' +
+        '<span style="flex:1"></span>' +
+        '<button class="icon-btn'+(sp.mute?" active":"")+'" data-act="sp-mute" data-id="'+sp.id+'" aria-label="Silenciar a '+esc(sp.name)+'" title="Silenciar (preview)"><svg><use href="#i-mute"/></svg></button>' +
+        '<button class="icon-btn'+(sp.solo?" active":"")+'" data-act="sp-solo" data-id="'+sp.id+'" aria-label="Escuchar solo a '+esc(sp.name)+'" title="Solo (preview)"><svg><use href="#i-head"/></svg></button>' +
+        '<button class="btn ghost" data-act="sp-save-lib" data-id="'+sp.id+'" title="Guardar este speaker completo (nombre, tecla, color y estilo) como plantilla"><svg style="width:16px;height:16px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round"><use href="#i-save"/></svg> Biblioteca</button>' +
+      '</div></div>';
+  }).join("");
+}
+function bindSpeakersPane(){ /* eventos por delegación global */ }
+function nombreLibre(base, existentes){
+  let clean=base.trim().replace(/\s+\d+$/,""); if(!clean) clean="Plantilla";
+  if(!existentes.includes(clean)) return clean;
+  let n=2; while(existentes.includes(clean+" "+n)) n++;
+  return clean+" "+n;
+}
+
+/* ---------- Presets ---------- */
+function presetUsers(p){ return S.speakers.filter(sp=>sp.presetId===p.id); }
+function originState(p){
+  if(!p.origin) return null;
+  const entry=LIB.styles.find(e=>e.id===p.origin.id);
+  if(!entry) return {missing:true};
+  const libNewer = entry.rev>p.origin.rev;
+  const localDiv = hashStyle(p)!==p.origin.hash;
+  return {entry, libNewer, localDiv, diverged: libNewer||localDiv};
+}
+function presetsPaneHtml(){
+  let h='<div class="field-row"><button class="btn default grow" data-act="preset-new" title="Nuevo preset en el proyecto (copia desde el abierto)">+ Nuevo preset</button>' +
+        '<button class="btn ghost grow" data-act="open-lib" data-ctx="preset" title="Copiar una plantilla de estilo de la biblioteca a este proyecto">Desde biblioteca…</button></div>';
+  h += S.presets.map(p=>{
+    const users=presetUsers(p);
+    const open=S.openPresetId===p.id;
+    const os=originState(p);
+    const sampleLine = (sp0=>{ const l=sp0?S.lines.find(x=>x.speakerId===sp0.id):null; return l&&l.text?l.text:"Preview"; })(users[0]);
+    let card='<div class="preset-card'+(open?" open":"")+'" data-preset="'+p.id+'">'+
+      '<div class="p-preview"><span class="sample" style="'+previewStyle(p)+'">'+esc(sampleLine)+'</span></div>'+
+      '<div class="p-head">'+
+        '<input class="p-name" data-field="preset-name" data-id="'+p.id+'" value="'+esc(p.name)+'" aria-label="Nombre del preset (solo en este proyecto)">'+
+        (users.length?'<span class="badge-assigned" title="Speakers que usan este preset en este proyecto">'+esc(users.map(u=>u.name).join(", "))+'</span>':'<span class="badge-unassigned">Sin asignar</span>')+
+        '<button class="icon-btn" data-act="preset-menu" data-id="'+p.id+'" aria-label="Más acciones del preset '+esc(p.name)+'" title="Más acciones: guardar en biblioteca, duplicar, renombrar, eliminar">•••</button>'+
+      '</div>';
+    if(open){
+      const spOpts='<option value="">— ninguno —</option>'+S.speakers.map(sp=>'<option value="'+sp.id+'">'+esc(sp.name)+'</option>').join("");
+      const firstUser=users[0]?users[0].id:"";
+      card+='<div class="p-editor">'+
+        '<div class="field-row"><span class="sect-label t11" style="flex:none">Speaker</span><select class="field grow" data-field="preset-speaker" data-id="'+p.id+'" aria-label="Asignar este preset a un speaker" title="Asignar este preset a un speaker de este proyecto">'+spOpts+'</select></div>'+
+        '<div><div class="sect-label t11">Fuente</div><div class="field-row" style="margin-top:8px"><select class="field grow" data-field="preset-font" data-id="'+p.id+'" aria-label="Fuente del preset">'+["Arial","Georgia","JetBrains Mono","Playball"].map(f=>'<option'+(f===p.fontname?" selected":"")+'>'+f+'</option>').join("")+'</select></div>'+
+        '<div class="field-row" style="margin-top:8px"><input class="field mono grow" style="width:96px" type="number" min="8" max="200" step="1" data-field="preset-size" data-id="'+p.id+'" value="'+p.fontsize+'" aria-label="Tamaño de fuente en px" title="Tamaño (px)"><span class="t11 dim3">px</span>'+
+        '<button class="tog'+(p.bold?" on":"")+'" data-act="preset-bold" data-id="'+p.id+'" aria-pressed="'+!!p.bold+'" aria-label="Negrita" title="Negrita">B</button>'+
+        '<button class="tog'+(p.italic?" on":"")+'" data-act="preset-italic" data-id="'+p.id+'" aria-pressed="'+!!p.italic+'" aria-label="Cursiva" title="Cursiva">I</button></div></div>'+
+        '<div><div class="sect-label t11">Color</div><div class="swatch-row" style="margin-top:8px"><button class="swatch-btn" style="background:'+esc(p.color)+'" data-act="preset-color-cycle" data-id="'+p.id+'" aria-label="Cambiar color del preset" title="Color (clic: siguiente de la paleta demo)"></button><input class="field mono grow" data-field="preset-color" data-id="'+p.id+'" value="'+esc(p.color)+'" aria-label="Color del preset en hex" title="Color en hex #RRGGBB"></div></div>';
+      if(p.origin && os && !os.missing && os.diverged){
+        card+='<div class="origin-box"><p class="o-text">Origen: plantilla <b>«'+esc(os.entry.name)+'»</b> <span class="dim2">rev '+p.origin.rev+(os.libNewer?" · la biblioteca tiene rev "+os.entry.rev:"")+(os.localDiv?" · copia local modificada":"")+'</span></p>'+
+          '<div class="o-btns">'+
+          (os.libNewer?'<button class="o-btn" data-act="preset-update-origin" data-id="'+p.id+'" title="Copiar los campos de la biblioteca a esta copia local. El nombre local se conserva.">Actualizar desde biblioteca</button>':"")+
+          (os.localDiv?'<button class="o-btn" data-act="preset-overwrite" data-id="'+p.id+'" title="Escribir esta copia en la plantilla de la biblioteca (rev nueva). Pide confirmación.">Sobrescribir plantilla…</button>':"")+
+          '</div></div>';
+      } else if(p.origin && os && !os.missing){
+        card+='<p class="t11 dim3">Origen: plantilla «'+esc(os.entry.name)+'» rev '+p.origin.rev+' · al día con la biblioteca</p>';
+      } else if(p.origin && os && os.missing){
+        card+='<p class="t11 dim3">Origen «'+esc(p.origin.name)+'»: la plantilla ya no está en la biblioteca.</p>';
+      }
+      const saveLabel = p.origin && os && !os.missing && !os.diverged ? "En biblioteca · rev "+p.origin.rev : (p.origin && os && os.localDiv ? "Sobrescribir en biblioteca…" : "Guardar en biblioteca");
+      const saveDisabled = (p.origin && os && !os.missing && !os.diverged) ? " disabled" : "";
+      card+='<div class="card-foot"><button class="btn primary grow" data-act="preset-save-lib" data-id="'+p.id+'"'+saveDisabled+' title="1 clic, sin diálogo: guarda este estilo en la biblioteca global para usarlo en otros proyectos"><svg style="width:16px;height:16px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round"><use href="#i-save"/></svg> '+saveLabel+'</button></div>';
+      card+='</div>';
+    }
+    card+='</div>';
+    return card;
+  }).join("");
+  return h;
+}
+function bindPresetsPane(){}
+function savePresetToLibrary(p){
+  const os=originState(p);
+  if(p.origin && os && !os.missing && os.localDiv){ confirmOverwrite(p); return; }
+  const entry={id:nid("tpl"), name:nombreLibre(p.name, LIB.styles.map(e=>e.name)), rev:1, creado:Date.now(), actualizado:Date.now(), ultimoUso:Date.now(), style:styleFields(p)};
+  LIB.styles.push(entry);
+  p.origin={id:entry.id, name:entry.name, rev:1, hash:hashStyle(p)};
+  showToast("«"+entry.name+"» guardada en la biblioteca", ()=>{ LIB.styles=LIB.styles.filter(e=>e.id!==entry.id); p.origin=null; renderAll(false); });
+  renderAll(false);
+}
+function confirmOverwrite(p){
+  const os=originState(p); if(!os||os.missing) return;
+  const entry=os.entry, snap=clone(entry), snapOrigin=clone(p.origin);
+  openConfirm("¿Sobrescribir la plantilla «"+entry.name+"»?",
+    "La <b>rev "+entry.rev+"</b> de la biblioteca se reemplazará por la copia de este proyecto. Los proyectos que ya la aplicaron <b>no cambian</b> (tienen su copia); solo afecta a aplicaciones futuras.<br><br>Podrás deshacerlo durante unos segundos desde el aviso.",
+    "Sobrescribir rev "+entry.rev, true, ()=>{
+      entry.style=styleFields(p); entry.rev++; entry.actualizado=Date.now(); entry.ultimoUso=Date.now();
+      p.origin.rev=entry.rev; p.origin.hash=hashStyle(p);
+      showToast("Plantilla «"+entry.name+"» sobrescrita (rev "+entry.rev+")", ()=>{ const i=LIB.styles.findIndex(e=>e.id===entry.id); if(i>=0) LIB.styles[i]=snap; p.origin=snapOrigin; renderAll(false); });
+      renderAll(false);
+    });
+}
+
+/* ---------- Transporte / preview / verify ---------- */
+function renderTransport(){
+  const l=activeLine();
+  const sp=l&&l.speakerId?spk(l.speakerId):null;
+  const chip=$("#speakerChip");
+  chip.innerHTML = sp ? '<span class="dot" style="background:'+esc(sp.color)+'"></span>'+esc(sp.name)+' <span class="keycap">'+esc(sp.tecla||"·")+'</span>' : '<span class="dot" style="background:var(--texto3)"></span>Sin hablante';
+  const ti=$("#textInput"), si=$("#startInput"), ei=$("#endInput");
+  ti.value=l?l.text:"";
+  si.value=l?fmtT(l.start):"";
+  ei.value=l?fmtT(l.end):"";
+  $("#timecode").firstChild.textContent = l?fmtT(S.currentTime):"00:00.00";
+  const cps=l?cpsOf(l):0;
+  const cl=$("#cpsLabel"); cl.textContent=cps.toFixed(1).replace(".",",")+" CPS"; cl.classList.toggle("bad", cps>17);
+  const vl=$("#videoLine");
+  if(l && l.text.trim()){ vl.textContent=l.text; const p=presetForLine(l); if(p){ vl.style.cssText=previewStyle(p); vl.style.padding="4px 8px"; vl.style.textShadow="1px 1px 0 #000"; } else { vl.style.cssText="color:var(--texto)"; } }
+  else { vl.textContent=l?"— línea vacía —":"Selecciona una línea"; vl.style.cssText="color:var(--texto2)"; }
+  $("#playBtn").setAttribute("aria-label", S.playing?"Pausar":"Reproducir");
+  $("#playBtn").querySelector("use").setAttribute("href", S.playing?"#i-pause":"#i-play");
+  $("#volIco").firstElementChild.setAttribute("href", S.muted?"#i-mute":"#i-vol");
+}
+function renderVerifyBar(){
+  const c=counts(); const bar=$("#verifyBar"); if(!bar) return;
+  const chip=(kind,label,n)=>'<button class="vchip'+(n?" warn":"")+'" data-act="verify-jump" data-k="'+kind+'" title="Saltar a la primera línea: '+label+'"><b>'+n+'</b> '+label+'</button>';
+  bar.innerHTML='<span class="vb-label t11">Verificar</span>'+
+    chip("nospk","sin hablante",c.nospk)+chip("empty","vacías",c.empty)+chip("overlap","solape",c.overlap)+chip("cps","CPS alto",c.cps)+
+    '<span class="spacer"></span><button class="btn primary" data-act="open-export" style="height:28px" title="Resumen previo a exportar">Preparar exportación…</button>';
+}
+function renderExportPop(){
+  const c=counts(); const pop=$("#exportPop");
+  const row=(kind,ok,label,n)=>'<div class="ep-row"><span class="st '+(ok?"ok":"warn")+'">'+(ok?"✓":"⚠")+'</span>'+label+'<span class="cnt">'+n+'</span>'+(n?'<button data-act="verify-jump" data-k="'+kind+'" title="Saltar a la primera línea con este aviso">ver</button>':"")+'</div>';
+  pop.innerHTML='<h3 class="t14">Exportar — resumen</h3><div class="t11 dim3" style="margin-bottom:8px">'+S.lines.length+' líneas · '+S.speakers.length+' hablantes · ASS con estilos del proyecto</div>'+
+    row("nospk",c.nospk===0,"Sin hablante",c.nospk)+
+    row("empty",c.empty===0,"Líneas vacías",c.empty)+
+    row("overlap",c.overlap===0,"Solapes entre líneas",c.overlap)+
+    row("cps",c.cps===0,"CPS > 17",c.cps)+
+    '<div class="ep-btns"><button class="btn ghost grow" data-act="close-export">Cancelar</button><button class="btn default grow" data-act="export-fake" data-f="SRT">Exportar SRT</button><button class="btn primary grow" data-act="export-fake" data-f="ASS">Exportar ASS</button></div>'+
+    '<p class="ep-note t11 dim3">Las líneas sin hablante salen con el estilo por defecto. Nada se exporta sin pasar por este resumen.</p>';
+}
+
+/* ---------- Timeline ---------- */
+function renderTimeline(){
+  const body=$("#tlBody"); if(!body) return;
+  const tl=$("#timeline"); tl.style.setProperty("--track-h", S.trackH);
+  const rulerSteps=[]; for(let t=0;t<=DUR;t+=16) rulerSteps.push(t);
+  let h='<div class="ruler t11 mono">'+rulerSteps.map(t=>'<span style="left:'+(t/DUR*100)+'%">'+fmtT(t).slice(0,-3)+'</span>').join("")+'</div>';
+  h+='<div class="track audio"><div class="gutter t11"><span class="dot" style="background:#8a97a5"></span>Audio</div><div class="lane"><div class="wave" id="wave"></div></div></div>';
+  S.speakers.forEach(sp=>{
+    const lines=S.lines.filter(l=>l.speakerId===sp.id);
+    if(S.hideEmpty && !lines.length) return;
+    h+='<div class="track"><div class="gutter t11"><span class="dot" style="background:'+esc(sp.color)+'"></span>'+esc(sp.name)+'</div><div class="lane">'+
+      lines.map(l=>{
+        const left=l.start/DUR*100, w=Math.max(.4,(l.end-l.start)/DUR*100);
+        return '<div class="clip'+(l.id===S.activeId?" sel":"")+'" data-line="'+l.id+'" title="'+esc(fmtT(l.start)+' → '+fmtT(l.end)+' · '+(sp?sp.name:"")+' · '+l.text)+'" style="left:'+left+'%;width:'+w+'%;background:'+esc(sp.color)+'59;border-color:'+esc(sp.color)+'"></div>';
+      }).join("")+'</div></div>';
+  });
+  // líneas sin hablante: carril fantasma superior bajo audio
+  const orphans=S.lines.filter(l=>!l.speakerId);
+  if(orphans.length && !S.hideEmpty){
+    h+='<div class="track"><div class="gutter t11"><span class="dot" style="background:var(--texto3)"></span>Sin asignar</div><div class="lane">'+
+      orphans.map(l=>'<div class="clip'+(l.id===S.activeId?" sel":"")+'" data-line="'+l.id+'" title="'+esc(fmtT(l.start)+' → '+fmtT(l.end)+' · sin hablante · '+l.text)+'" style="left:'+(l.start/DUR*100)+'%;width:'+Math.max(.4,(l.end-l.start)/DUR*100)+'%;background:#96969659;border-color:#969696"></div>').join("")+'</div></div>';
+  }
+  h+='<div class="playhead" id="playhead"></div>';
+  body.innerHTML=h;
+  // waveform decorativa
+  const wave=$("#wave"); let seed=7; const rnd=()=>{ seed=(seed*16807)%2147483647; return seed/2147483647; };
+  for(let i=0;i<140 && wave;i++){ const b=document.createElement("i"); const hh=rnd()<.18?2+rnd()*3:5+Math.abs(Math.sin(i/9))*18*(0.35+rnd()*0.65); b.style.height=Math.min(28,hh)+"px"; wave.appendChild(b); }
+  placePlayhead();
+  $("#miniTick").style.left = (S.currentTime/DUR*100)+"%";
+}
+function laneGeom(){
+  const body=$("#tlBody"); const lane=body.querySelector(".lane"); if(!lane) return null;
+  const r=lane.getBoundingClientRect(), br=body.getBoundingClientRect();
+  return {left:r.left-br.left, width:r.width};
+}
+function placePlayhead(){
+  const ph=$("#playhead"); if(!ph) return; const g=laneGeom(); if(!g) return;
+  ph.style.left=(g.left + g.width*(S.currentTime/DUR))+"px";
+}
+
+/* ---------- Biblioteca modal ---------- */
+function libEntries(){
+  if(S.libType==="estilo") return LIB.styles.map(e=>({kind:"estilo", id:e.id, name:e.name, rev:e.rev, ultimoUso:e.ultimoUso, style:e.style, meta:e.style.fontname+" · "+e.style.fontsize+" px · "+e.style.color, raw:e}));
+  if(S.libType==="hablante") return LIB.speakers.map(e=>({kind:"hablante", id:e.id, name:e.name, rev:e.rev, ultimoUso:e.ultimoUso, style:e.style, color:e.color, meta:"speaker · tecla "+(e.tecla||"·")+" · "+e.style.fontname, raw:e}));
+  return LIB.sets.map(e=>({kind:"set", id:e.id, name:e.name, rev:e.rev, ultimoUso:e.ultimoUso, style:null, meta:e.speakerIds.length+" speakers", raw:e}));
+}
+function libFiltered(){
+  const q=S.libQuery.trim().toLowerCase();
+  let arr=libEntries();
+  if(q) arr=arr.filter(e=> (e.name+" "+(e.style?e.style.fontname:"")+" "+(e.kind==="hablante"?e.raw.speakerName:"")).toLowerCase().includes(q));
+  return arr;
+}
+function renderLib(){
+  $("#libTabs").innerHTML=[["estilo","Estilos"],["hablante","Hablantes"],["set","Sets de hablantes"]].map(t=>
+    '<button class="lib-tab'+(S.libType===t[0]?" on":"")+'" data-act="lib-type" data-t="'+t[0]+'">'+t[1]+'</button>').join("");
+  const arr=libFiltered();
+  const byUso=[...arr].sort((a,b)=>(b.ultimoUso||0)-(a.ultimoUso||0)).slice(0,3);
+  const card=e=>{
+    const sel=S.libSelId===e.id;
+    const sample=e.kind==="set" ? e.raw.speakerIds.map(id=>{const t=LIB.speakers.find(x=>x.id===id); return t?t.color:"#969696";}) : null;
+    let prev;
+    if(e.kind==="set"){
+      prev='<span class="p-preview">'+e.raw.speakerIds.map(id=>{const t=LIB.speakers.find(x=>x.id===id); return '<span class="dot" style="background:'+(t?t.color:"#969696")+'" title="'+esc(t?t.speakerName:id)+'"></span>';}).join("")+'</span>';
+    } else {
+      prev='<span class="p-preview"><span class="sample" style="'+previewStyle(e.style)+'">Preview</span></span>';
+    }
+    let nameHtml;
+    if(S.libRenamingId===e.id){
+      nameHtml='<span style="display:flex;gap:8px;align-items:center"><input class="field rename-input" id="libRenameInput" value="'+esc(e.name)+'" aria-label="Nuevo nombre de la plantilla"><button class="icon-btn active" data-act="lib-rename-ok" data-id="'+e.id+'" aria-label="Confirmar renombre" title="Confirmar renombre"><svg><use href="#i-check"/></svg></button><button class="icon-btn" data-act="lib-rename-cancel" aria-label="Cancelar renombre" title="Cancelar"><svg><use href="#i-x"/></svg></button></span>';
+    } else {
+      const dotCol = e.kind==="hablante" ? e.color : (e.style?e.style.color:"#969696");
+      nameHtml='<span class="nm"><span class="dot" style="background:'+esc(dotCol)+';width:12px;height:12px"></span>'+esc(e.name)+'</span>';
+    }
+    let menu="";
+    if(S.libMenuId===e.id){
+      menu='<span class="menu" style="position:absolute;top:40px;right:8px;min-width:176px">'+
+        '<button data-act="lib-rename" data-id="'+e.id+'">Renombrar</button>'+
+        '<div class="m-sep"></div>'+
+        '<button class="dng" data-act="lib-delete" data-id="'+e.id+'" data-type="'+e.kind+'">Eliminar plantilla</button></span>';
+    }
+    return '<div class="lib-card'+(sel?" sel":"")+'" data-act="lib-select" data-id="'+e.id+'" role="button" tabindex="0" aria-selected="'+sel+'" title="Seleccionar «'+esc(e.name)+'»">'+
+      prev+
+      '<button class="card-kebab" data-act="lib-menu" data-id="'+e.id+'" aria-label="Gestionar plantilla '+esc(e.name)+'" title="Gestionar: renombrar o eliminar (no afecta a proyectos que ya la copiaron)">•••</button>'+
+      menu+
+      '<span class="meta">'+nameHtml+'<span class="dt t11 mono">rev '+e.rev+' · usado '+relTime(e.ultimoUso)+'</span><span class="kind t11">'+esc(e.meta)+'</span></span></div>';
+  };
+  const row=e=>{
+    let nameHtml;
+    if(S.libRenamingId===e.id){
+      nameHtml='<span style="display:flex;gap:8px;align-items:center"><input class="field rename-input" id="libRenameInput" value="'+esc(e.name)+'" aria-label="Nuevo nombre de la plantilla"><button class="icon-btn active" data-act="lib-rename-ok" data-id="'+e.id+'" aria-label="Confirmar renombre" title="Confirmar renombre"><svg><use href="#i-check"/></svg></button><button class="icon-btn" data-act="lib-rename-cancel" aria-label="Cancelar renombre" title="Cancelar"><svg><use href="#i-x"/></svg></button><span class="t11 dim3">renombrando (las copias en proyectos no cambian)</span></span>';
+    } else {
+      nameHtml='<div><div class="nm">'+esc(e.name)+'</div><div class="dt t11 mono">rev '+e.rev+' · '+esc(e.meta)+'</div></div>';
+    }
+    const prev=e.kind==="set"
+      ? '<span class="mini-prev">'+e.raw.speakerIds.slice(0,5).map(id=>{const t=LIB.speakers.find(x=>x.id===id); return '<span class="dot" style="background:'+(t?t.color:"#969696")+';width:12px;height:12px"></span>';}).join("")+'</span>'
+      : '<span class="mini-prev"><span class="sample" style="'+previewStyle(e.style)+'">Preview</span></span>';
+    return '<div class="lib-row" data-act="lib-select" data-id="'+e.id+'" role="button" tabindex="0" title="Seleccionar «'+esc(e.name)+'»">'+prev+nameHtml+'<span class="spacer"></span><span class="t11 dim3">'+relTime(e.ultimoUso)+'</span><button class="icon-btn" data-act="lib-menu" data-id="'+e.id+'" aria-label="Gestionar plantilla '+esc(e.name)+'" title="Gestionar: renombrar o eliminar">•••</button></div>';
+  };
+  $("#libContent").innerHTML =
+    '<div class="lib-section"><h3 class="t11">Recientes</h3><div class="lib-grid">'+byUso.map(card).join("")+'</div></div>' +
+    '<div class="lib-section"><h3 class="t11">Todos</h3>'+arr.map(row).join("")+'</div>';
+  $("#libApply").disabled = !S.libSelId;
+  const ri=$("#libRenameInput"); if(ri){ ri.focus(); ri.select(); }
+}
+function relTime(ts){ if(!ts) return "nunca"; const d=Math.floor((Date.now()-ts)/86400000); if(d<=0) return "hoy"; if(d===1) return "hace 1 d"; if(d<30) return "hace "+d+" d"; return "hace "+Math.floor(d/7)+" sem"; }
+function openLib(ctx){
+  S.libCtx=ctx||{kind:"preset"};
+  S.libType = S.libCtx.kind==="newSpeakerForMap" ? "hablante" : "estilo";
+  S.libSelId=null; S.libMenuId=null; S.libRenamingId=null; S.libQuery="";
+  $("#libSearch").value="";
+  $("#libTitle").textContent = S.libCtx.kind==="speakerStyle" ? "Estilo desde biblioteca" : (S.libCtx.kind==="newSpeakerForMap" ? "Crear hablante desde biblioteca" : "Desde biblioteca");
+  $("#libSub").textContent = S.libCtx.kind==="speakerStyle" ? "Se copiará al proyecto y se asignará a este speaker" : (S.libCtx.kind==="newSpeakerForMap" ? "El speaker elegido se creará en el proyecto y quedará asignado en el mapeo" : "Aplicar copia al proyecto · la biblioteca no se modifica");
+  $("#libOverlay").classList.remove("hidden");
+  renderLib();
+}
+function closeLib(){
+  $("#libOverlay").classList.add("hidden");
+  if(S.libCtx && S.libCtx.kind==="newSpeakerForMap"){
+    const row=S.mapRows[S.libCtx.index];
+    if(row && row.choice==="__new__"){ row.choice=S.mapPrevChoice[S.libCtx.index]||""; renderMapRows(); }
+  }
+}
+function applyLibSelection(){
+  const e=libEntries().find(x=>x.id===S.libSelId); if(!e) return;
+  e.raw.ultimoUso=Date.now();
+  const ctx=S.libCtx||{kind:"preset"};
+  if(e.kind==="estilo"){
+    const p=Object.assign({id:nid("p"), name:e.name}, clone(e.style), {origin:{id:e.id,name:e.name,rev:e.rev,hash:hashStyle(Object.assign({},e.style))}});
+    // hashStyle espera campos planos: recalcular sobre la copia
+    p.origin.hash=hashStyle(p);
+    S.presets.push(p);
+    let undoFn=()=>{ S.presets=S.presets.filter(x=>x.id!==p.id); renderAll(false); };
+    if(ctx.kind==="speakerStyle"){
+      const sp=spk(ctx.speakerId); const prevId=sp?sp.presetId:null;
+      if(sp) sp.presetId=p.id;
+      S.openPresetId=p.id;
+      showToast("Estilo «"+e.name+"» copiado y asignado a "+(sp?sp.name:"")+" (solo este proyecto)", ()=>{ if(sp) sp.presetId=prevId; undoFn(); });
+    } else {
+      S.openPresetId=p.id; S.tab="presets";
+      showToast("Copia «"+e.name+"» añadida a este proyecto", undoFn);
+    }
+  } else if(e.kind==="hablante"){
+    const sp=speakerFromTemplate(e.raw); S.speakers.push(sp);
+    if(ctx.kind==="newSpeakerForMap"){
+      const row=S.mapRows[ctx.index]; if(row) row.choice=sp.id;
+      showToast("Hablante «"+sp.name+"» creado desde la biblioteca y asignado en el mapeo");
+      closeLib(); renderMapRows(); renderAll(false); return;
+    }
+    const before=[...S.speakers].slice(0,-1), beforeP=[...S.presets].slice(0,-1);
+    showToast("Speaker «"+sp.name+"» añadido desde la biblioteca (copia)", ()=>{ S.speakers=before; S.presets=beforeP; renderAll(false); });
+  } else if(e.kind==="set"){
+    const before=[...S.speakers], beforeP=[...S.presets];
+    e.raw.speakerIds.forEach(id=>{ const t=LIB.speakers.find(x=>x.id===id); if(t) S.speakers.push(speakerFromTemplate(t)); });
+    showToast("Set «"+e.name+"» añadido a este proyecto (copias)", ()=>{ S.speakers=before; S.presets=beforeP; renderAll(false); });
+  }
+  closeLib(); renderAll(false);
+}
+
+/* ---------- Menús (app / vista / ctx) ---------- */
+function closeMenus(){ $("#appMenu").classList.add("hidden"); $("#vistaMenu").classList.add("hidden"); $("#ctxMenu").classList.add("hidden"); S.menuOpen=null; document.querySelectorAll("#menus>button").forEach(b=>b.classList.remove("open")); }
+function placeMenu(el, anchorEl, alignRight){
+  const app=$("#app").getBoundingClientRect(), r=anchorEl.getBoundingClientRect();
+  el.style.top=(r.bottom-app.top+4)+"px";
+  el.style.left= alignRight ? "" : (r.left-app.left)+"px";
+  if(alignRight) el.style.right=(app.right-r.right)+"px"; else el.style.right="";
+}
+function appMenuItems(name){
+  if(name==="file") return [
+    ["Nuevo proyecto…","np-open","Ctrl+N"],["Abrir proyecto…","demo-toast","Ctrl+O"],["Guardar proyecto","demo-toast","Ctrl+S"],["m-sep"],
+    ["m-head","Biblioteca global"],
+    ["Exportar biblioteca…","lib-export",""],["Importar biblioteca…","lib-import",""]
+  ];
+  if(name==="import") return [["Subtítulos SRT…","import-srt",""],["AutoSubs…","import-autosubs",""],["Proyecto…","import-proyecto",""]];
+  if(name==="edit") return [["Dividir en el playhead","split","S"],["Unir con la anterior","merge","M"],["Eliminar línea activa","delete-line","Supr"],["m-sep"],["Deshacer","demo-toast","Ctrl+Z"]];
+  if(name==="export") return [["Resumen previo y exportar…","open-export",""],["Exportar SRT…","export-quick-srt",""],["Exportar ASS…","export-quick-ass",""]];
+  return [["Acerca de OpenDialogue (demo)","demo-toast",""]];
+}
+function openAppMenu(name, btn){
+  const el=$("#appMenu"); const same=S.menuOpen===name;
+  closeMenus(); if(same) return;
+  S.menuOpen=name; btn.classList.add("open");
+  el.innerHTML=appMenuItems(name).map(it=>{
+    if(it[0]==="m-sep") return '<div class="m-sep"></div>';
+    if(it[0]==="m-head") return '<div class="m-head">'+esc(it[1])+'</div>';
+    return '<button data-act="menu-item" data-m="'+it[1]+'">'+esc(it[0])+(it[2]?'<span class="sc">'+esc(it[2])+'</span>':"")+'</button>';
+  }).join("");
+  el.classList.remove("hidden"); placeMenu(el, btn, false);
+}
+function renderVistaMenu(){
+  const el=$("#vistaMenu");
+  const item=(act,label,state,on)=>'<button data-act="'+act+'" '+(on?'':'')+'><span style="width:16px;text-align:center;color:var(--acento)">'+(on?"●":"")+'</span>'+label+(state?'<span class="sc">'+state+'</span>':"")+'</button>';
+  el.innerHTML='<div class="m-head">Altura de pistas</div>'+
+    [["28px","Pequeña","S"],["36px","Mediana","M"],["48px","Grande","L"]].map(o=>item("vista-h","vista-h",o[1],o[2],S.trackH===o[0])).join("")+
+    '<div class="m-sep"></div>'+
+    '<button data-act="vista-hide"><span style="width:16px;text-align:center;color:var(--acento)">'+(S.hideEmpty?"✓":"")+'</span>Ocultar vacías<span class="sc">'+(S.hideEmpty?"on":"off")+'</span></button>';
+  // corregir data-act de alturas (se fija abajo vía dataset en el handler)
+  el.querySelectorAll("[data-act='vista-h']").forEach((b,i)=>{ b.dataset.h=["28px","36px","48px"][i]; });
+}
+function openCtxMenu(lineId, x, y){
+  const el=$("#ctxMenu"); const l=lineById(lineId); if(!l) return;
+  const sp=l.speakerId?spk(l.speakerId):null;
+  el.innerHTML=
+    '<button data-act="ctx-split">Dividir en el playhead <span class="sc">S</span></button>'+
+    '<button data-act="ctx-merge">Unir con la anterior <span class="sc">M</span></button>'+
+    '<button data-act="ctx-delete">Eliminar <span class="sc">Supr</span></button>'+
+    '<div class="m-sep"></div><div class="m-head">Asignar hablante · tecla</div>'+
+    '<div style="display:flex;gap:8px;padding:4px 8px 8px">'+S.speakers.map(s=>'<button class="chip" style="flex:1;justify-content:center;padding:0 4px" data-act="ctx-assign" data-id="'+s.id+'" title="'+esc(s.name)+' (tecla '+esc(s.tecla||"·")+')"><span class="keycap">'+esc(s.tecla||"·")+'</span><span class="dot" style="background:'+esc(s.color)+'"></span></button>').join("")+'</div>';
+  el.classList.remove("hidden");
+  const app=$("#app").getBoundingClientRect();
+  let lx=x-app.left, ly=y-app.top;
+  const mw=238, mh=210;
+  if(lx+mw>app.width-8) lx=app.width-mw-8;
+  if(ly+mh>app.height-8) ly=app.height-mh-8;
+  el.style.left=lx+"px"; el.style.top=ly+"px"; el.style.right=""; el.style.minWidth=mw+"px";
+  S.ctxLineId=lineId;
+}
+
+/* ---------- Nuevo proyecto ---------- */
+function renderNpOptionsOld(){
+  const opt=(mode,title,sub,extra)=>
+    '<button class="radio-card'+(S.npMode===mode?" on":"")+'" data-act="np-mode" data-m="'+mode+'" role="radio" aria-checked="'+(S.npMode===mode)+'"><span class="rad"></span><span><span class="t14" style="font-weight:600">'+title+'</span><span class="rc-sub dim2" style="display:block">'+sub+'</span>'+(extra||"")+'</span></button>';
+  const set=LIB.sets[0];
+  const chips=set.speakerIds.map(id=>{ const t=LIB.speakers.find(x=>x.id===id); return t?'<span class="spk-chip"><span class="dot" style="background:'+t.color+'"></span><span class="keycap">'+esc(t.tecla)+'</span>'+esc(t.speakerName)+'</span>':""; }).join("");
+  const sueltos=LIB.speakers.map(t=>
+    '<span class="checkrow" data-act="np-check" data-id="'+t.id+'" role="checkbox" aria-checked="'+S.npChecked.has(t.id)+'"><span class="cbx'+(S.npChecked.has(t.id)?" on":"")+'">'+(S.npChecked.has(t.id)?"✓":"")+'</span><span class="dot" style="background:'+t.color+'"></span>'+esc(t.speakerName)+' <span class="dim3">· estilo «'+esc(t.styleNombre||t.name)+'»</span></span>'
+  ).join("");
+  $("#npOptions").innerHTML =
+    opt("blanco","Proyecto en blanco","Sin speakers. Los creas al asignar la primera línea.")+
+    opt("set","Set de la biblioteca","«"+set.name+"» · rev "+set.rev+" · "+set.speakerIds.length+" speakers con su estilo copiado", '<span class="spk-chips">'+chips+'</span>')+
+    opt("sueltos","Speakers sueltos","Elige plantillas de hablante de la biblioteca:", sueltos);
+}
+function renderNpOptions(){
+  const titleEl=$("#npTitle"), cb=$("#npCreate");
+  if(titleEl) titleEl.textContent = S.npImportTarget==="current" ? "Importar a este proyecto" : "Nuevo proyecto";
+  if(cb) cb.textContent = S.npImportTarget==="current" ? "Importar" : (S.npOrigin==="autosubs" ? "Crear e importar…" : "Crear proyecto");
+  const subradio=(mode,label,sub)=>{
+    const on=S.npMode===mode;
+    return '<span class="checkrow" data-act="np-mode" data-m="'+mode+'" role="radio" aria-checked="'+on+'"><span class="cbx'+(on?" on":"")+'">'+(on?"✓":"")+'</span><span><b>'+label+'</b>'+(sub?' <span class="dim3 t11">'+sub+'</span>':"")+'</span></span>';
+  };
+  const set=LIB.sets[0];
+  const chips=set.speakerIds.map(id=>{ const t=LIB.speakers.find(x=>x.id===id); return t?'<span class="spk-chip"><span class="dot" style="background:'+t.color+';width:8px;height:8px"></span><span class="keycap">'+esc(t.tecla)+'</span>'+esc(t.speakerName)+'</span>':""; }).join("");
+  const sueltosList=LIB.speakers.map(t=>
+    '<span class="checkrow" data-act="np-check" data-id="'+t.id+'" role="checkbox" aria-checked="'+S.npChecked.has(t.id)+'" style="margin-left:24px"><span class="cbx'+(S.npChecked.has(t.id)?" on":"")+'">'+(S.npChecked.has(t.id)?"✓":"")+'</span><span class="dot" style="background:'+t.color+'"></span>'+esc(t.speakerName)+' <span class="dim3">· estilo «'+esc(t.name)+'»</span></span>'
+  ).join("");
+  const videoExtra='<span class="np-subopts">'+
+    subradio("blanco","En blanco","sin speakers todavía")+
+    subradio("set","Set de la biblioteca","«Voces del canal» · 5 speakers con su estilo copiado")+
+    (S.npMode==="set"?'<span class="spk-chips" style="margin:4px 0 4px 24px">'+chips+'</span>':"")+
+    subradio("sueltos","Speakers sueltos","plantillas de hablante a tu elección")+
+    (S.npMode==="sueltos"?sueltosList:"")+
+    '</span>';
+  const fileRow=(kind,label)=>'<span class="np-file"><span class="field mono t11" style="flex:1;display:flex;align-items:center;overflow:hidden;white-space:nowrap">'+(S.npFile[kind]||label)+'</span><span class="chip" data-act="np-choose-file" data-kind="'+kind+'" role="button">Elegir '+kind.toUpperCase()+'…</span></span>';
+  const srtExtra=fileRow("srt","subtitulos.srt (demo)")+
+    '<span class="rc-sub dim2" style="display:block">Todas las líneas entran sin asignar. Al terminar, Subtitles se abre filtrado por «sin asignar» con el foco listo para asignar con <span class="mono">1</span>–<span class="mono">5</span>.</span>'+
+    '<span class="rc-sub dim2" style="display:block">'+(S.npImportTarget==="current"?"Speakers: se mantienen los del proyecto actual.":"Speakers del proyecto: Set «Voces del canal» (5), con su estilo copiado.")+'</span>';
+  const autoExtra=fileRow("autosubs","autosubs.srt (demo)")+
+    '<span class="rc-sub dim2" style="display:block">Trae hablantes («Speaker 1/2/3»). Tras importar se abre el <b>mapeo</b> a los hablantes del proyecto, con sugerencia automática; también puedes crear hablantes nuevos desde la biblioteca.</span>'+(S.npImportTarget==="new"?'<span class="rc-sub dim2" style="display:block">Speakers del proyecto: Set «Voces del canal» (5).</span>':"");
+  const card=(o,title,sub,extra)=>
+    '<button class="radio-card'+(S.npOrigin===o?" on":"")+'" data-act="np-origin" data-o="'+o+'" role="radio" aria-checked="'+(S.npOrigin===o)+'"><span class="rad"></span><span style="flex:1;min-width:0"><span class="t14" style="font-weight:600">'+title+'</span><span class="rc-sub dim2" style="display:block">'+sub+'</span>'+(extra||"")+'</span></button>';
+  $("#npOptions").innerHTML =
+    card("video","Solo vídeo","Un proyecto nuevo desde un vídeo, en blanco o con speakers de la biblioteca.",videoExtra)+
+    card("srt","Vídeo + SRT plano","Importa subtítulos sin hablantes y asígnalos aquí con las teclas.",srtExtra)+
+    card("autosubs","Vídeo + AutoSubs","Importa con hablantes y mapea cada uno a tu proyecto en un diálogo.",autoExtra);
+}
+function seedSrtLines(){
+  const texts=["Grabando, grabando, grabando","esto es una prueba de importación","mira cómo se mueve la cámara","de nuevo por aquí con el vídeo","quédate con este momento","vamos otra vez desde el principio","justo en ese momento lo vi claro","no puede ser verdad esto","seguimos un rato más por aquí","fíjate en la esquina de la pantalla","esto ya está casi terminado","otra vuelta más al tema","y después ya veremos qué pasa","fin de la prueba de importación"];
+  S.lines=texts.map((t,i)=>({id:nid("ln"), start:+(1+i*3).toFixed(2), end:+(2.6+i*3).toFixed(2), text:t, speakerId:null}));
+}
+function applySrtImport(){
+  seedSrtLines();
+  S.filter="nospk"; S.tab="subs"; S.query="";
+  if(S.lines[0]){ S.activeId=S.lines[0].id; S.anchorId=S.lines[0].id; S.selected=new Set([S.lines[0].id]); S.currentTime=S.lines[0].start; }
+  $("#newProjectOverlay").classList.add("hidden");
+  renderAll(false);
+  setTimeout(()=>{ const el=$("#subList"); if(el) el.focus(); },0);
+  showToast("SRT importado: "+S.lines.length+" líneas sin asignar. Asigna con 1–5 y avanzará sola.");
+}
+function genAutosubsFound(){
+  const bank=["seguimos grabando esto","mira cómo se mueve","esto es una prueba","de nuevo por aquí","quédate con esto","vamos otra vez","justo en ese momento","no puede ser verdad","otra vez por aquí","fíjate en esto","seguimos en directo","esto ya está casi"];
+  const groups=[["Speaker 1",18],["Speaker 2",12],["Speaker 3",9]];
+  const out=[]; let t=1, bi=0;
+  groups.forEach(([name,count])=>{
+    for(let i=0;i<count;i++){ out.push({found:name, start:+t.toFixed(2), end:+(t+1.7).toFixed(2), text:bank[bi++%bank.length]}); t+=2.2; }
+  });
+  S.autosubsFound=out;
+}
+function openMapping(){
+  const counts=[]; const seen=new Map();
+  S.autosubsFound.forEach(l=>seen.set(l.found,(seen.get(l.found)||0)+1));
+  seen.forEach((count,found)=>counts.push({found,count}));
+  S.mapRows=counts.map((g,i)=>{
+    const byName=S.speakers.find(s=>s.name.toLowerCase()===g.found.toLowerCase());
+    const sugg=byName?byName.id:(S.speakers[i]?S.speakers[i].id:"");
+    return {found:g.found, count:g.count, choice:sugg};
+  });
+  renderMapRows();
+  $("#mapOverlay").classList.remove("hidden");
+}
+function renderMapRows(){
+  $("#mapRows").innerHTML=S.mapRows.map((r,i)=>{
+    const opts='<option value=""'+(r.choice===""?" selected":"")+'>Dejar sin asignar</option>'+
+      S.speakers.map(sp=>'<option value="'+sp.id+'"'+(r.choice===sp.id?" selected":"")+'>'+esc(sp.name)+' (tecla '+esc(sp.tecla||"·")+')</option>').join("")+
+      '<option value="__new__"'+(r.choice==="__new__"?" selected":"")+'>＋ Crear nuevo desde biblioteca…</option>';
+    return '<div class="map-row"><div><div class="found-name">'+esc(r.found)+'</div><div class="found-count t11">'+r.count+' líneas</div></div><div class="arrow">→</div>'+
+      '<select class="field" data-field="map-choice" data-id="'+i+'" aria-label="Hablante del proyecto para '+esc(r.found)+'">'+opts+'</select></div>';
+  }).join("") || '<p class="t11 dim3">Sin hablantes encontrados en el fichero.</p>';
+}
+function applyMapping(){
+  const byFound={}; S.mapRows.forEach(r=>{ byFound[r.found]=r.choice&&r.choice!=="__new__"?r.choice:null; });
+  S.lines=S.autosubsFound.map(l=>({id:nid("ln"), start:l.start, end:l.end, text:l.text, speakerId:byFound[l.found]||null}));
+  S.lines.sort((a,b)=>a.start-b.start);
+  const unassigned=S.lines.filter(l=>!l.speakerId).length;
+  if(S.lines[0]){ S.activeId=S.lines[0].id; S.anchorId=S.lines[0].id; S.selected=new Set([S.lines[0].id]); S.currentTime=S.lines[0].start; }
+  S.filter=unassigned?"nospk":"all"; S.tab="subs"; S.query="";
+  $("#mapOverlay").classList.add("hidden");
+  renderAll(false);
+  setTimeout(()=>{ const el=$("#subList"); if(el) el.focus(); },0);
+  showToast("AutoSubs importado: "+(S.lines.length-unassigned)+" asignadas, "+unassigned+" sin asignar.");
+}
+function openNpDialog(origin,target){
+  S.npOrigin=origin||"video"; S.npImportTarget=target||"new";
+  renderNpOptions();
+  $("#newProjectOverlay").classList.remove("hidden");
+}
+function createProjectFromDialog(){
+  if(S.npImportTarget==="current"){
+    if(S.npOrigin==="srt"){ applySrtImport(); return; }
+    if(S.npOrigin==="autosubs"){ genAutosubsFound(); $("#newProjectOverlay").classList.add("hidden"); openMapping(); return; }
+    S.npImportTarget="new"; // «Proyecto» desde Import = flujo de proyecto nuevo
+  }
+  if(S.npOrigin==="srt"){ buildProject("set",[]); applySrtImport(); return; }
+  if(S.npOrigin==="autosubs"){ buildProject("set",[]); genAutosubsFound(); $("#newProjectOverlay").classList.add("hidden"); openMapping(); return; }
+  const mode=S.npMode;
+  buildProject(mode,[...S.npChecked]);
+  $("#newProjectOverlay").classList.add("hidden");
+  S.tab="subs"; S.filter="all"; S.query="";
+  renderAll(false);
+  const n=S.speakers.length;
+  showToast(mode==="blanco" ? "Proyecto en blanco creado" : "Proyecto creado con "+n+" hablante"+(n===1?"":"s")+" desde la biblioteca (copias)", null);
+}
+function createProjectFromDialogOld(){
+  const mode=S.npMode;
+  buildProject(mode, [...S.npChecked]);
+  $("#newProjectOverlay").classList.add("hidden");
+  S.tab="subs"; S.filter="all"; S.query="";
+  renderAll(false);
+  const n=S.speakers.length;
+  showToast(mode==="blanco" ? "Proyecto en blanco creado" : "Proyecto creado con "+n+" hablante"+(n===1?"":"s")+" desde la biblioteca (copias)", null);
+}
+
+/* ---------- Acciones de línea ---------- */
+function splitActive(){
+  const l=activeLine(); if(!l) return;
+  const mid=(l.start+l.end)/2;
+  const at=(S.currentTime>l.start && S.currentTime<l.end) ? S.currentTime : mid;
+  const words=l.text.trim().split(/\s+/).filter(Boolean);
+  const half=Math.ceil(words.length/2);
+  const t1=words.slice(0,half).join(" "), t2=words.slice(half).join(" ");
+  const snap=clone(S.lines), idx=S.lines.findIndex(x=>x.id===l.id);
+  const second={id:nid("ln"), start:+at.toFixed(2), end:l.end, text:t2, speakerId:l.speakerId};
+  l.end=+at.toFixed(2); l.text=t1;
+  S.lines.splice(idx+1,0,second);
+  S.lines.sort((a,b)=>a.start-b.start);
+  activateLine(second.id);
+  showToast("Línea dividida en "+fmtT(at), ()=>{ S.lines=snap; renderAll(false); });
+}
+function mergeActive(){
+  const idx=S.lines.findIndex(l=>l.id===S.activeId); if(idx<=0){ showToast("No hay línea anterior para unir"); return; }
+  const prev=S.lines[idx-1], cur=S.lines[idx];
+  const snap=clone(S.lines);
+  prev.end=cur.end; prev.text=(prev.text+" "+cur.text).trim();
+  S.lines.splice(idx,1);
+  activateLine(prev.id);
+  showToast("Líneas unidas", ()=>{ S.lines=snap; renderAll(false); });
+}
+function deleteActive(){
+  const l=activeLine(); if(!l) return;
+  const snap=clone(S.lines), idx=S.lines.findIndex(x=>x.id===l.id);
+  S.lines.splice(idx,1); S.selected.delete(l.id);
+  const next=S.lines[Math.min(idx,S.lines.length-1)];
+  if(next){ S.activeId=next.id; S.selected=new Set([next.id]); S.currentTime=next.start; }
+  renderAll(false);
+  showToast("Línea eliminada", ()=>{ S.lines=snap; renderAll(false); });
+}
+
+/* ---------- Inicialización de eventos ---------- */
+function renderAll(scrollActive){
+  renderTransport();
+  renderTimeline();
+  renderExportPop();
+  const keepSearch = S.tab==="subs" ? ($("#subSearch")?$("#subSearch").value:S.query) : "";
+  if(S.tab==="subs"){ S.query = keepSearch!==undefined?keepSearch:S.query; }
+  renderPanel();
+  if(S.tab==="subs"){ renderAssignBox(); }
+  if(scrollActive!==false && S.tab==="subs") renderSubsList(true);
+  placePlayhead();
+}
+function init(){
+  buildProject("set", []);
+  renderAll(false);
+  renderNpOptions();
+  $("#newProjectOverlay").classList.remove("hidden");
+
+  document.addEventListener("click", e=>{
+    const menuBtn=e.target.closest("#menus>button");
+    if(menuBtn){ openAppMenu(menuBtn.dataset.menu, menuBtn); return; }
+    if(!e.target.closest("#appMenu") && !e.target.closest("#vistaMenu") && !e.target.closest("#ctxMenu") && !e.target.closest("#vistaBtn")) closeMenus();
+    const actEl=e.target.closest("[data-act]");
+    // clic en clip sin menú contextual
+    const clip=e.target.closest(".clip");
+    if(clip && !e.target.closest("[data-act]")){ activateLine(clip.dataset.line); return; }
+    if(!actEl) return;
+    const act=actEl.dataset.act;
+    switch(act){
+      case "tab": S.tab=actEl.dataset.tab; renderPanel(); break;
+      case "filter": S.filter=actEl.dataset.f; renderPanel(); break;
+      case "assign-speaker": assignSpeaker(actEl.dataset.id, true); break;
+      case "verify-jump": {
+        const kind=actEl.dataset.k;
+        const cand=S.lines.find(l=>lineIssues(l).includes(kind));
+        $("#exportPop").classList.add("hidden");
+        if(kind==="cps"||kind==="overlap"||kind==="empty"||kind==="nospk"){ S.filter = kind==="nospk" ? "nospk" : "warn"; }
+        S.tab="subs"; renderPanel();
+        if(cand) activateLine(cand.id);
+        break;
+      }
+      case "open-export": $("#exportPop").classList.toggle("hidden"); renderExportPop(); closeMenus(); break;
+      case "close-export": $("#exportPop").classList.add("hidden"); break;
+      case "export-fake": showToast("Exportado "+actEl.dataset.f+" (demo: sin archivo real)"); $("#exportPop").classList.add("hidden"); break;
+      case "menu-item": {
+        const m=actEl.dataset.m; closeMenus();
+        if(m==="np-open"){ openNpDialog("video","new"); }
+        else if(m==="import-srt"){ openNpDialog("srt","current"); }
+        else if(m==="import-autosubs"){ openNpDialog("autosubs","current"); }
+        else if(m==="import-proyecto"){ openNpDialog("video","new"); }
+        else if(m==="open-export"){ $("#exportPop").classList.remove("hidden"); renderExportPop(); }
+        else if(m==="export-quick-srt"||m==="export-quick-ass"){ $("#exportPop").classList.remove("hidden"); renderExportPop(); }
+        else if(m==="lib-export") showToast("Biblioteca exportada como biblioteca.json (demo)");
+        else if(m==="lib-import") showToast("Biblioteca importada y fusionada (demo: sin cambios)");
+        else if(m==="split") splitActive();
+        else if(m==="merge") mergeActive();
+        else if(m==="delete-line") deleteActive();
+        else showToast("Acción demo (sin lógica real en el prototipo)");
+        break;
+      }
+      case "vista-h": S.trackH=actEl.dataset.h; renderTimeline(); renderVistaMenu(); break;
+      case "vista-hide": S.hideEmpty=!S.hideEmpty; renderTimeline(); renderVistaMenu(); break;
+      case "ctx-split": splitActive(); closeMenus(); break;
+      case "ctx-merge": mergeActive(); closeMenus(); break;
+      case "ctx-delete": deleteActive(); closeMenus(); break;
+      case "ctx-assign": assignSpeaker(actEl.dataset.id,false); closeMenus(); break;
+      /* speakers */
+      case "sp-color": { const sp=spk(actEl.dataset.id); const i=PALETTE.indexOf(sp.color); sp.color=PALETTE[(i+1)%PALETTE.length]; renderAll(false); break; }
+      case "sp-mute": { const sp=spk(actEl.dataset.id); sp.mute=!sp.mute; renderAll(false); break; }
+      case "sp-solo": { const sp=spk(actEl.dataset.id); sp.solo=!sp.solo; renderAll(false); break; }
+      case "sp-save-lib": { const sp=spk(actEl.dataset.id); const p=presetOfSpeaker(sp);
+        const entry={id:nid("lib"), name:nombreLibre(sp.name, LIB.speakers.map(e=>e.name)), speakerName:sp.name, tecla:sp.tecla, color:sp.color, rev:1, ultimoUso:Date.now(), style:styleFields(p||defaultPreset())};
+        LIB.speakers.push(entry);
+        showToast("Speaker «"+sp.name+"» guardado en la biblioteca", ()=>{ LIB.speakers=LIB.speakers.filter(x=>x.id!==entry.id); });
+        break; }
+      case "sp-lib": openLib({kind:"speakerStyle", speakerId:actEl.dataset.id}); break;
+      /* presets */
+      case "preset-new": { const base=S.presets.find(p=>p.id===S.openPresetId)||S.presets[0]; if(!base){showToast("No hay preset abierto del que partir");break;}
+        const np=Object.assign({id:nid("p"), name:nombreLibre(base.name,S.presets.map(x=>x.name))}, clone(styleFields(base)), {origin:null});
+        S.presets.push(np); S.openPresetId=np.id; renderAll(false); showToast("Preset «"+np.name+"» creado en este proyecto"); break; }
+      case "open-lib": openLib({kind:"preset"}); break;
+      case "preset-menu": { const id=actEl.dataset.id; S.openPresetId=id; renderAll(false);
+        const p=S.presets.find(x=>x.id===id); const card=actEl.closest(".preset-card");
+        const menu=document.createElement("div"); menu.className="menu"; menu.id="presetCardMenu";
+        menu.innerHTML='<button data-act="pm-save" data-id="'+id+'">Guardar en biblioteca</button><button data-act="pm-duplicate" data-id="'+id+'">Duplicar</button><button data-act="pm-rename" data-id="'+id+'">Renombrar</button><div class="m-sep"></div><button class="dng" data-act="pm-delete" data-id="'+id+'">Eliminar preset</button>';
+        card.appendChild(menu);
+        const cr=card.getBoundingClientRect(); menu.style.top=(actEl.getBoundingClientRect().bottom-cr.top+4)+"px"; menu.style.right="8px";
+        break; }
+      case "pm-save": { const p=S.presets.find(x=>x.id===actEl.dataset.id); const m=$("#presetCardMenu"); if(m)m.remove(); if(p) savePresetToLibrary(p); break; }
+      case "pm-duplicate": { const p=S.presets.find(x=>x.id===actEl.dataset.id); const m=$("#presetCardMenu"); if(m)m.remove();
+        if(p){ const np=Object.assign({id:nid("p"), name:nombreLibre(p.name,S.presets.map(x=>x.name))}, clone(styleFields(p)), {origin: clone(p.origin)}); S.presets.push(np); S.openPresetId=np.id; renderAll(false); showToast("Preset duplicado: «"+np.name+"»"); } break; }
+      case "pm-rename": { const m=$("#presetCardMenu"); if(m)m.remove(); const inp=document.querySelector('.p-name[data-id="'+actEl.dataset.id+'"]'); if(inp){ inp.focus(); inp.select(); } break; }
+      case "pm-delete": { const id=actEl.dataset.id; const m=$("#presetCardMenu"); if(m)m.remove();
+        if(S.presets.length<=1){ showToast("Debe quedar al menos un preset en el proyecto"); break; }
+        const idx=S.presets.findIndex(x=>x.id===id); const removed=S.presets[idx];
+        S.presets.splice(idx,1); if(S.openPresetId===id) S.openPresetId=S.presets[0].id;
+        renderAll(false);
+        showToast("Preset «"+removed.name+"» eliminado", ()=>{ S.presets.splice(idx,0,removed); renderAll(false); });
+        break; }
+      case "preset-bold": { const p=S.presets.find(x=>x.id===actEl.dataset.id); p.bold=!p.bold; renderAll(false); break; }
+      case "preset-italic": { const p=S.presets.find(x=>x.id===actEl.dataset.id); p.italic=!p.italic; renderAll(false); break; }
+      case "preset-color-cycle": { const p=S.presets.find(x=>x.id===actEl.dataset.id); const i=PALETTE.indexOf(p.color); p.color=PALETTE[(i+1)%PALETTE.length]; renderAll(false); break; }
+      case "preset-update-origin": { const p=S.presets.find(x=>x.id===actEl.dataset.id); const os=originState(p); if(!os||os.missing) break;
+        const snap=clone(p); Object.assign(p, clone(os.entry.style)); p.origin.rev=os.entry.rev; p.origin.hash=hashStyle(p);
+        showToast("«"+p.name+"» actualizada desde la biblioteca (rev "+os.entry.rev+")", ()=>{ Object.assign(p,snap); renderAll(false); }); renderAll(false); break; }
+      case "preset-overwrite": { const p=S.presets.find(x=>x.id===actEl.dataset.id); if(p) confirmOverwrite(p); break; }
+      case "preset-save-lib": { const p=S.presets.find(x=>x.id===actEl.dataset.id); if(p) savePresetToLibrary(p); break; }
+      /* biblioteca */
+      case "lib-type": S.libType=actEl.dataset.t; S.libSelId=null; S.libMenuId=null; renderLib(); break;
+      case "lib-select": if(!e.target.closest(".card-kebab") && !e.target.closest("[data-act='lib-menu']") && !e.target.closest("[data-act^='lib-rename']") && !e.target.closest("#libRenameInput")){ S.libSelId=actEl.dataset.id; renderLib(); } break;
+      case "lib-menu": { e.stopPropagation(); S.libMenuId = S.libMenuId===actEl.dataset.id?null:actEl.dataset.id; S.libRenamingId=null; renderLib(); break; }
+      case "lib-rename": S.libRenamingId=actEl.dataset.id; S.libMenuId=null; renderLib(); break;
+      case "lib-rename-cancel": S.libRenamingId=null; renderLib(); break;
+      case "lib-rename-ok": { const id=actEl.dataset.id; const inp=$("#libRenameInput"); const val=inp?inp.value.trim():"";
+        const all=[...LIB.styles,...LIB.speakers,...LIB.sets]; const ent=all.find(x=>x.id===id);
+        if(ent&&val){ const prev=ent.name; ent.name=val; showToast("Plantilla renombrada a «"+val+"»", ()=>{ ent.name=prev; S.libRenamingId=null; renderLib(); }); }
+        S.libRenamingId=null; renderLib(); break; }
+      case "lib-delete": { const id=actEl.dataset.id; const type=actEl.dataset.type||S.libType;
+        const arr = type==="estilo"?LIB.styles: type==="hablante"?LIB.speakers:LIB.sets;
+        const idx=arr.findIndex(x=>x.id===id); if(idx<0)break; const removed=arr[idx];
+        arr.splice(idx,1); if(S.libSelId===id)S.libSelId=null; S.libMenuId=null; renderLib();
+        showToast("Plantilla «"+removed.name+"» eliminada de la biblioteca (las copias en proyectos no cambian)", ()=>{ arr.splice(idx,0,removed); renderLib(); });
+        break; }
+      /* nuevo proyecto */
+      case "np-origin": S.npOrigin=actEl.dataset.o; renderNpOptions(); break;
+      case "np-choose-file": { const k=actEl.dataset.kind; S.npFile[k]=(k==="srt"?"subtitulos.srt (demo)":"AutoSubs.srt (demo)"); renderNpOptions(); showToast((k==="srt"?"SRT":"AutoSubs")+" elegido (demo)"); break; }
+      case "np-mode": S.npMode=actEl.dataset.m; renderNpOptions(); break;
+      case "np-check": { const id=actEl.dataset.id; if(S.npChecked.has(id))S.npChecked.delete(id); else S.npChecked.add(id); S.npMode="sueltos"; renderNpOptions(); break; }
+    }
+  });
+
+  document.addEventListener("change", e=>{
+    const f=e.target.closest("[data-field]"); if(!f) return;
+    const kind=f.dataset.field, id=f.dataset.id;
+    if(kind==="map-choice"){ const row=S.mapRows[+id]; if(row){ if(f.value==="__new__"){ S.mapPrevChoice[id]=row.choice; openLib({kind:"newSpeakerForMap", index:+id}); } else { row.choice=f.value; } } return; }
+    if(kind==="sp-name"){ const sp=spk(id); sp.name=f.value.trim()||sp.name; f.value=sp.name; renderAll(false); return; }
+    if(kind==="sp-preset"){ const sp=spk(id); sp.presetId=f.value||null; renderAll(false); return; }
+    if(kind==="preset-name"){ const p=S.presets.find(x=>x.id===id); p.name=f.value.trim()||p.name; f.value=p.name; renderAll(false); return; }
+    if(kind==="preset-font"){ const p=S.presets.find(x=>x.id===id); p.fontname=f.value; renderAll(false); return; }
+    if(kind==="preset-size"){ const p=S.presets.find(x=>x.id===id); const v=parseFloat(f.value); if(isFinite(v)&&v>=8&&v<=200){ p.fontsize=v; } f.value=p.fontsize; renderAll(false); return; }
+    if(kind==="preset-color"){ const p=S.presets.find(x=>x.id===id); const v=f.value.trim(); if(/^#[0-9a-fA-F]{6}$/.test(v)){ p.color=v.toLowerCase(); f.classList.remove("bad"); } else { f.classList.add("bad"); } renderAll(false); return; }
+    if(kind==="preset-speaker"){ const p=S.presets.find(x=>x.id===id); const spid=f.value;
+      if(spid){ const sp=spk(spid); sp.presetId=p.id; showToast("«"+p.name+"» asignado a "+sp.name+" en este proyecto"); }
+      else { presetUsers(p).forEach(u=>{ u.presetId=null; }); showToast("«"+p.name+"» queda sin asignar en este proyecto"); }
+      renderAll(false); return; }
+  });
+
+  // Selección en lista
+  $("#panelBody").addEventListener("click", e=>{
+    const pcard=e.target.closest(".preset-card");
+    if(pcard && !e.target.closest("input,select,button")){ S.openPresetId=pcard.dataset.preset; renderAll(false); return; }
+    const row=e.target.closest(".sub-row"); if(!row) return;
+    const id=row.dataset.line;
+    if(e.shiftKey) activateLine(id,"range");
+    else if(e.ctrlKey||e.metaKey) activateLine(id,"toggle");
+    else activateLine(id,"single");
+  });
+  $("#panelBody").addEventListener("dblclick", e=>{
+    if(e.target.closest(".sub-row")){ const ti=$("#textInput"); ti.focus(); ti.select(); }
+  });
+
+  // Timeline: clic en clip y menú contextual
+  $("#tlBody").addEventListener("click", e=>{ const c=e.target.closest(".clip"); if(c) activateLine(c.dataset.line); });
+  $("#tlBody").addEventListener("contextmenu", e=>{
+    const c=e.target.closest(".clip"); if(!c) return;
+    e.preventDefault(); activateLine(c.dataset.line); openCtxMenu(c.dataset.line, e.clientX, e.clientY);
+  });
+  $("#timeline").addEventListener("wheel", e=>{ if(e.ctrlKey){ e.preventDefault(); const z=$("#zoomLabel"); z.textContent="zoom Ctrl+rueda (demo)"; } }, {passive:false});
+  $("#minimap").addEventListener("click", e=>{
+    const r=e.currentTarget.getBoundingClientRect();
+    const t=Math.min(DUR, Math.max(0,(e.clientX-r.left)/r.width*DUR));
+    S.currentTime=t;
+    let best=S.lines[0], bd=1e9; S.lines.forEach(l=>{ const d=Math.abs(l.start-t); if(d<bd){bd=d;best=l;} });
+    if(best) activateLine(best.id); else { renderTransport(); renderTimeline(); }
+  });
+
+  $("#vistaBtn").addEventListener("click", e=>{
+    e.stopPropagation(); const el=$("#vistaMenu");
+    const was=el.classList.contains("hidden"); closeMenus();
+    if(was){ renderVistaMenu(); el.classList.remove("hidden"); placeMenu(el, e.currentTarget, false); }
+  });
+  $("#snapBtn").addEventListener("click", e=>{ S.snap=!S.snap; e.currentTarget.classList.toggle("active",S.snap); });
+  $("#followBtn").addEventListener("click", e=>{ S.follow=!S.follow; e.currentTarget.classList.toggle("active",S.follow); });
+  $("#playBtn").addEventListener("click", ()=>{ S.playing=!S.playing; renderTransport(); });
+  $("#videoBox").addEventListener("click", ()=>{ S.playing=!S.playing; renderTransport(); });
+  $("#frameBack").addEventListener("click", ()=>{ S.currentTime=Math.max(0,S.currentTime-.04); renderTransport(); renderTimeline(); });
+  $("#frameFwd").addEventListener("click", ()=>{ S.currentTime=Math.min(DUR,S.currentTime+.04); renderTransport(); renderTimeline(); });
+  $("#volBtn").addEventListener("click", ()=>{ S.muted=!S.muted; renderTransport(); showToast(S.muted?"Audio silenciado":"Audio activado"); });
+  $("#speakerChip").addEventListener("click", ()=>{
+    const l=activeLine(); if(!l||!S.speakers.length) return;
+    const idx=S.speakers.findIndex(s=>s.id===l.speakerId);
+    const next=S.speakers[(idx+1)%S.speakers.length];
+    l.speakerId=next.id; renderAll(false);
+  });
+
+  // Edición inline
+  const ti=$("#textInput");
+  ti.addEventListener("input", ()=>{ const l=activeLine(); if(l){ l.text=ti.value; renderSubsList(false); renderVerifyBar(); renderExportPop(); const cp=$("#cpsLabel"); const c=cpsOf(l); cp.textContent=c.toFixed(1).replace(".",",")+" CPS"; cp.classList.toggle("bad",c>17); if(S.tab==="subs") renderAssignBox(); } });
+  ti.addEventListener("keydown", e=>{
+    if(e.key==="ArrowDown"){ e.preventDefault(); moveActive(1); ti.focus(); }
+    else if(e.key==="ArrowUp"){ e.preventDefault(); moveActive(-1); ti.focus(); }
+    else if(e.key==="Enter" && e.shiftKey){ e.preventDefault(); const l=activeLine(); if(l){ const nl={id:nid("ln"),start:l.end,end:Math.min(DUR,l.end+1.5),text:"",speakerId:l.speakerId}; S.lines.splice(S.lines.indexOf(l)+1,0,nl); activateLine(nl.id); $("#textInput").focus(); } }
+    else if(e.key==="Enter"){ e.preventDefault(); moveActive(1); ti.focus(); }
+    else if(e.key==="Escape"){ const l=activeLine(); ti.value=l?l.text:""; ti.blur(); }
+  });
+  [["startInput","start"],["endInput","end"]].forEach(([id,key])=>{
+    $("#"+id).addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); e.target.blur(); } });
+    $("#"+id).addEventListener("change", e=>{
+      const l=activeLine(); const v=parseT(e.target.value);
+      if(l && v!==null && v>=0 && v<=DUR){ l[key]=+v.toFixed(2); if(l.end<=l.start) l.end=+Math.min(DUR,l.start+.1).toFixed(2); S.lines.sort((a,b)=>a.start-b.start); S.currentTime=l.start; }
+      renderAll(false);
+    });
+  });
+
+  // Diálogos
+  $("#npCreate").addEventListener("click", createProjectFromDialog);
+  $("#mapApply").addEventListener("click", applyMapping);
+  $("#mapCancel").addEventListener("click", ()=>{ $("#mapOverlay").classList.add("hidden"); showToast("Importación de AutoSubs cancelada"); });
+  $("#npCancel").addEventListener("click", ()=>{ $("#newProjectOverlay").classList.add("hidden"); });
+  $("#chooseVideoBtn").addEventListener("click", ()=>showToast("Vídeo elegido (demo): 2026-12-10 21-55-37.mp4"));
+  $("#libClose").addEventListener("click", closeLib);
+  $("#libCancel").addEventListener("click", closeLib);
+  $("#libApply").addEventListener("click", applyLibSelection);
+  $("#libSearch").addEventListener("input", e=>{ S.libQuery=e.target.value; renderLib(); });
+
+  // Teclado global
+  document.addEventListener("keydown", e=>{
+    const t=e.target;
+    const typing = t && (t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT");
+    if(e.key==="Escape"){ closeMenus(); if(!$("#libOverlay").classList.contains("hidden")) closeLib(); $("#exportPop").classList.add("hidden"); return; }
+    if(!$("#libOverlay").classList.contains("hidden")) return;
+    if(!$("#newProjectOverlay").classList.contains("hidden")) return;
+    if(typing && !(e.ctrlKey && /^[1-5]$/.test(e.key))) return;
+    if(/^[1-5]$/.test(e.key)){
+      const sp=S.speakers.find(s=>s.tecla===e.key);
+      if(sp){ e.preventDefault(); assignSpeaker(sp.id,true); }
+      return;
+    }
+    if(typing) return;
+    if(e.key==="ArrowDown"){ e.preventDefault(); moveActive(1); }
+    else if(e.key==="ArrowUp"){ e.preventDefault(); moveActive(-1); }
+    else if(e.key===" "){ e.preventDefault(); S.playing=!S.playing; renderTransport(); }
+    else if(e.key==="Delete"||e.key==="Backspace"){ if(!typing){ e.preventDefault(); deleteActive(); } }
+  });
+
+  window.addEventListener("resize", ()=>{ placePlayhead(); });
+}
+init();
+})();
+</script>
+</body>
+</html>

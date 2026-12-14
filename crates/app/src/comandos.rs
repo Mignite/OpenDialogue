@@ -18,6 +18,9 @@ pub enum Comando {
     ExportarSrt,
     ExportarJson,
     ExportarAss,
+    AbrirBiblioteca,
+    ImportarBiblioteca,
+    ExportarBiblioteca,
     Estilos,
     ReproducirPausa,
     CaptionAnterior,
@@ -137,7 +140,10 @@ pub fn seccion(comando: Comando) -> Seccion {
         | Comando::AbrirProyecto
         | Comando::AbrirVideo
         | Comando::Guardar
-        | Comando::GuardarComo => Seccion::Archivo,
+        | Comando::GuardarComo
+        | Comando::AbrirBiblioteca
+        | Comando::ImportarBiblioteca
+        | Comando::ExportarBiblioteca => Seccion::Archivo,
         Comando::ExportarSrt | Comando::ExportarJson | Comando::ExportarAss => Seccion::Exportar,
         Comando::Estilos => Seccion::Estilos,
         Comando::PanelSubtitulos | Comando::PanelHablantes | Comando::PanelEstilos => Seccion::Ver,

@@ -28,6 +28,24 @@ pub enum AlturaPista {
 }
 
 impl AlturaPista {
+    /// Valor guardado en el proyecto (`VistaProyecto.altura_pista`).
+    pub fn como_texto(self) -> &'static str {
+        match self {
+            Self::Pequeña => "pequena",
+            Self::Mediana => "mediana",
+            Self::Grande => "grande",
+        }
+    }
+
+    /// Inverso de [`Self::como_texto`]; cualquier otra cosa cae al default.
+    pub fn desde_texto(texto: &str) -> Self {
+        match texto {
+            "pequena" => Self::Pequeña,
+            "mediana" => Self::Mediana,
+            _ => Self::default(),
+        }
+    }
+
     /// Tres alturas sin literales sueltos: todos vienen de `tema`.
     pub fn px(self) -> f32 {
         match self {
@@ -147,6 +165,10 @@ pub fn show(
     let _ = atajos;
     let mut mensajes = Vec::new();
     *medidas = medidas_en_ctx(ctx, medidas);
+    // La vista del timeline vive en el proyecto: manda el estado de la app
+    // sobre lo que la memoria de egui trajera de otro proyecto.
+    medidas.altura_pista = state.altura_pista;
+    medidas.ocultar_vacios = state.ocultar_vacios;
 
     if medidas.panel_visible {
         let ancho = medidas
@@ -270,6 +292,16 @@ pub fn show(
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
             }
             mensajes.extend(crate::ui::timeline::toolbar(ui, state, textos, medidas));
+            if medidas.altura_pista != state.altura_pista
+                || medidas.ocultar_vacios != state.ocultar_vacios
+            {
+                state.altura_pista = medidas.altura_pista;
+                state.ocultar_vacios = medidas.ocultar_vacios;
+                state.editor.proyecto_mut().vista = Some(rod_core::VistaProyecto {
+                    altura_pista: medidas.altura_pista.como_texto().to_owned(),
+                    ocultar_vacios: medidas.ocultar_vacios,
+                });
+            }
             guardar_medidas(ctx, medidas);
             mensajes.extend(crate::ui::timeline::mostrar(ui, state, textos));
         });
@@ -304,7 +336,60 @@ pub fn show(
         });
 
     modal_importacion(ctx, state, textos, &mut mensajes);
+    modal_confirmacion(ctx, state, textos, &mut mensajes);
+    crate::ui::paneles::biblioteca::mostrar(ctx, state, textos, &mut mensajes);
     mensajes
+}
+
+/// Confirmación genérica de una acción destructiva pendiente (sobrescribir
+/// una plantilla o eliminar un hablante con líneas). Mismo patrón que la de
+/// importación: solo dibuja y emite mensajes; ejecutar es decisión de
+/// `editor_app` al recibir `ConfirmarAccion`.
+fn modal_confirmacion(
+    ctx: &egui::Context,
+    state: &EditorApp,
+    textos: &Textos,
+    mensajes: &mut Vec<MensajeEditor>,
+) {
+    let Some(pendiente) = &state.confirmacion_pendiente else {
+        return;
+    };
+    let marco = egui::Frame {
+        inner_margin: egui::Margin::same(tema::ESP_16 as i8),
+        corner_radius: egui::CornerRadius::same(tema::RADIO_SUPERFICIE as u8),
+        fill: tema::PANEL,
+        stroke: egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
+        ..egui::Frame::NONE
+    };
+    let modal = egui::Modal::new(egui::Id::new("rod.confirmar-accion"))
+        .frame(marco)
+        .show(ctx, |ui| {
+            ui.set_max_width(tema::ANCHO_PANEL_DEFECTO * 1.6);
+            ui.label(
+                RichText::new(&pendiente.titulo)
+                    .font(tema::fuente(Estilo::Subtitulo))
+                    .color(tema::TEXTO),
+            );
+            ui.add_space(tema::ESP_8);
+            ui.label(
+                RichText::new(&pendiente.cuerpo)
+                    .font(tema::fuente(Estilo::Base))
+                    .color(tema::TEXTO_2),
+            );
+            ui.add_space(tema::ESP_16);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::boton(ui, &pendiente.confirmar, None, kit::VarianteBoton::Peligro).clicked()
+                {
+                    mensajes.push(MensajeEditor::ConfirmarAccion);
+                }
+                if kit::boton_secundario(ui, textos.cancelar, Icono::Cerrar).clicked() {
+                    mensajes.push(MensajeEditor::CancelarAccion);
+                }
+            });
+        });
+    if modal.should_close() {
+        mensajes.push(MensajeEditor::CancelarAccion);
+    }
 }
 
 /// Confirmación de una importación que reemplaza subtítulos existentes. Se
@@ -478,7 +563,6 @@ mod tests {
     fn el_modal_de_importacion_confirma_y_cancela() {
         use crate::editor_app::ImportacionPendiente;
         use crate::project_io::{Documento, FormatoSubtitulo};
-        use crate::ui::kit::{self, Icono};
         use egui_kittest::kittest::Queryable;
         use std::cell::RefCell;
 
@@ -512,12 +596,10 @@ mod tests {
         harness.run();
         mostrar.set(true);
         harness.run();
-        let etiqueta = format!(
-            "{}  {}",
-            kit::glifo(Icono::Subir),
-            crate::textos::ES.confirmar_importar
-        );
-        harness.get_by_label(&etiqueta).click();
+        // El nombre accesible del botón primario es su texto, sin el glifo.
+        harness
+            .get_by_label(crate::textos::ES.confirmar_importar)
+            .click();
         harness.run();
         let emitidos = mensajes.borrow().clone();
         assert!(

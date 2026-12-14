@@ -83,7 +83,7 @@ pub fn mostrar(
                     } else {
                         Icono::Pausa
                     }))
-                    .font(egui::FontId::proportional(20.0))
+                    .font(egui::FontId::proportional(tema::TAMANO_ICONO_GRANDE))
                     .color(tema::TEXTO),
                 )
                 .fill(tema::CONTROL)
@@ -97,6 +97,16 @@ pub fn mostrar(
                 );
                 ui.label(RichText::new(&reproducir).font(tema::fuente(Estilo::Mono)));
             });
+        if respuesta.has_focus() {
+            kit::anillo_foco(ui, &respuesta);
+        }
+        respuesta.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                textos.comando(Comando::ReproducirPausa),
+            )
+        });
         if respuesta.clicked() {
             mensajes.push(MensajeEditor::PlayPause);
         }

@@ -117,6 +117,33 @@ impl EstadoEditor {
         self.editar_texto(id, texto)
     }
 
+    /// Aplica el mismo texto a todos los seleccionados como **un** paso de
+    /// historial: la marquesina selecciona en bloque y editar debe valer
+    /// para el bloque (un Ctrl+Z deshace todas a la vez).
+    pub fn aplicar_texto_a_seleccion(&mut self, texto: impl Into<String>) -> usize {
+        let texto = texto.into();
+        let ids: Vec<String> = self
+            .seleccion
+            .iter()
+            .filter(|id| {
+                self.proyecto()
+                    .captions
+                    .iter()
+                    .find(|caption| &caption.id == *id)
+                    .is_some_and(|caption| caption.texto != texto)
+            })
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            return 0;
+        }
+        self.registrar_historial();
+        for id in &ids {
+            self.editar_texto(id, texto.clone());
+        }
+        ids.len()
+    }
+
     pub fn editar_tiempos(&mut self, id: &str, inicio: f64, fin: f64, duracion_video: f64) -> bool {
         let Some(position) = self
             .documento
@@ -290,6 +317,21 @@ impl EstadoEditor {
         cambian
     }
 
+    /// Siguiente caption tras `desde` que pasa el predicado de visibilidad
+    /// (p. ej. el filtro de búsqueda de la lista). `None` si no queda ninguno.
+    pub fn siguiente_visible<F>(&self, desde: usize, visible: F) -> Option<String>
+    where
+        F: Fn(&Caption) -> bool,
+    {
+        self.documento
+            .proyecto
+            .captions
+            .iter()
+            .skip(desde + 1)
+            .find(|caption| visible(caption))
+            .map(|caption| caption.id.clone())
+    }
+
     /// Primera tecla libre entre `1`–`9` y `0`. Sin tecla libre devuelve la
     /// cadena vacía: el hablante se crea de todos modos, sin atajo asignado.
     fn tecla_libre(&self) -> String {
@@ -427,6 +469,60 @@ mod tests {
             )
             .expect("document loads"),
         )
+    }
+
+    #[test]
+    fn siguiente_visible_salta_las_que_no_pasan_el_predicado() {
+        let mut editor = editor();
+        editor.proyecto_mut().captions.clear();
+        for (id, inicio, hablante) in [
+            ("c1", 0.0, Some("sp1")),
+            ("c2", 2.0, None),
+            ("c3", 4.0, Some("sp1")),
+            ("c4", 6.0, None),
+        ] {
+            editor.agregar(Caption {
+                id: id.into(),
+                inicio,
+                fin: inicio + 1.0,
+                texto: id.into(),
+                hablante_id: hablante.map(str::to_owned),
+            });
+        }
+        let sin_asignar = |caption: &Caption| caption.hablante_id.is_none();
+        assert_eq!(
+            editor.siguiente_visible(0, sin_asignar).as_deref(),
+            Some("c2")
+        );
+        // Desde c2, la siguiente sin asignar es c4 (c3 está asignada: oculta).
+        assert_eq!(
+            editor.siguiente_visible(1, sin_asignar).as_deref(),
+            Some("c4")
+        );
+        assert_eq!(editor.siguiente_visible(3, sin_asignar), None);
+    }
+
+    #[test]
+    fn aplicar_texto_a_seleccion_cambia_todas_y_deshace_en_un_paso() {
+        let mut editor = editor();
+        editor.seleccionar_uno("cap-1");
+        editor.alternar_seleccion("cap-2");
+        assert_eq!(editor.aplicar_texto_a_seleccion("mismo"), 2);
+        assert!(
+            editor
+                .proyecto()
+                .captions
+                .iter()
+                .all(|caption| caption.texto == "mismo")
+        );
+        assert!(editor.deshacer());
+        let textos: Vec<&str> = editor
+            .proyecto()
+            .captions
+            .iter()
+            .map(|caption| caption.texto.as_str())
+            .collect();
+        assert_eq!(textos, ["Uno", "Dos"]);
     }
 
     #[test]

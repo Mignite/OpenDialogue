@@ -1,3 +1,4 @@
+pub mod biblioteca_io;
 pub mod comandos;
 pub mod dialogos;
 pub mod editor;

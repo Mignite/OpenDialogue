@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::{PresetAss, preset_por_defecto};
+use crate::{OrigenPlantilla, PresetAss, preset_por_defecto};
 
 const CAMPOS_TEXTO: [&str; 5] = ["id", "nombre", "fontname", "color", "outlineColor"];
 const CAMPOS_NUMERO: [&str; 7] = [
@@ -22,6 +22,16 @@ const CAMPOS_NUMERO: [&str; 7] = [
 
 /// Un preset sin ninguno de sus campos obligatorios no es un preset: se descarta
 /// en vez de rellenarse a medias y exportar un `.ass` con campos en cero.
+fn leer_origen(valor: Option<&Value>) -> Option<OrigenPlantilla> {
+    let objeto = valor?.as_object()?;
+    Some(OrigenPlantilla {
+        plantilla_id: objeto.get("plantillaId")?.as_str()?.to_owned(),
+        nombre_biblioteca: objeto.get("nombreBiblioteca")?.as_str()?.to_owned(),
+        rev: objeto.get("rev")?.as_u64()? as u32,
+        huella: objeto.get("huella")?.as_u64()?,
+    })
+}
+
 fn preset_desde_valor(valor: &Value) -> Option<PresetAss> {
     let objeto = valor.as_object()?;
     for campo in CAMPOS_TEXTO {
@@ -58,6 +68,7 @@ fn preset_desde_valor(valor: &Value) -> Option<PresetAss> {
         margin_v: numero("marginV") as i32,
         bold: booleano("bold"),
         italic: booleano("italic"),
+        origin: leer_origen(objeto.get("origin")),
     })
 }
 
@@ -80,6 +91,20 @@ fn preset_a_valor(preset: &PresetAss) -> Value {
     objeto.insert("marginV".into(), Value::from(preset.margin_v));
     objeto.insert("bold".into(), Value::Bool(preset.bold));
     objeto.insert("italic".into(), Value::Bool(preset.italic));
+    if let Some(origen) = &preset.origin {
+        let mut origen_objeto = Map::new();
+        origen_objeto.insert(
+            "plantillaId".into(),
+            Value::String(origen.plantilla_id.clone()),
+        );
+        origen_objeto.insert(
+            "nombreBiblioteca".into(),
+            Value::String(origen.nombre_biblioteca.clone()),
+        );
+        origen_objeto.insert("rev".into(), Value::from(origen.rev));
+        origen_objeto.insert("huella".into(), Value::from(origen.huella));
+        objeto.insert("origin".into(), Value::Object(origen_objeto));
+    }
     Value::Object(objeto)
 }
 
@@ -112,6 +137,33 @@ pub fn presets_a_json(presets: &[PresetAss]) -> String {
     // Igual que `JSON.stringify({presets}, null, 2)`: el archivo lo lee también
     // la app Tauri y un diff legible ayuda cuando alguien lo edita a mano.
     serde_json::to_string_pretty(&Value::Object(raiz)).unwrap_or_default()
+}
+
+/// Huella estable de los campos de estilo de un preset (FNV-1a de 64 bits sobre
+/// su forma textual). Sirve para detectar si una copia local divergió de la
+/// plantilla de la que salió, sin comparar campo a campo en cada sitio.
+pub fn hash_estilo(preset: &PresetAss) -> u64 {
+    let texto = [
+        preset.fontname.clone(),
+        preset.fontsize.to_string(),
+        preset.color.clone(),
+        preset.outline_color.clone(),
+        preset.outline.to_string(),
+        preset.shadow.to_string(),
+        preset.alignment.to_string(),
+        preset.margin_l.to_string(),
+        preset.margin_r.to_string(),
+        preset.margin_v.to_string(),
+        preset.bold.to_string(),
+        preset.italic.to_string(),
+    ]
+    .join("|");
+    let mut hash: u64 = 1469598103934665603;
+    for byte in texto.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    hash
 }
 
 fn semilla() -> Vec<PresetAss> {

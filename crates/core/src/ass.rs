@@ -14,7 +14,8 @@ pub struct Hablante {
     pub preset_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PresetAss {
     pub id: String,
     pub nombre: String,
@@ -30,6 +31,21 @@ pub struct PresetAss {
     pub margin_v: i32,
     pub bold: bool,
     pub italic: bool,
+    /// Plantilla de la biblioteca global de la que salió esta copia, si salió de una.
+    /// Es solo procedencia para el indicador «actualizar/sobrescribir»: el estilo
+    /// efectivo es siempre esta copia, nunca una referencia viva.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<OrigenPlantilla>,
+}
+
+/// Procedencia de una copia de estilo guardada dentro de un proyecto.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrigenPlantilla {
+    pub plantilla_id: String,
+    pub nombre_biblioteca: String,
+    pub rev: u32,
+    pub huella: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +129,7 @@ pub fn preset_por_defecto() -> PresetAss {
         margin_v: 40,
         bold: false,
         italic: false,
+        origin: None,
     }
 }
 
@@ -480,6 +497,7 @@ pub fn preset_desde_estilos(styles: &[EstiloAss], nombre: &str, id: &str) -> Opt
         margin_v: base.margin_v,
         bold: base.bold,
         italic: base.italic,
+        origin: None,
     })
 }
 
@@ -1902,6 +1920,7 @@ mod tests {
             margin_v: 40,
             bold: false,
             italic: false,
+            origin: None,
         };
         let speakers = vec![hablante("sp1", "Juan", "1", "#FFFFFF")];
         let captions = vec![caption("c1", 1.0, 3.5, "Hola {mundo}", Some("sp1"))];

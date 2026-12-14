@@ -138,8 +138,14 @@ impl Vista {
             // Ancho sin medir o video sin duración: no hay nada que encajar.
             _ => return *self,
         };
-        // `nueva` ya acota al rango válido de escala.
-        Self::nueva(duracion / ancho)
+        // El encaje es una escala calculada, no un gesto de zoom: no pasa por
+        // `nueva` porque un vídeo largo en una ventana estrecha necesita más
+        // s/px que el tope manual (`ESCALA_MAXIMA`), y ahí el clamp anterior
+        // dejaba el final del vídeo fuera de pantalla para siempre.
+        Self {
+            inicio: 0.0,
+            escala: (duracion / ancho).max(Self::ESCALA_MINIMA),
+        }
     }
 }
 
@@ -537,6 +543,20 @@ mod tests {
         // Un ancho o una duración absurdos no rompen la vista.
         assert_eq!(vista.encajar(15.0, 0.0), vista);
         assert_eq!(vista.encajar(0.0, 1500.0), vista);
+    }
+
+    #[test]
+    fn encajar_un_video_largo_supera_el_tope_de_zoom_manual() {
+        // 20:47 en 900 px necesita 1,39 s/px: por encima de ESCALA_MAXIMA (0,5),
+        // que solo debe limitar el zoom manual, no el encaje completo.
+        let encajada = Vista::nueva(0.02).encajar(1247.0, 900.0);
+        assert!(
+            encajada.escala > Vista::ESCALA_MAXIMA,
+            "escala {}",
+            encajada.escala
+        );
+        assert!((encajada.ancho_visible(900.0) - 1247.0).abs() < 1e-6);
+        assert_eq!(encajada.inicio, 0.0);
     }
 
     #[test]

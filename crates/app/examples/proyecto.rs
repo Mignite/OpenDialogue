@@ -39,6 +39,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 hablante_id: None,
             },
         ],
+        presets: Vec::new(),
+        vista: None,
         playhead: 2.75,
     };
 

@@ -41,7 +41,7 @@ fn el_editor_pinta_monitor_panel_y_timeline() {
             (editor(), MedidasEditor::default()),
         );
     h.run();
-    for etiqueta in ["Subtítulos", "Hablantes", "Estilos"] {
+    for etiqueta in ["Subtítulos", "Hablantes", "Presets"] {
         assert!(h.query_all_by_label(etiqueta).count() >= 1, "{etiqueta}");
     }
 }

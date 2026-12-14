@@ -28,7 +28,9 @@ pub fn desde_json(texto: &str) -> Result<Proyecto, Error> {
 #[cfg(test)]
 mod tests {
     use super::{a_json, desde_json};
-    use crate::{Caption, Hablante, Proyecto};
+    use crate::{
+        Caption, Hablante, OrigenPlantilla, PresetAss, Proyecto, VistaProyecto, preset_por_defecto,
+    };
 
     fn proyecto() -> Proyecto {
         Proyecto {
@@ -47,6 +49,8 @@ mod tests {
                 texto: "Hola, ¿qué tal?".into(),
                 hablante_id: Some("sp-1".into()),
             }],
+            presets: vec![],
+            vista: None,
             playhead: 7.25,
         }
     }
@@ -98,8 +102,98 @@ mod tests {
         }"##;
         let proyecto = desde_json(viejo).expect("un archivo viejo carga");
         assert_eq!(proyecto.playhead, 0.0);
+        assert!(proyecto.presets.is_empty());
+        assert!(
+            proyecto.vista.is_none(),
+            "sin vista guardada: la app usa defaults"
+        );
         assert_eq!(proyecto.hablantes[0].preset_id, None);
         assert_eq!(proyecto.captions[0].hablante_id, None);
+    }
+
+    #[test]
+    fn los_presets_incrustados_viajan_en_el_json_y_conservan_su_origen() {
+        let mut proyecto = proyecto();
+        proyecto.presets = vec![PresetAss {
+            id: "local-1".into(),
+            nombre: "Neón".into(),
+            fontname: "Playball".into(),
+            fontsize: 48.0,
+            color: "#d004d2".into(),
+            outline_color: "#000000".into(),
+            outline: 3.0,
+            shadow: 1.0,
+            alignment: 2,
+            margin_l: 10,
+            margin_r: 10,
+            margin_v: 40,
+            bold: false,
+            italic: true,
+            origin: Some(OrigenPlantilla {
+                plantilla_id: "tpl-neon".into(),
+                nombre_biblioteca: "Neón".into(),
+                rev: 3,
+                huella: 12345,
+            }),
+        }];
+        proyecto.vista = Some(VistaProyecto {
+            altura_pista: "pequena".into(),
+            ocultar_vacios: true,
+        });
+        let texto = a_json(&proyecto).expect("serializa");
+        assert!(texto.contains("\"presets\""), "{texto}");
+        assert!(texto.contains("\"origin\""), "{texto}");
+        assert!(texto.contains("\"plantillaId\""), "{texto}");
+        assert_eq!(desde_json(&texto).expect("deserializa"), proyecto);
+    }
+
+    #[test]
+    fn la_biblioteca_viaja_y_una_version_desconocida_cae_a_vacia() {
+        use crate::{Biblioteca, PlantillaEstilo};
+
+        let mut biblioteca = Biblioteca::default();
+        biblioteca.plantillas_estilo.push(PlantillaEstilo {
+            preset: preset_por_defecto(),
+            rev: 2,
+            creado: 1.0,
+            actualizado: 2.0,
+            ultimo_uso: 3.0,
+        });
+        biblioteca.plantillas_estilo.push(PlantillaEstilo {
+            preset: preset_por_defecto(),
+            rev: 3,
+            creado: 1.0,
+            actualizado: 2.0,
+            ultimo_uso: 3.0,
+        });
+        let texto = crate::biblioteca_a_json(&biblioteca).expect("serializa la biblioteca");
+        assert!(texto.contains("\"version\""), "{texto}");
+        assert_eq!(crate::biblioteca_desde_json(Some(&texto)), biblioteca);
+        // Una entrada rota (sin `rev`) se descarta sin tumbar las demás.
+        let mut valor: serde_json::Value = serde_json::from_str(&texto).expect("json válido");
+        valor["plantillasEstilo"].as_array_mut().expect("array")[0]
+            .as_object_mut()
+            .expect("objeto")
+            .remove("rev");
+        let leida = crate::biblioteca_desde_json(Some(&valor.to_string()));
+        assert_eq!(
+            leida.plantillas_estilo.len(),
+            1,
+            "la entrada rota se descarta y la válida queda"
+        );
+        assert_eq!(leida.plantillas_estilo[0].rev, 3);
+        assert!(crate::biblioteca_es_incompatible(Some("{\"version\":99}")));
+        assert!(!crate::biblioteca_es_incompatible(Some(&texto)));
+        assert!(!crate::biblioteca_es_incompatible(None));
+        assert_eq!(
+            crate::biblioteca_desde_json(Some("{\"version\":99,\"plantillasEstilo\":[]}")),
+            Biblioteca::default()
+        );
+        assert_eq!(crate::biblioteca_desde_json(None), Biblioteca::default());
+        assert_eq!(
+            crate::biblioteca_desde_json(Some("{no es json")),
+            Biblioteca::default()
+        );
     }
 
     #[test]

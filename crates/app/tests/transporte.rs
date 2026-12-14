@@ -85,9 +85,9 @@ fn el_timecode_sale_de_format_time_y_hay_controles() {
         );
     h.run();
     h.get_by_label(&rod_app::ui::texto::tiempo(19.48));
-    let play = rod_app::ui::kit::glifo(rod_app::ui::kit::Icono::Play);
-    let pausa = rod_app::ui::kit::glifo(rod_app::ui::kit::Icono::Pausa);
-    assert!(h.query_all_by_label(play).count() + h.query_all_by_label(pausa).count() >= 1);
+    // El nombre accesible del Play es el texto del comando, no su glifo.
+    let reproducir = ES.comando(rod_app::comandos::Comando::ReproducirPausa);
+    assert!(h.query_all_by_label(reproducir).count() >= 1);
 }
 
 #[test]

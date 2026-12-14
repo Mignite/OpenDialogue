@@ -12,7 +12,6 @@ use super::tipografia;
 pub const FONDO: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
 pub const RIEL: Color32 = Color32::from_rgb(0x1F, 0x1F, 0x1F);
 pub const PANEL: Color32 = Color32::from_rgb(0x23, 0x23, 0x23);
-pub const ACTIVO: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 pub const CONTROL: Color32 = Color32::from_rgb(0x2C, 0x2C, 0x2C);
 pub const ELEVADO: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
 pub const BORDE: Color32 = Color32::from_rgb(0x2E, 0x2E, 0x2E);
@@ -26,7 +25,7 @@ pub const TEXTO_3: Color32 = Color32::from_rgb(0x96, 0x96, 0x96);
 /// Solo foco, selección, playhead y marca activa.
 pub const ACENTO: Color32 = Color32::from_rgb(0x3B, 0x8E, 0xFF);
 pub const PRIMARIO: Color32 = Color32::from_rgb(0x27, 0x66, 0xDB);
-pub const PRIMARIO_HOVER: Color32 = Color32::from_rgb(0x2F, 0x72, 0xE8);
+pub const PRIMARIO_HOVER: Color32 = Color32::from_rgb(0x2B, 0x6B, 0xDD);
 /// Relleno de acento, no de texto: `PELIGRO` aquí es un borde o una franja.
 pub const PELIGRO: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 /// Rojo de *texto* de error. `PELIGRO` daba 3,07:1 sobre FONDO y 2,78:1 sobre
@@ -36,7 +35,7 @@ pub const ERROR_TEXTO: Color32 = Color32::from_rgb(0xFF, 0x6B, 0x5B);
 /// FONDO, 7,96:1 sobre PANEL y 7,07:1 sobre CONTROL.
 pub const BANNER_INFO: Color32 = Color32::from_rgb(0x8A, 0xBB, 0xFF);
 /// Colores del logotipo (antes hex sueltos en `kit.rs`).
-pub const LOGO_FONDO: Color32 = Color32::from_rgb(0x23, 0x23, 0x23);
+pub const LOGO_FONDO: Color32 = PANEL;
 pub const LOGO_AMBAR: Color32 = Color32::from_rgb(0xFF, 0xB0, 0x20);
 pub const LOGO_VIOLETA: Color32 = Color32::from_rgb(0x8F, 0x6B, 0xFF);
 
@@ -101,8 +100,8 @@ pub const ANCHO_DRAG_CONTORNO: f32 = 80.0;
 pub const ALTO_PISTA_AUDIO: f32 = 56.0;
 pub const RADIO_CLIP: u8 = 3;
 pub const COLOR_FONDO_VIDEO: Color32 = Color32::from_rgb(0x0F, 0x0F, 0x0F);
-pub const COLOR_BORDE: Color32 = Color32::from_rgb(0x2E, 0x2E, 0x2E);
-pub const COLOR_HOVER: Color32 = Color32::from_rgb(0x2C, 0x2C, 0x2C);
+pub const COLOR_BORDE: Color32 = BORDE;
+pub const COLOR_HOVER: Color32 = CONTROL;
 pub const COLOR_SIN_HABLANTE: Color32 = Color32::from_rgb(0x66, 0x66, 0x66);
 pub const COLOR_WAVEFORM: Color32 = Color32::from_rgb(0x3A, 0x4A, 0x5A);
 pub const ALTO_TABS: f32 = 36.0;
@@ -172,6 +171,13 @@ pub fn mezclar(a: Color32, b: Color32, t: f32) -> Color32 {
         canal(a.b(), b.b()),
         canal(a.a(), b.a()),
     )
+}
+
+/// Texto de un control deshabilitado: apenas más apagado que `TEXTO_3` para no
+/// bajar de 4,5:1 sobre `CONTROL` (4,59:1). El estado deshabilitado no se anuncia
+/// solo con este color: los helpers añaden borde punteado.
+pub fn texto_disabled() -> Color32 {
+    Color32::from_rgb(0x94, 0x94, 0x94)
 }
 
 pub fn radio_superficie() -> egui::CornerRadius {
@@ -458,6 +464,9 @@ mod tests {
             (BANNER_INFO, FONDO),
             (BANNER_INFO, PANEL),
             (BANNER_INFO, CONTROL),
+            (TEXTO_2, ELEVADO),
+            (Color32::WHITE, PRIMARIO_HOVER),
+            (texto_disabled(), CONTROL),
         ] {
             let c = contraste(texto, fondo);
             assert!(c >= 4.5, "{texto:?} sobre {fondo:?} da {c:.2}");

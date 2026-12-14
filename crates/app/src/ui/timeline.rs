@@ -27,15 +27,6 @@ pub fn slider_desde_zoom(escala: f64) -> f32 {
         / (Vista::ESCALA_MAXIMA / Vista::ESCALA_MINIMA).ln()) as f32
 }
 
-/// Atajo real del registro de comandos; los controles sin comando (tamaño de
-/// pista, encajar, filtro, seguimiento, panel y zoom) no fingen uno.
-fn atajo_de(atajos: &MapaAtajos, comando: Option<Comando>, textos: &Textos) -> String {
-    comando
-        .and_then(|comando| atajos.atajo(comando))
-        .map(|atajo| atajo.to_string())
-        .unwrap_or_else(|| textos.sin_atajo.to_owned())
-}
-
 /// Divisor vertical de un píxel entre grupos de la cabecera.
 fn divisor_vertical(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(
@@ -46,8 +37,8 @@ fn divisor_vertical(ui: &mut Ui) {
         .rect_filled(rect, egui::CornerRadius::ZERO, tema::BORDE);
 }
 
-/// Botón de la cabecera: la misma caja para iconos y texto, 24 px de alto y
-/// relleno de acento al 20 % cuando está activo. El atajo va siempre en mono.
+/// Botón de la cabecera: la misma caja para iconos y texto, 28 px de alto y
+/// relleno de selección cuando está activo. El atajo va siempre en mono.
 fn boton_toolbar(
     ui: &mut Ui,
     contenido: &str,
@@ -68,13 +59,13 @@ fn boton_toolbar(
             tema::TEXTO_2
         }))
         .fill(if activo {
-            tema::mezclar(tema::CONTROL, tema::ACENTO, 0.2)
+            tema::SELECCION_FILA
         } else {
             Color32::TRANSPARENT
         })
         .stroke(egui::Stroke::NONE)
         .corner_radius(tema::radio_control())
-        .min_size(Vec2::new(tema::ANCHO_BOTON_28, tema::ALTO_CHIP)),
+        .min_size(Vec2::new(tema::ANCHO_BOTON_28, tema::ALTO_CONTROL)),
     );
     if respuesta.has_focus() {
         kit::anillo_foco(ui, &respuesta);
@@ -119,25 +110,36 @@ pub fn toolbar(
             tema::etiqueta(ui, textos.timeline.to_uppercase());
             ui.add_space(tema::ESP_8);
 
-            // Tamaño de pista.
-            for (altura, etiqueta) in [
-                (AlturaPista::Pequeña, "S"),
-                (AlturaPista::Mediana, "M"),
-                (AlturaPista::Grande, "L"),
-            ] {
-                if boton_toolbar(
-                    ui,
-                    etiqueta,
-                    false,
-                    etiqueta,
-                    textos.sin_atajo,
-                    medidas.altura_pista == altura,
+            // Vista: altura de pista y filtro de vacías viven en un menú
+            // (se tocan una vez); la toolbar deja solo lo frecuente.
+            let (respuesta_vista, _interior_vista) =
+                egui::containers::menu::MenuButton::from_button(
+                    egui::Button::new(textos.seccion_ver)
+                        .frame(false)
+                        .min_size(egui::Vec2::new(tema::ESP_8, tema::ALTO_CONTROL)),
                 )
-                .clicked()
-                {
-                    medidas.altura_pista = altura;
-                }
-            }
+                .ui(ui, |ui| {
+                    for (altura, etiqueta) in [
+                        (AlturaPista::Pequeña, "S"),
+                        (AlturaPista::Mediana, "M"),
+                        (AlturaPista::Grande, "L"),
+                    ] {
+                        ui.selectable_value(&mut medidas.altura_pista, altura, etiqueta);
+                    }
+                    ui.separator();
+                    let mut ocultar = medidas.ocultar_vacios;
+                    if ui
+                        .checkbox(&mut ocultar, textos.hide_empty_tracks)
+                        .changed()
+                    {
+                        medidas.ocultar_vacios = ocultar;
+                        state.scroll_pistas = 0.0;
+                    }
+                });
+            respuesta_vista.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, textos.seccion_ver)
+            });
+            let _ = respuesta_vista.on_hover_text(textos.seccion_ver);
             divisor_vertical(ui);
 
             // Ajuste y filtro.
@@ -161,27 +163,13 @@ pub fn toolbar(
                 state.vista = state.vista.encajar(state.duration, ancho);
                 state.scroll_pistas = 0.0;
             }
-            if boton_toolbar(
+            let atajo_snap = atajos.atajo(Comando::AlternarSnap).map(|a| a.to_string());
+            if kit::icon_button(
                 ui,
-                textos.hide_empty_tracks,
-                false,
-                textos.hide_empty_tracks,
-                textos.sin_atajo,
-                medidas.ocultar_vacios,
-            )
-            .clicked()
-            {
-                medidas.ocultar_vacios = !medidas.ocultar_vacios;
-                state.scroll_pistas = 0.0;
-            }
-            let atajo_snap = atajo_de(&atajos, Some(Comando::AlternarSnap), textos);
-            if boton_toolbar(
-                ui,
-                kit::glifo(Icono::Iman),
-                true,
-                textos.comando(Comando::AlternarSnap),
-                &atajo_snap,
+                Icono::Iman,
                 state.snap,
+                textos.comando(Comando::AlternarSnap),
+                atajo_snap.as_deref(),
             )
             .clicked()
             {
@@ -195,16 +183,9 @@ pub fn toolbar(
                 (Comando::Dividir, Icono::Dividir),
                 (Comando::Unir, Icono::Unir),
             ] {
-                let atajo = atajo_de(&atajos, Some(comando), textos);
-                if boton_toolbar(
-                    ui,
-                    kit::glifo(icono),
-                    true,
-                    textos.comando(comando),
-                    &atajo,
-                    false,
-                )
-                .clicked()
+                let atajo = atajos.atajo(comando).map(|a| a.to_string());
+                if kit::icon_button(ui, icono, false, textos.comando(comando), atajo.as_deref())
+                    .clicked()
                 {
                     mensajes.push(MensajeEditor::Comando(comando));
                 }
@@ -213,25 +194,15 @@ pub fn toolbar(
 
             // Vista. El ojo muestra/oculta el inspector derecho; no hay un
             // `Comando` registrado para él, así que no lleva atajo fingido.
-            if boton_toolbar(
-                ui,
-                kit::glifo(Icono::Objetivo),
-                true,
-                textos.seguir,
-                textos.sin_atajo,
-                state.seguir,
-            )
-            .clicked()
-            {
+            if kit::icon_button(ui, Icono::Objetivo, state.seguir, textos.seguir, None).clicked() {
                 mensajes.push(MensajeEditor::Seguir);
             }
-            if boton_toolbar(
+            if kit::icon_button(
                 ui,
-                kit::glifo(Icono::Ojo),
-                true,
-                textos.seccion_ver,
-                textos.sin_atajo,
+                Icono::Ojo,
                 medidas.panel_visible,
+                textos.seccion_ver,
+                None,
             )
             .clicked()
             {
@@ -259,7 +230,7 @@ pub fn toolbar(
                             .color(tema::TEXTO),
                     );
                     ui.label(
-                        RichText::new(textos.sin_atajo)
+                        RichText::new("Rueda: desplaza · Shift: pistas · Ctrl: zoom")
                             .font(tema::fuente(Estilo::Mono))
                             .color(tema::TEXTO_3),
                     );
@@ -316,15 +287,20 @@ pub enum Rueda {
     Pistas(f32),
 }
 
-/// Reparte la rueda según el modificador. egui 0.33 mueve la muesca a `.x`
-/// cuando Shift está pulsado y deja `.y` a 0, así que el pan lee `.x`.
+/// Reparte la rueda según el modificador: sin modificador desplaza en el
+/// tiempo (lo más frecuente), Shift recorre las pistas y Ctrl hace zoom.
+/// egui 0.33 mueve la muesca a `.x` cuando Shift está pulsado y deja `.y` a
+/// 0, así que en ese caso las pistas leen `.x`. El pan va invertido respecto
+/// al delta crudo: rueda arriba (delta positivo) lleva la ventana hacia el
+/// principio, como en el resto de editores.
 pub fn gesto_rueda(modificadores: egui::Modifiers, delta: egui::Vec2) -> Rueda {
     if modificadores.ctrl || modificadores.command {
         Rueda::Zoom(delta.y / 40.0)
     } else if modificadores.shift {
-        Rueda::Pan(delta.x / 40.0)
+        Rueda::Pistas(-delta.x / 40.0)
     } else {
-        Rueda::Pistas(-delta.y / 40.0)
+        let vertical = if delta.y != 0.0 { delta.y } else { delta.x };
+        Rueda::Pan(-vertical / 40.0)
     }
 }
 
@@ -453,6 +429,26 @@ fn alto_colapsado() -> f32 {
 }
 
 /// y (en coordenadas de pantalla) del carril `indice` de la lista visible.
+/// Rect de la marquesina en pantalla desde el origen lógico del arrastre
+/// (x desde el eje, y como fila sintética de `ALTO_CARRIL`) y el puntero.
+fn rect_marquesina(
+    origen: timeline::Punto,
+    actual: egui::Pos2,
+    area_min_x: f32,
+    filas: &[Fila],
+    y_audio: f32,
+    scroll: f32,
+    rect: egui::Rect,
+) -> egui::Rect {
+    let fila_modelo =
+        (((origen.y - ALTO_REGLA) / ALTO_CARRIL).floor() as usize).min(filas.len() - 1);
+    let inicio = egui::pos2(
+        area_min_x + origen.x,
+        y_de_fila(filas, fila_modelo, y_audio, scroll) + filas[fila_modelo].alto / 2.0,
+    );
+    egui::Rect::from_two_pos(inicio, actual).intersect(rect)
+}
+
 /// La fila 0 (audio) está fija bajo la regla; el scroll solo desplaza a las
 /// demás, que nacen en `inicio + alto de la fila 0`. Antes el scroll se
 /// restaba también a la fila 0: al desplazar, su nombre se pintaba sobre la
@@ -827,6 +823,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // Clips: el color del hablante manda; el azul marca selección.
     let puntero = ui.ctx().input(|entrada| entrada.pointer.latest_pos());
     let mut id_bajo_puntero: Option<String> = None;
+    let mut cursor_borde = false;
     // Las etiquetas se pintan después de todos los clips y solo si no pisan a
     // otra: dos captions solapados en el mismo carril comparten rect y sus
     // textos se dibujaban uno encima de otro.
@@ -841,6 +838,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         };
         let x0 = area.min.x + vista.x_de(caption.inicio);
         let x1 = area.min.x + vista.x_de(caption.fin);
+        // Ancho mínimo pintado: a 20 min de vídeo una línea de 1 s mide ~1 px;
+        // sin mínimo desaparece del todo. El hit-test sigue usando el rect real.
+        let x1 = x1.max(x0 + tema::ESP_4);
         if x1 <= area.min.x || x0 >= area.max.x {
             continue;
         }
@@ -910,6 +910,27 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         };
         if puntero.is_some_and(|punto| clip_visible.contains(punto)) {
             id_bajo_puntero = Some(caption.id.clone());
+            let nombre_hablante = identidad
+                .map(|(_, hablante)| hablante.nombre.clone())
+                .filter(|nombre| !nombre.is_empty())
+                .unwrap_or_else(|| textos.sin_hablante.to_owned());
+            ui.interact(
+                clip_visible,
+                egui::Id::new(("clip-hover", &caption.id)),
+                egui::Sense::hover(),
+            )
+            .on_hover_text(format!(
+                "{} → {} · {} · {}",
+                crate::ui::texto::tiempo(caption.inicio),
+                crate::ui::texto::tiempo(caption.fin),
+                nombre_hablante,
+                caption.texto
+            ));
+            if let Some(punto) = puntero
+                && ((punto.x - x0).abs() <= tema::ESP_8 || (punto.x - x1).abs() <= tema::ESP_8)
+            {
+                cursor_borde = true;
+            }
         }
     }
 
@@ -928,6 +949,45 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         } else {
             painter_scroll.galley(rect.min, galley, tema::TEXTO);
         }
+    }
+
+    // Marquesina en vivo: durante el arrastre de selección se pinta el rect
+    // entre el origen del gesto y el puntero, no solo el resultado al soltar.
+    if matches!(
+        state.arrastre.as_ref().map(|arrastre| &arrastre.modo),
+        Some(crate::timeline::Modo::Marquesina { .. })
+    ) && let Some(origen_punto) = state
+        .arrastre
+        .as_ref()
+        .and_then(|arrastre| arrastre.origen())
+        && let Some(actual) = respuesta.interact_pointer_pos()
+    {
+        // `origen` viene en coordenadas lógicas del arrastre (x desde el eje,
+        // y como fila sintética de ALTO_CARRIL): se invierte con las mismas
+        // helpers que lo crearon, no con el delta del frame.
+        let rect_marquesina = rect_marquesina(
+            origen_punto,
+            actual,
+            area.min.x,
+            &filas,
+            y_audio,
+            scroll,
+            rect,
+        );
+        painter.rect_filled(
+            rect_marquesina,
+            egui::CornerRadius::same(tema::RADIO_CONTROL as u8),
+            tema::mezclar(tema::ACENTO, tema::FONDO, 0.85),
+        );
+        painter.rect_stroke(
+            rect_marquesina,
+            egui::CornerRadius::same(tema::RADIO_CONTROL as u8),
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::ACENTO),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if cursor_borde {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
 
     // El menú se engancha a la respuesta del timeline, no a un widget por clip:
@@ -1045,6 +1105,64 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         }
     }
 
+    // Minimapa: la ventana visible sobre la duración completa. Arrastrarlo
+    // (o hacer clic fuera de la ventana) recentra la vista en ese tiempo.
+    if state.duration > 0.0 {
+        let mini = egui::Rect::from_min_max(
+            egui::pos2(area.min.x, rect.max.y - tema::ESP_16 - tema::ESP_8),
+            egui::pos2(area.max.x, rect.max.y - tema::ESP_8),
+        );
+        painter.rect_filled(mini, tema::radio_control(), tema::LATERAL);
+        painter.rect_stroke(
+            mini,
+            tema::radio_control(),
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
+            egui::StrokeKind::Inside,
+        );
+        let ancho_visible = vista.ancho_visible(area.width());
+        let win_x0 = mini.min.x + (vista.inicio / state.duration) as f32 * mini.width();
+        let win_x1 =
+            mini.min.x + ((vista.inicio + ancho_visible) / state.duration) as f32 * mini.width();
+        let ventana = egui::Rect::from_min_max(
+            egui::pos2(win_x0, mini.min.y),
+            egui::pos2(win_x1.max(win_x0 + tema::ESP_4), mini.max.y),
+        );
+        painter.rect_filled(
+            ventana,
+            tema::radio_control(),
+            tema::mezclar(tema::ACENTO, tema::FONDO, 0.85),
+        );
+        painter.rect_stroke(
+            ventana,
+            tema::radio_control(),
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::ACENTO),
+            egui::StrokeKind::Inside,
+        );
+        let tick_x = mini.min.x + (playhead(state) / state.duration) as f32 * mini.width();
+        painter.line_segment(
+            [
+                egui::pos2(tick_x, mini.min.y),
+                egui::pos2(tick_x, mini.max.y),
+            ],
+            egui::Stroke::new(tema::GROSOR_BORDE, tema::ACENTO),
+        );
+        let respuesta_mini = ui.interact(
+            mini,
+            egui::Id::new("timeline-minimapa"),
+            egui::Sense::click_and_drag(),
+        );
+        if (respuesta_mini.clicked() || respuesta_mini.dragged())
+            && let Some(pos) = respuesta_mini.interact_pointer_pos()
+        {
+            let centro =
+                ((pos.x - mini.min.x) / mini.width()).clamp(0.0, 1.0) as f64 * state.duration;
+            state.vista =
+                state
+                    .vista
+                    .con_inicio(centro - ancho_visible / 2.0, state.duration, area.width());
+        }
+    }
+
     // Los eventos llegan en coordenadas locales del rect del timeline: el
     // margen de nombres ya está descontado por la geometría del eje.
     // `punto_en_fila` devuelve la y lógica de `ALTO_CARRIL` que espera `pulsar`.
@@ -1061,28 +1179,37 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto)));
         mensajes.push(MensajeEditor::Timeline(Mensaje::Soltar(punto)));
     }
+    // Sin Shift, arrastrar mueve el tiempo (scrub); con Shift es la
+    // marquesina de selección múltiple y no toca el playhead.
+    let con_shift = ui.input(|entrada| entrada.modifiers.shift);
     if respuesta.drag_started()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
-        let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
-        mensajes.push(MensajeEditor::ScrubInicio(tiempo));
+        if !con_shift {
+            let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
+            mensajes.push(MensajeEditor::ScrubInicio(tiempo));
+        }
         mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto_en(pos))));
     }
     if respuesta.dragged()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
-        let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
-        mensajes.push(MensajeEditor::ScrubMover(tiempo));
+        if !con_shift {
+            let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
+            mensajes.push(MensajeEditor::ScrubMover(tiempo));
+        }
         mensajes.push(MensajeEditor::Timeline(Mensaje::Arrastrar(punto_en(pos))));
     }
     if respuesta.drag_stopped()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
-        let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
-        mensajes.push(MensajeEditor::ScrubFin(tiempo));
+        if !con_shift {
+            let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
+            mensajes.push(MensajeEditor::ScrubFin(tiempo));
+        }
         mensajes.push(MensajeEditor::Timeline(Mensaje::Soltar(punto_en(pos))));
     }
     let modificadores = ui.input(|entrada| entrada.modifiers);
@@ -1131,7 +1258,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
 mod tests {
     use crate::timeline::Punto as Point;
 
-    use super::{fila_en_y, marca_borde, playhead, punto_en_fila, y_de_fila};
+    use super::{fila_en_y, marca_borde, playhead, punto_en_fila, rect_marquesina, y_de_fila};
     use crate::editor_app::{EditorApp, MensajeEditor, update};
     use crate::timeline::{Mensaje, Vista};
 
@@ -1157,6 +1284,73 @@ mod tests {
         update(&mut editor, MensajeEditor::Timeline(Mensaje::Ancho(800.0)));
         editor.vista = Vista::nueva(0.02);
         editor
+    }
+
+    #[test]
+    fn la_rueda_sin_modificador_desplaza_el_tiempo_y_shift_las_pistas() {
+        let sin = egui::Modifiers::default();
+        assert_eq!(
+            super::gesto_rueda(sin, egui::vec2(0.0, 40.0)),
+            super::Rueda::Pan(-1.0),
+            "rueda arriba lleva la ventana hacia el principio"
+        );
+        assert_eq!(
+            super::gesto_rueda(sin, egui::vec2(40.0, 0.0)),
+            super::Rueda::Pan(-1.0),
+            "el gesto horizontal de trackpad sigue el mismo sentido"
+        );
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::gesto_rueda(shift, egui::vec2(40.0, 0.0)),
+            super::Rueda::Pistas(-1.0)
+        );
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::gesto_rueda(ctrl, egui::vec2(0.0, 40.0)),
+            super::Rueda::Zoom(1.0)
+        );
+    }
+
+    #[test]
+    fn rect_marquesina_usa_el_origen_del_arrastre() {
+        let filas = vec![
+            super::Fila {
+                id: "".into(),
+                nombre: "Audio".into(),
+                color: egui::Color32::WHITE,
+                alto: 40.0,
+                modelo: 0,
+            },
+            super::Fila {
+                id: "sp1".into(),
+                nombre: "Ana".into(),
+                color: egui::Color32::WHITE,
+                alto: 36.0,
+                modelo: 1,
+            },
+        ];
+        let origen = Point::new(
+            100.0,
+            super::ALTO_REGLA + super::ALTO_CARRIL + super::ALTO_CARRIL / 2.0,
+        );
+        let rect = rect_marquesina(
+            origen,
+            egui::pos2(428.0, 146.0),
+            128.0,
+            &filas,
+            26.0,
+            0.0,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0)),
+        );
+        // x: 128 + 100; y: fila 0 (40) + centro de la fila 1 (36/2) desde y_audio=26.
+        assert_eq!(rect.min, egui::pos2(228.0, 26.0 + 40.0 + 18.0));
+        assert_eq!(rect.max, egui::pos2(428.0, 146.0));
     }
 
     #[test]

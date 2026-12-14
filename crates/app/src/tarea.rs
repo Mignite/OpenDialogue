@@ -18,6 +18,8 @@ pub enum Tarea {
     CargarAss,
     GuardarJson,
     GuardarAss,
+    AbrirBibliotecaJson,
+    GuardarBibliotecaJson,
     ImportarSrt,
     ImportarTxt,
 }
