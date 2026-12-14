@@ -1828,17 +1828,20 @@ fn dividir_en_playhead(state: &mut EditorApp) -> Tarea {
     Tarea::Ninguna
 }
 
+/// Alt+←/→: ir al diálogo anterior/siguiente, sea la selección manual
+/// (clic) o suave (la que elige el playhead). La navegación fija la
+/// selección a mano y mueve el playhead al inicio del diálogo: sin el seek
+/// y sin fijarla, el autoselector del playhead revertía el salto en el
+/// siguiente frame cuando la selección era suave.
 fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
     let captions = &state.editor.proyecto().captions;
     if captions.is_empty() {
         return Tarea::Ninguna;
     }
-    let seleccionada = state
-        .editor
-        .seleccion
-        .first()
-        .and_then(|id| captions.iter().position(|caption| &caption.id == id));
-    let indice = match seleccionada {
+    let actual = EstadoTexto::objetivo(state)
+        .or_else(|| state.editor.seleccion.first().cloned())
+        .and_then(|id| captions.iter().position(|caption| caption.id == id));
+    let indice = match actual {
         Some(actual) => {
             (actual as isize + paso as isize).rem_euclid(captions.len() as isize) as usize
         }
@@ -1850,8 +1853,15 @@ fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
             }
         }
     };
-    let id = captions[indice].id.clone();
+    let (id, inicio) = {
+        let caption = &captions[indice];
+        (caption.id.clone(), caption.inicio)
+    };
     state.editor.seleccionar_uno(&id);
+    state.texto.objetivo = Some(id);
+    state.texto.manual = true;
+    sincronizar_borrador(state);
+    buscar(state, inicio);
     Tarea::Ninguna
 }
 
@@ -2699,38 +2709,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::AsignarHablante(hablante_id) => {
             state.editando_hablante = None;
-            // La siguiente línea se calcula antes de asignar, con el filtro
-            // tal cual se ve ahora: al asignar, una línea puede salir del filtro.
-            let filtro = state.busqueda_subtitulos.trim().to_lowercase();
-            let sin_asignar = state.filtro_sin_asignar;
-            let proyecto_actual = state.editor.proyecto();
-            let desde = proyecto_actual
-                .captions
-                .iter()
-                .rposition(|caption| state.editor.seleccion.contains(&caption.id))
-                .unwrap_or(0);
-            let siguiente = state.editor.siguiente_visible(desde, |caption| {
-                (!sin_asignar || caption.hablante_id.is_none())
-                    && (filtro.is_empty()
-                        || caption.texto.to_lowercase().contains(&filtro)
-                        || caption
-                            .hablante_id
-                            .as_deref()
-                            .and_then(|id| {
-                                proyecto_actual
-                                    .hablantes
-                                    .iter()
-                                    .find(|hablante| hablante.id == id)
-                            })
-                            .is_some_and(|hablante| {
-                                hablante.nombre.to_lowercase().contains(&filtro)
-                            }))
-            });
+            // Sin avance automático: si la tecla fue otra, se corrige ahí
+            // mismo con la correcta. Para moverse están Alt+←/→.
             if state.editor.asignar_a_seleccion(hablante_id) > 0 {
                 refrescar_preview(state);
-                if let Some(id) = siguiente {
-                    state.editor.seleccionar_uno(&id);
-                }
             }
         }
         MensajeEditor::AplicarPresetSeleccion(preset) => {
@@ -4323,6 +4305,95 @@ mod tests {
         assert!(
             editor.texto.manual,
             "el playhead no debe robar la selección recién creada"
+        );
+    }
+
+    fn editor_dos_captions() -> super::EditorApp {
+        let mut editor = editor_con_caption();
+        editor
+            .editor
+            .proyecto_mut()
+            .captions
+            .push(rod_core::Caption {
+                id: "c2".into(),
+                inicio: 2.0,
+                fin: 3.0,
+                texto: "mundo".into(),
+                hablante_id: None,
+            });
+        editor
+            .editor
+            .proyecto_mut()
+            .hablantes
+            .push(rod_core::Hablante {
+                id: "h1".into(),
+                nombre: "Ana".into(),
+                tecla: "1".into(),
+                color: String::new(),
+                preset_id: None,
+            });
+        editor
+    }
+
+    #[test]
+    fn asignar_hablante_no_avanza_a_la_siguiente_linea() {
+        // editor_con_caption deja c1 seleccionada (a mano).
+        let mut editor = editor_dos_captions();
+
+        let _ = update(&mut editor, MensajeEditor::Comando(Comando::Hablante(1)));
+
+        let captions = &editor.editor.proyecto().captions;
+        assert_eq!(
+            captions[0].hablante_id.as_deref(),
+            Some("h1"),
+            "el speaker se asigna a la línea que estaba"
+        );
+        assert_eq!(
+            editor.seleccion(),
+            std::slice::from_ref(&captions[0].id.clone()),
+            "asignar no salta a la siguiente: si te equivocas, corriges ahí mismo"
+        );
+    }
+
+    #[test]
+    fn alt_a_la_derecha_pasa_al_siguiente_dialogo_en_modo_soft() {
+        let mut editor = editor_dos_captions();
+        editor.set_position(1.5);
+        editor.texto.manual = false;
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+
+        assert_eq!(editor.seleccion(), &["c2".to_owned()]);
+        assert!(
+            (editor.position - 2.0).abs() < 1e-9,
+            "el playhead va al inicio del diálogo siguiente: {}",
+            editor.position
+        );
+        // El Tick autoselecciona bajo el playhead solo sin selección manual:
+        // ya no debe robar la navegación.
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.seleccion(), &["c2".to_owned()]);
+    }
+
+    #[test]
+    fn alt_a_la_izquierda_vuelve_al_dialogo_anterior_con_seek() {
+        let mut editor = editor_dos_captions();
+        let _ = update(&mut editor, MensajeEditor::Seleccionar("c2".into()));
+        editor.set_position(2.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionAnterior),
+        );
+
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+        assert!(
+            (editor.position - 1.0).abs() < 1e-9,
+            "el playhead va al inicio del diálogo anterior: {}",
+            editor.position
         );
     }
 
