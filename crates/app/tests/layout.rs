@@ -1,16 +1,21 @@
 #[test]
-fn rueda_simple_baja_las_pistas_y_shift_hace_pan() {
+fn rueda_simple_desplaza_el_tiempo_shift_baja_las_pistas_y_ctrl_hace_zoom() {
     use rod_app::ui::timeline::{Rueda, gesto_rueda};
 
-    // winit entrega delta.y = -40 al girar hacia abajo: hay que avanzar filas.
+    // winit entrega delta.y = -40 al girar hacia abajo: la ventana avanza en
+    // el tiempo; al girar arriba (delta positivo) vuelve hacia el comienzo.
     assert_eq!(
         gesto_rueda(egui::Modifiers::NONE, egui::vec2(0.0, -40.0)),
-        Rueda::Pistas(1.0)
+        Rueda::Pan(1.0)
     );
-    // Con Shift, egui pone la muesca en .x y deja .y a 0.
+    assert_eq!(
+        gesto_rueda(egui::Modifiers::NONE, egui::vec2(0.0, 40.0)),
+        Rueda::Pan(-1.0)
+    );
+    // Con Shift, egui pone la muesca en .x y deja .y a 0: son las pistas.
     assert_eq!(
         gesto_rueda(egui::Modifiers::SHIFT, egui::vec2(40.0, 0.0)),
-        Rueda::Pan(1.0)
+        Rueda::Pistas(-1.0)
     );
     assert_eq!(
         gesto_rueda(egui::Modifiers::CTRL, egui::vec2(0.0, -40.0)),

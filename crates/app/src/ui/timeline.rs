@@ -114,7 +114,9 @@ pub fn toolbar(
             // (se tocan una vez); la toolbar deja solo lo frecuente.
             let (respuesta_vista, _interior_vista) =
                 egui::containers::menu::MenuButton::from_button(
-                    egui::Button::new(textos.seccion_ver).frame(false),
+                    egui::Button::new(textos.seccion_ver)
+                        .frame(false)
+                        .min_size(egui::Vec2::new(tema::ESP_8, tema::ALTO_CONTROL)),
                 )
                 .ui(ui, |ui| {
                     for (altura, etiqueta) in [
