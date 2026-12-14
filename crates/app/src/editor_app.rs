@@ -1104,6 +1104,24 @@ fn buscar(state: &mut EditorApp, tiempo: f64) {
     }
 }
 
+/// Clic en el fondo o en la regla: la selección manual se suelta para que el
+/// playhead vuelva a elegir la línea (el `Tick` autoselecciona mientras
+/// `texto.manual` sea falso).
+fn soltar_seleccion(state: &mut EditorApp) {
+    state.editor.seleccion.clear();
+    state.texto.manual = false;
+    sincronizar_borrador(state);
+}
+
+/// Hay un arrastre de clip (borde o bloque) en curso: durante el gesto el
+/// scrub no debe mover el playhead.
+fn arrastre_de_clip(state: &EditorApp) -> bool {
+    matches!(
+        state.arrastre.as_ref().map(|arrastre| &arrastre.modo),
+        Some(timeline::Modo::Borde { .. } | timeline::Modo::Bloque { .. })
+    )
+}
+
 /// Cambia el zoom dejando quieto `ancla` (px) y deja la ventana dentro del
 /// video: al alejarse, un inicio que cabía puede quedar más allá del final.
 fn aplicar_escala(state: &mut EditorApp, escala: f64, ancla: f32) {
@@ -3383,12 +3401,16 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         state.snap,
                     );
                     match respuesta {
-                        timeline::Respuesta::Buscar(tiempo) => buscar(state, tiempo),
+                        timeline::Respuesta::Buscar(tiempo) => {
+                            soltar_seleccion(state);
+                            buscar(state, tiempo);
+                        }
                         timeline::Respuesta::Empezar {
                             arrastre,
                             seleccion,
                         } => {
                             if arrastre.es_marquesina() {
+                                soltar_seleccion(state);
                                 buscar(state, state.vista.tiempo_de(punto.x));
                             } else {
                                 state.editando_hablante = None;
@@ -3465,26 +3487,37 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             aplicar_escala(state, state.vista.escala / factor, ancla);
         }
         MensajeEditor::ScrubInicio(tiempo) => {
-            let objetivo = snap_a_frame(tiempo, state.duration);
-            state.scrub_ui_time = Some(objetivo);
-            state.position = objetivo;
-            let _ = state.player.seek(objetivo);
+            // Con un arrastre de clip en curso manda el clip, no el playhead.
+            if !arrastre_de_clip(state) {
+                let objetivo = snap_a_frame(tiempo, state.duration);
+                state.scrub_ui_time = Some(objetivo);
+                state.position = objetivo;
+                let _ = state.player.seek(objetivo);
+            }
         }
         MensajeEditor::ScrubMover(tiempo) => {
             // Último gana: no hay cola de seeks, solo el objetivo más reciente.
-            let objetivo = snap_a_frame(tiempo, state.duration);
-            state.scrub_ui_time = Some(objetivo);
-            state.position = objetivo;
-            let _ = state.player.seek(objetivo);
+            if !arrastre_de_clip(state) {
+                let objetivo = snap_a_frame(tiempo, state.duration);
+                state.scrub_ui_time = Some(objetivo);
+                state.position = objetivo;
+                let _ = state.player.seek(objetivo);
+            }
         }
         MensajeEditor::ScrubFin(tiempo) => {
-            let objetivo = snap_a_frame(tiempo, state.duration);
-            state.position = objetivo;
-            state.scrub_ui_time = None;
-            state.texto.manual = false;
-            autoseleccionar_bajo_playhead(state);
-            state.frame_pendiente = true;
-            let _ = state.player.seek(objetivo);
+            if arrastre_de_clip(state) {
+                // El gesto era de clip: ni mover el playhead ni soltar la
+                // selección manual al terminar.
+                state.scrub_ui_time = None;
+            } else {
+                let objetivo = snap_a_frame(tiempo, state.duration);
+                state.position = objetivo;
+                state.scrub_ui_time = None;
+                state.texto.manual = false;
+                autoseleccionar_bajo_playhead(state);
+                state.frame_pendiente = true;
+                let _ = state.player.seek(objetivo);
+            }
         }
         MensajeEditor::Seguir => {
             state.seguir = !state.seguir;

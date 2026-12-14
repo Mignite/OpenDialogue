@@ -17,9 +17,14 @@ fn rueda_simple_desplaza_el_tiempo_shift_baja_las_pistas_y_ctrl_hace_zoom() {
         gesto_rueda(egui::Modifiers::SHIFT, egui::vec2(40.0, 0.0)),
         Rueda::Pistas(-1.0)
     );
+    // Ctrl + rueda arriba (delta positivo) acerca; hacia abajo aleja.
+    assert_eq!(
+        gesto_rueda(egui::Modifiers::CTRL, egui::vec2(0.0, 40.0)),
+        Rueda::Zoom(-1.0)
+    );
     assert_eq!(
         gesto_rueda(egui::Modifiers::CTRL, egui::vec2(0.0, -40.0)),
-        Rueda::Zoom(-1.0)
+        Rueda::Zoom(1.0)
     );
 }
 

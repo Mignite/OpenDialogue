@@ -277,9 +277,10 @@ pub fn desplazar(scroll: f32, lineas: f32, filas: usize, alto: f32) -> f32 {
     (scroll + lineas).clamp(0.0, max_scroll_pistas(filas, alto))
 }
 
-/// Gestos posibles de la rueda sobre el timeline. `Zoom` y `Pan` conservan el
-/// sentido de `raw_scroll_delta`; `Pistas` ya usa el convenio nativo (girar
-/// hacia abajo avanza por los carriles).
+/// Gestos posibles de la rueda sobre el timeline. `Zoom` y `Pan` van
+/// invertidos respecto al delta crudo (rueda arriba acerca o lleva al
+/// principio); `Pistas` usa el convenio nativo (girar hacia abajo avanza
+/// por los carriles).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Rueda {
     Zoom(f32),
@@ -290,12 +291,12 @@ pub enum Rueda {
 /// Reparte la rueda según el modificador: sin modificador desplaza en el
 /// tiempo (lo más frecuente), Shift recorre las pistas y Ctrl hace zoom.
 /// egui 0.33 mueve la muesca a `.x` cuando Shift está pulsado y deja `.y` a
-/// 0, así que en ese caso las pistas leen `.x`. El pan va invertido respecto
-/// al delta crudo: rueda arriba (delta positivo) lleva la ventana hacia el
-/// principio, como en el resto de editores.
+/// 0, así que en ese caso las pistas leen `.x`. El pan y el zoom van
+/// invertidos respecto al delta crudo: rueda arriba (delta positivo) lleva
+/// la ventana hacia el principio y acerca, como en el resto de editores.
 pub fn gesto_rueda(modificadores: egui::Modifiers, delta: egui::Vec2) -> Rueda {
     if modificadores.ctrl || modificadores.command {
-        Rueda::Zoom(delta.y / 40.0)
+        Rueda::Zoom(-delta.y / 40.0)
     } else if modificadores.shift {
         Rueda::Pistas(-delta.x / 40.0)
     } else {
@@ -1179,29 +1180,34 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto)));
         mensajes.push(MensajeEditor::Timeline(Mensaje::Soltar(punto)));
     }
-    // Sin Shift, arrastrar mueve el tiempo (scrub); con Shift es la
-    // marquesina de selección múltiple y no toca el playhead.
+    // Sin Shift, arrastrar sobre el fondo mueve el tiempo (scrub); sobre un
+    // clip mueve o redimensiona el clip. El orden importa: `Pulsar` y
+    // `Arrastrar` van antes que el scrub para que, al aplicar los mensajes,
+    // el scrub vea el arrastre de clip ya registrado y no mueva el playhead.
+    // Con Shift es la marquesina de selección múltiple y no toca el playhead.
     let con_shift = ui.input(|entrada| entrada.modifiers.shift);
     if respuesta.drag_started()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
+        mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto_en(pos))));
         if !con_shift {
             let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
             mensajes.push(MensajeEditor::ScrubInicio(tiempo));
         }
-        mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto_en(pos))));
     }
     if respuesta.dragged()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
     {
+        mensajes.push(MensajeEditor::Timeline(Mensaje::Arrastrar(punto_en(pos))));
         if !con_shift {
             let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
             mensajes.push(MensajeEditor::ScrubMover(tiempo));
         }
-        mensajes.push(MensajeEditor::Timeline(Mensaje::Arrastrar(punto_en(pos))));
     }
+    // `ScrubFin` va antes que `Soltar` a propósito: al procesarlo el
+    // arrastre de clip aún está registrado y el fin de scrub lo ignora.
     if respuesta.drag_stopped()
         && !divisor_gutter.dragged()
         && let Some(pos) = respuesta.interact_pointer_pos()
@@ -1313,7 +1319,13 @@ mod tests {
         };
         assert_eq!(
             super::gesto_rueda(ctrl, egui::vec2(0.0, 40.0)),
-            super::Rueda::Zoom(1.0)
+            super::Rueda::Zoom(-1.0),
+            "rueda arriba acerca, como el pan invertido"
+        );
+        assert_eq!(
+            super::gesto_rueda(ctrl, egui::vec2(0.0, -40.0)),
+            super::Rueda::Zoom(1.0),
+            "rueda abajo aleja"
         );
     }
 

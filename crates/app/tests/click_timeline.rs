@@ -30,6 +30,11 @@ fn app() -> EditorApp {
 }
 
 fn clic_sin_arrastre(x: f32, y: f32) -> (f64, Vec<String>, bool) {
+    let (tiempo, seleccion, pendiente, _, _) = clic_con(app(), x, y);
+    (tiempo, seleccion, pendiente)
+}
+
+fn clic_con(app: EditorApp, x: f32, y: f32) -> (f64, Vec<String>, bool, bool, Vec<(f64, f64)>) {
     let mut h = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1000.0, 700.0))
         .build_ui_state(
@@ -39,7 +44,7 @@ fn clic_sin_arrastre(x: f32, y: f32) -> (f64, Vec<String>, bool) {
                     rod_app::editor_app::update(app, m);
                 }
             },
-            app(),
+            app,
         );
     h.run();
     h.input_mut()
@@ -64,6 +69,72 @@ fn clic_sin_arrastre(x: f32, y: f32) -> (f64, Vec<String>, bool) {
         h.state().tiempo_ui(),
         h.state().seleccion().to_vec(),
         h.state().frame_pendiente,
+        h.state().texto.manual,
+        h.state()
+            .proyecto()
+            .captions
+            .iter()
+            .map(|caption| (caption.inicio, caption.fin))
+            .collect(),
+    )
+}
+
+type ResultadoArrastre = (f64, Vec<(f64, f64)>, Vec<String>);
+
+fn arrastrar(x0: f32, y0: f32, x1: f32, y1: f32) -> ResultadoArrastre {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        .build_ui_state(
+            |ui, app: &mut EditorApp| {
+                let msgs = rod_app::ui::timeline::mostrar(ui, app, &ES);
+                for m in msgs {
+                    rod_app::editor_app::update(app, m);
+                }
+            },
+            app(),
+        );
+    h.run();
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(x0, y0)));
+    h.step();
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: egui::pos2(x0, y0),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.step();
+    // Movimientos cortos: un salto único haría que `drag_started` viera el
+    // puntero ya en el destino, no en el punto de pulsación.
+    let pasos = (((x1 - x0).abs() / 2.0) as usize).max(1);
+    for paso in 1..=pasos {
+        let t = paso as f32 / pasos as f32;
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(
+                x0 + (x1 - x0) * t,
+                y0 + (y1 - y0) * t,
+            )));
+        h.step();
+    }
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: egui::pos2(x1, y1),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.step();
+    h.run();
+    (
+        h.state().tiempo_ui(),
+        h.state()
+            .proyecto()
+            .captions
+            .iter()
+            .map(|caption| (caption.inicio, caption.fin))
+            .collect(),
+        h.state().seleccion().to_vec(),
     )
 }
 
@@ -78,4 +149,68 @@ fn clic_sin_arrastre_busca_el_tiempo_bajo_el_cursor() {
 fn clic_sobre_un_clip_lo_selecciona() {
     let (_, seleccion, _) = clic_sin_arrastre(125.0, 110.0);
     assert_eq!(seleccion, vec!["c0".to_owned()]);
+}
+
+/// Arrastrar el borde derecho de c0 (0–0,8 s en pantalla ≈ x 104–151) lo
+/// redimensiona; el playhead no debe seguir al ratón.
+#[test]
+fn arrastrar_el_borde_redimensiona_sin_mover_el_playhead() {
+    let (tiempo, tiempos, _) = arrastrar(149.0, 110.0, 271.0, 110.0);
+    assert!(
+        tiempos[0].1 > 2.0,
+        "el borde derecho no se redimensionó: fin {}",
+        tiempos[0].1
+    );
+    assert!(
+        tiempo < 0.2,
+        "el playhead siguió al ratón durante el redimensionado: {tiempo}"
+    );
+}
+
+/// Arrastrar el cuerpo de c0 mueve el clip, no el playhead.
+#[test]
+fn arrastrar_el_cuerpo_mueve_el_clip_sin_mover_el_playhead() {
+    let (tiempo, tiempos, _) = arrastrar(125.0, 110.0, 225.0, 110.0);
+    assert!(
+        tiempos[0].0 > 1.0,
+        "el clip no se movió: inicio {}",
+        tiempos[0].0
+    );
+    assert!(
+        tiempo < 0.2,
+        "el playhead siguió al ratón durante el movimiento: {tiempo}"
+    );
+}
+
+/// Arrastrar sobre el fondo (hueco del carril) sí mueve el playhead.
+#[test]
+fn arrastrar_sobre_el_fondo_mueve_el_playhead() {
+    let (tiempo, tiempos, _) = arrastrar(400.0, 110.0, 500.0, 110.0);
+    assert!(
+        tiempo > 2.0,
+        "el scrub sobre el fondo no movió el playhead: {tiempo}"
+    );
+    assert!(
+        (tiempos[0].1 - 0.8).abs() < 1e-6,
+        "el scrub no debe tocar los clips: fin {}",
+        tiempos[0].1
+    );
+}
+
+/// Clic en el fondo con una línea seleccionada: deselecciona y suelta la
+/// selección manual, para que mande el método de editar bajo el playhead.
+#[test]
+fn clic_en_el_fondo_deselecciona() {
+    let mut app = app();
+    let _ = rod_app::editor_app::update(
+        &mut app,
+        rod_app::editor_app::MensajeEditor::Seleccionar("c0".into()),
+    );
+    let (tiempo, seleccion, _, manual, _) = clic_con(app, 400.0, 110.0);
+    assert!(tiempo > 1.0, "el clic en el fondo debe buscar: {tiempo}");
+    assert!(
+        seleccion.is_empty(),
+        "el clic en el fondo debe deseleccionar: {seleccion:?}"
+    );
+    assert!(!manual, "la selección manual debe soltarse");
 }
