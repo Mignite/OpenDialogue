@@ -472,6 +472,7 @@ impl eframe::App for RustyDialogue {
                 editor_app::sucio(editor),
                 editor_app::buscando(editor),
                 editor.scrubbing(),
+                editor.rx_picos.is_some(),
             ),
             Pantalla::Inicio(_) => None,
         };

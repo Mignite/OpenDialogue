@@ -600,7 +600,13 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     };
     push_fila(
         id_audio.to_owned(),
-        textos.pista_audio.to_owned(),
+        // Mientras el hilo analiza, la etiqueta avisa: la onda aparece de
+        // golpe al terminar y sin el aviso parece que no carga.
+        if state.rx_picos.is_some() {
+            format!("{}…", textos.pista_audio)
+        } else {
+            textos.pista_audio.to_owned()
+        },
         tema::TEXTO_3,
         0,
         config.pistas_colapsadas.iter().any(|id| id == id_audio),

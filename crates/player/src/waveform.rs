@@ -1,4 +1,4 @@
-﻿//! Picos de audio para la pista de waveform. Se decodifica una sola vez con
+//! Picos de audio para la pista de waveform. Se decodifica una sola vez con
 //! symphonia, sin ffmpeg, y se publica por canal desde un hilo propio.
 
 use std::fmt;
@@ -40,14 +40,14 @@ pub struct Picos {
 /// por plano): en estéreo, si el índice contara los dos planos, la waveform
 /// saldría comprimida a la mitad y desalineada del audio.
 fn acumular(
-    muestras: &[Vec<f32>],
+    muestras: &[&[f32]],
     por_ventana: u64,
     indice: &mut u64,
     max: &mut Vec<f32>,
     sumas: &mut Vec<f64>,
     cuentas: &mut Vec<u64>,
 ) {
-    let frames = muestras.iter().map(Vec::len).max().unwrap_or(0);
+    let frames = muestras.iter().map(|plano| plano.len()).max().unwrap_or(0);
     for frame in 0..frames {
         let ventana = (*indice / por_ventana) as usize;
         while max.len() <= ventana {
@@ -118,41 +118,70 @@ pub fn analizar(ruta: &Path) -> Result<Picos, ErrorWaveform> {
             Ok(buffer) => buffer,
             Err(_) => continue,
         };
-        let muestras: Vec<Vec<f32>> = match &decodificado {
-            AudioBufferRef::F32(buffer) => buffer
-                .planes()
-                .planes()
-                .iter()
-                .map(|plano| plano.as_ref().to_vec())
-                .collect(),
-            AudioBufferRef::S16(buffer) => buffer
-                .planes()
-                .planes()
-                .iter()
-                .map(|plano| plano.as_ref().iter().map(|v| *v as f32 / 32768.0).collect())
-                .collect(),
-            AudioBufferRef::S32(buffer) => buffer
-                .planes()
-                .planes()
-                .iter()
-                .map(|plano| {
-                    plano
-                        .as_ref()
-                        .iter()
-                        .map(|v| *v as f32 / 2147483648.0)
-                        .collect()
-                })
-                .collect(),
+        // Sin copiar muestra a muestra: los planos F32 se prestan tal cual
+        // del buffer del decodificador; solo S16/S32 materializan la
+        // conversión. Copiar todo era lo que hacía lento el análisis.
+        match &decodificado {
+            AudioBufferRef::F32(buffer) => {
+                let contenedor = buffer.planes();
+                let planos: Vec<&[f32]> = contenedor
+                    .planes()
+                    .iter()
+                    .map(|plano| plano.as_ref())
+                    .collect();
+                acumular(
+                    &planos,
+                    por_ventana,
+                    &mut indice,
+                    &mut max,
+                    &mut sumas,
+                    &mut cuentas,
+                );
+            }
+            AudioBufferRef::S16(buffer) => {
+                let planos: Vec<Vec<f32>> = buffer
+                    .planes()
+                    .planes()
+                    .iter()
+                    .map(|plano| plano.as_ref().iter().map(|v| *v as f32 / 32768.0).collect())
+                    .collect();
+                let referencias: Vec<&[f32]> =
+                    planos.iter().map(|plano| plano.as_slice()).collect();
+                acumular(
+                    &referencias,
+                    por_ventana,
+                    &mut indice,
+                    &mut max,
+                    &mut sumas,
+                    &mut cuentas,
+                );
+            }
+            AudioBufferRef::S32(buffer) => {
+                let planos: Vec<Vec<f32>> = buffer
+                    .planes()
+                    .planes()
+                    .iter()
+                    .map(|plano| {
+                        plano
+                            .as_ref()
+                            .iter()
+                            .map(|v| *v as f32 / 2147483648.0)
+                            .collect()
+                    })
+                    .collect();
+                let referencias: Vec<&[f32]> =
+                    planos.iter().map(|plano| plano.as_slice()).collect();
+                acumular(
+                    &referencias,
+                    por_ventana,
+                    &mut indice,
+                    &mut max,
+                    &mut sumas,
+                    &mut cuentas,
+                );
+            }
             _ => continue,
-        };
-        acumular(
-            &muestras,
-            por_ventana,
-            &mut indice,
-            &mut max,
-            &mut sumas,
-            &mut cuentas,
-        );
+        }
     }
 
     if max.is_empty() {
@@ -191,13 +220,15 @@ mod tests {
 
     #[test]
     fn el_estereo_avanza_una_ventana_por_frame() {
-        let mono = vec![vec![0.5_f32; 2_000]];
-        let estereo = vec![vec![0.5_f32; 2_000], vec![0.25_f32; 2_000]];
+        let mono_datos = vec![0.5_f32; 2_000];
+        let estereo_datos = [vec![0.5_f32; 2_000], vec![0.25_f32; 2_000]];
+        let mono: Vec<&[f32]> = vec![&mono_datos];
+        let estereo: Vec<&[f32]> = vec![&estereo_datos[0], &estereo_datos[1]];
         for muestras in [&mono, &estereo] {
             let (mut max, mut sumas, mut cuentas, mut indice) =
                 (Vec::new(), Vec::new(), Vec::new(), 0_u64);
             acumular(
-                muestras,
+                muestras.as_slice(),
                 100,
                 &mut indice,
                 &mut max,
