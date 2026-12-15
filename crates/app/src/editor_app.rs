@@ -458,6 +458,9 @@ pub struct EditorApp {
             Result<rod_player::waveform::Picos, rod_player::waveform::ErrorWaveform>,
         >,
     >,
+    /// Resultado del registro en recientes tras guardar (hilo aparte: la
+    /// miniatura PNG no debe dar el lagazo en el guardado).
+    pub rx_registro: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     /// Borradores de entrada y salida del caption seleccionado.
     pub(crate) borrador_inicio: String,
     pub(crate) borrador_fin: String,
@@ -838,6 +841,7 @@ impl EditorApp {
             solo_hablantes: std::collections::HashSet::new(),
             picos: None,
             rx_picos: Some(rod_player::waveform::analizar_en_hilo(ruta_audio)),
+            rx_registro: None,
         };
         if estado.biblioteca_bloqueada {
             estado.mensaje = Some(txt(&estado).msg_biblioteca_bloqueada.to_owned());
@@ -864,6 +868,7 @@ impl EditorApp {
         self.paused = true;
         self.pixels = pixels;
         self.rx_picos = None;
+        self.rx_registro = None;
         refrescar_preview(self);
     }
 
@@ -997,17 +1002,21 @@ fn autosave(state: &mut EditorApp) {
         .map(|ruta| ruta.to_string_lossy().into_owned())
         .unwrap_or_default();
     let copia = rod_core::construir_recovery(proyecto, ruta_proyecto, ahora);
-    let texto = match rod_core::recovery::a_json(&copia) {
-        Ok(texto) => texto,
-        Err(error) => {
-            eprintln!("no se pudo serializar la copia automática: {error}");
-            return;
+    state.ultima_escritura = Some(ahora);
+    // Serializar y escribir fuera del hilo de la UI: en síncrono era el
+    // lagazo periódico al guardar la copia automática.
+    std::thread::spawn(move || {
+        let texto = match rod_core::recovery::a_json(&copia) {
+            Ok(texto) => texto,
+            Err(error) => {
+                eprintln!("no se pudo serializar la copia automática: {error}");
+                return;
+            }
+        };
+        if let Err(error) = recovery_io::escribir(&recovery_io::ruta(), Some(&texto)) {
+            eprintln!("no se pudo escribir la copia automática: {error}");
         }
-    };
-    match recovery_io::escribir(&recovery_io::ruta(), Some(&texto)) {
-        Ok(()) => state.ultima_escritura = Some(ahora),
-        Err(error) => eprintln!("no se pudo escribir la copia automática: {error}"),
-    }
+    });
 }
 
 /// Carga la copia automática ofrecida al arrancar. Es un proyecto completo con
@@ -1627,6 +1636,14 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             state.buscar_foco = true;
             Tarea::Ninguna
         }
+        C::SoltarSeleccion => {
+            // Esc: de selección manual a suave (el playhead vuelve a elegir).
+            // Con un modal abierto el Escape es del modal, no de esto.
+            if state.confirmacion_pendiente.is_none() && !state.biblioteca_abierta {
+                soltar_seleccion(state);
+            }
+            Tarea::Ninguna
+        }
         C::Ayuda => {
             state.mensaje = Some(txt(state).msg_ayuda_atajos.to_owned());
             Tarea::Ninguna
@@ -2219,6 +2236,31 @@ fn crear_preset_importado(nombre: &str, estilos: &[rod_core::EstiloAss]) -> Pres
     })
 }
 
+/// Registra el guardado en recientes (índice + miniatura PNG) en un hilo
+/// aparte y devuelve el receptor del resultado. El `.cdp` ya está escrito
+/// cuando esto corre: codificar el PNG en el hilo de la UI era el lagazo.
+fn lanzar_registro(
+    ruta: PathBuf,
+    indice: PathBuf,
+    thumbs: PathBuf,
+    pixels: Vec<u8>,
+) -> std::sync::mpsc::Receiver<Result<(), String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let resultado = recientes::registrar_guardado(
+            &ruta,
+            &indice,
+            &thumbs,
+            &pixels,
+            WIDTH as u32,
+            HEIGHT as u32,
+        )
+        .map_err(|error| error.to_string());
+        let _ = tx.send(resultado);
+    });
+    rx
+}
+
 fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
     // El playhead no es parte de la edición (vive fuera del editor y del
     // historial), pero sí del proyecto: se escribe al guardar y se restaura al
@@ -2228,19 +2270,12 @@ fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
     proyecto.playhead = state.position;
     match guardar_proyecto(&ruta, &proyecto) {
         Ok(()) => {
-            if let Err(error) = recientes::registrar_guardado(
-                &ruta,
-                &recientes::ruta_indice(),
-                &thumbnail::carpeta_cache(),
-                &state.pixels,
-                WIDTH as u32,
-                HEIGHT as u32,
-            ) {
-                state.mensaje = Some(txt(state).plantilla(
-                    txt(state).msg_recientes_error,
-                    &[("error", error.to_string())],
-                ));
-            }
+            state.rx_registro = Some(lanzar_registro(
+                ruta.clone(),
+                recientes::ruta_indice(),
+                thumbnail::carpeta_cache(),
+                state.pixels.clone(),
+            ));
             state.miniatura_pendiente = false;
             state.ruta_proyecto = Some(ruta);
             state.limpio = proyecto;
@@ -2371,6 +2406,21 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             {
                 state.picos = resultado.ok();
                 state.rx_picos = None;
+            }
+            if let Some(receptor) = state.rx_registro.take() {
+                match receptor.try_recv() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        state.mensaje = Some(
+                            txt(state)
+                                .plantilla(txt(state).msg_recientes_error, &[("error", error)]),
+                        );
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        state.rx_registro = Some(receptor);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                }
             }
             let frame_changed = state.player.update() & 1 != 0;
 
@@ -3696,6 +3746,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 }
             }
             timeline::Mensaje::Arrastrar(punto) => {
+                let mut cambio = false;
                 let respaldo = match state.arrastre.as_mut() {
                     Some(arrastre) if !arrastre.es_marquesina() => {
                         let marco = timeline::Marco::nuevo(
@@ -3704,7 +3755,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                             state.duration,
                             state.position,
                         );
-                        let cambio = arrastre.aplicar(state.editor.proyecto_mut(), marco);
+                        cambio = arrastre.aplicar(state.editor.proyecto_mut(), marco);
                         // Un arrastre es **uno** en el historial, no uno por
                         // frame: el respaldo es el proyecto de antes de pulsar.
                         if cambio && !arrastre.con_historial {
@@ -3716,11 +3767,13 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     }
                     _ => None,
                 };
-                let cambiado = respaldo.is_some();
                 if let Some(respaldo) = respaldo {
                     state.editor.registrar_instantanea(respaldo);
                 }
-                if cambiado {
+                // El preview se reconstruye en cada frame con cambio, no solo
+                // cuando se registra el historial: si no, el monitor se
+                // queda con los tiempos del primer frame todo el arrastre.
+                if cambio {
                     refrescar_preview(state);
                 }
             }
@@ -4972,6 +5025,102 @@ mod tests {
         );
         super::autoseleccionar_bajo_playhead(&mut editor);
         assert_eq!(editor.seleccion(), &["c2".to_owned()]);
+    }
+
+    #[test]
+    fn esc_pasa_de_manual_a_suave() {
+        let mut editor = editor_con_caption();
+        assert!(editor.texto.manual, "el fixture selecciona a mano");
+        editor.set_position(1.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::SoltarSeleccion),
+        );
+        assert!(editor.seleccion().is_empty());
+        assert!(!editor.texto.manual);
+
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(
+            editor.seleccion(),
+            &["c1".to_owned()],
+            "el playhead vuelve a elegir la línea en suave"
+        );
+    }
+
+    #[test]
+    fn esc_no_deselecciona_con_una_confirmacion_abierta() {
+        let mut editor = editor_con_caption();
+        editor.confirmacion_pendiente = Some(super::ConfirmacionPendiente {
+            titulo: "t".into(),
+            cuerpo: "c".into(),
+            confirmar: "ok".into(),
+            accion: super::AccionConfirmable::CerrarApp,
+        });
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::SoltarSeleccion),
+        );
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+        assert!(editor.texto.manual);
+    }
+
+    #[test]
+    fn el_registro_en_segundo_plano_escribe_indice_y_miniatura() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let carpeta = std::env::temp_dir().join(format!("rod-registro-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("crea carpeta temporal");
+        let ruta_cdp = carpeta.join("proyecto.cdp");
+        super::guardar_proyecto(&ruta_cdp, &Proyecto::nuevo(video)).expect("escribe el .cdp");
+        let indice = carpeta.join("recientes.json");
+        let thumbs = carpeta.join("thumbs");
+        let frame = vec![128u8; super::WIDTH * super::HEIGHT * 4];
+
+        let rx = super::lanzar_registro(ruta_cdp.clone(), indice.clone(), thumbs.clone(), frame);
+        let resultado = rx
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .expect("el hilo responde");
+        assert_eq!(resultado, Ok(()));
+        assert!(indice.is_file(), "el índice quedó escrito");
+        assert!(
+            crate::thumbnail::ruta_cache_en(&thumbs, &ruta_cdp).is_file(),
+            "la miniatura quedó escrita"
+        );
+        let _ = std::fs::remove_dir_all(&carpeta);
+    }
+
+    #[test]
+    fn arrastrar_refresca_el_preview_en_cada_frame_con_cambio() {
+        let mut editor = editor_dos_captions();
+        editor.set_position(1.5);
+        let y = crate::timeline::y_de_carril(0) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(1.5))),
+        );
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(2.5))),
+        );
+        let capas_tras_primero = editor.layers.clone();
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(3.5))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!((inicio - 3.0).abs() < 0.02, "el dato se movió: {inicio}");
+        assert!(
+            !std::sync::Arc::ptr_eq(&capas_tras_primero, &editor.layers),
+            "el preview debe reconstruirse también en el segundo frame del arrastre"
+        );
     }
 
     #[test]

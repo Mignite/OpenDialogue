@@ -49,6 +49,8 @@ pub enum Comando {
     Salida,
     AlternarSnap,
     Buscar,
+    /// Esc: suelta la selección manual y vuelve al modo suave del playhead.
+    SoltarSeleccion,
     Ayuda,
     /// Abre el diálogo About desde Help. Sin atajo: solo el menú.
     AcercaDe,
@@ -103,6 +105,7 @@ impl Comando {
             Comando::Salida,
             Comando::AlternarSnap,
             Comando::Buscar,
+            Comando::SoltarSeleccion,
             Comando::Ayuda,
             Comando::AcercaDe,
             Comando::VelocidadMas,
@@ -178,6 +181,7 @@ pub fn seccion(comando: Comando) -> Seccion {
         | Comando::Salida
         | Comando::AlternarSnap
         | Comando::Buscar
+        | Comando::SoltarSeleccion
         | Comando::VelocidadMas
         | Comando::VelocidadMenos
         | Comando::Hablante(_) => Seccion::Edicion,
@@ -205,6 +209,7 @@ pub fn atajo(comando: Comando) -> String {
         Comando::GuardarComo => "Ctrl+Shift+S",
         Comando::AbrirProyecto => "Ctrl+O",
         Comando::Buscar => "Ctrl+F",
+        Comando::SoltarSeleccion => "Esc",
         Comando::ReproducirPausa => "Space",
         Comando::CaptionAnterior => "Alt+←",
         Comando::CaptionSiguiente => "Alt+→",
@@ -312,6 +317,7 @@ impl MapaAtajos {
             Self::fila(Comando::Guardar, Key::S, true, false, false),
             Self::fila(Comando::GuardarComo, Key::S, true, true, false),
             Self::fila(Comando::Buscar, Key::F, true, false, false),
+            Self::fila(Comando::SoltarSeleccion, Key::Escape, false, false, false),
             Self::fila(Comando::Ajustes, Key::Comma, true, false, false),
             Self::fila(Comando::CargarSrt, Key::I, true, true, false),
             Self::fila(Comando::AbrirProyecto, Key::O, true, false, false),
