@@ -142,12 +142,37 @@ pub fn presets_a_json(presets: &[PresetAss]) -> String {
 /// Huella estable de los campos de estilo de un preset (FNV-1a de 64 bits sobre
 /// su forma textual). Sirve para detectar si una copia local divergió de la
 /// plantilla de la que salió, sin comparar campo a campo en cada sitio.
+/// Normaliza lo que no distingue estilos de verdad: mayúsculas en colores y
+/// en el nombre de la fuente no son una divergencia.
 pub fn hash_estilo(preset: &PresetAss) -> u64 {
-    let texto = [
-        preset.fontname.clone(),
+    hash_texto(&campos_estilo(preset, true))
+}
+
+/// La huella tal como se calculaba antes de normalizar (solo texto crudo).
+/// Se conserva para reconocer huellas ya guardadas en proyectos existentes.
+pub fn hash_estilo_legado(preset: &PresetAss) -> u64 {
+    hash_texto(&campos_estilo(preset, false))
+}
+
+/// ¿La huella guardada corresponde a este preset, con el algoritmo actual o
+/// con el legado? Los `.cdp` viejos traen la huella cruda en `origen.huella`.
+pub fn huella_coincide(preset: &PresetAss, huella: u64) -> bool {
+    huella == hash_estilo(preset) || huella == hash_estilo_legado(preset)
+}
+
+fn campos_estilo(preset: &PresetAss, normalizar: bool) -> String {
+    let texto = |valor: &str| {
+        if normalizar {
+            valor.trim().to_lowercase()
+        } else {
+            valor.to_owned()
+        }
+    };
+    [
+        texto(&preset.fontname),
         preset.fontsize.to_string(),
-        preset.color.clone(),
-        preset.outline_color.clone(),
+        texto(&preset.color),
+        texto(&preset.outline_color),
         preset.outline.to_string(),
         preset.shadow.to_string(),
         preset.alignment.to_string(),
@@ -157,7 +182,10 @@ pub fn hash_estilo(preset: &PresetAss) -> u64 {
         preset.bold.to_string(),
         preset.italic.to_string(),
     ]
-    .join("|");
+    .join("|")
+}
+
+fn hash_texto(texto: &str) -> u64 {
     let mut hash: u64 = 1469598103934665603;
     for byte in texto.bytes() {
         hash ^= u64::from(byte);
@@ -251,9 +279,27 @@ fn sin_sufijo_numerico(nombre: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::{
-        nombre_libre, nuevo_preset, nuevo_preset_desde, presets_a_json, presets_desde_json,
+        hash_estilo, nombre_libre, nuevo_preset, nuevo_preset_desde, presets_a_json,
+        presets_desde_json,
     };
     use crate::{PresetAss, preset_por_defecto};
+
+    #[test]
+    fn la_huella_ignora_mayusculas_en_colores_y_fuente() {
+        let mut a = preset_por_defecto();
+        a.fontname = "Arial".into();
+        a.color = "#FFFFFF".into();
+        a.outline_color = "#FF8800".into();
+        let mut b = a.clone();
+        b.fontname = "arial".into();
+        b.color = "#ffffff".into();
+        b.outline_color = "#ff8800".into();
+        assert_eq!(
+            hash_estilo(&a),
+            hash_estilo(&b),
+            "el mismo estilo escrito con otra capitalización no diverge"
+        );
+    }
 
     // Casos portados de `__tests__/assPresets.test.ts`, uno por `it`.
 

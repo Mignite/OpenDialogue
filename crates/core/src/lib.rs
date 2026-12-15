@@ -24,7 +24,8 @@ pub use ass::{
     unescape_ass_text,
 };
 pub use ass_presets::{
-    hash_estilo, nombre_libre, nuevo_preset, nuevo_preset_desde, presets_a_json, presets_desde_json,
+    hash_estilo, hash_estilo_legado, huella_coincide, nombre_libre, nuevo_preset,
+    nuevo_preset_desde, presets_a_json, presets_desde_json,
 };
 pub use autosubs::{
     TurnoAutosubs, asignar_hablantes_por_texto, hablantes_desde_nombres, normalizar_texto,

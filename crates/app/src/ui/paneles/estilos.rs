@@ -402,7 +402,7 @@ fn editor_preset(
             .iter()
             .find(|entrada| entrada.preset.id == origen.plantilla_id)
     {
-        let divergido = rod_core::hash_estilo(preset) != origen.huella;
+        let divergido = !rod_core::huella_coincide(preset, origen.huella);
         let mas_nueva = entrada.rev > origen.rev;
         al_dia = !divergido && !mas_nueva;
         if divergido || mas_nueva {

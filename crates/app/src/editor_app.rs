@@ -192,8 +192,6 @@ pub enum MensajeEditor {
     AsignarHablante(Option<String>),
     /// Cambia el preset `.ass` de un hablante (`None` = sin preset).
     AsignarPreset(String, Option<String>),
-    /// Aplica un preset a los hablantes de los captions seleccionados.
-    AplicarPresetSeleccion(String),
     /// Pestaña de la columna derecha.
     Panel(Panel),
     /// Preset abierto en el panel de estilos.
@@ -404,6 +402,9 @@ pub struct EditorApp {
     pub(crate) pixels: Vec<u8>,
     pub(crate) layers: Arc<Vec<Capa>>,
     pub(crate) duration: f64,
+    /// Cuadros por segundo del video (25 si mpv no lo reporta): el scrub
+    /// redondea a esta rejilla, no a una fija.
+    pub(crate) fps: f64,
     pub(crate) position: f64,
     /// El usuario tiene el slider tomado: `time-pos` no debe pisar el thumb.
     pub(crate) arrastrando: bool,
@@ -633,6 +634,7 @@ impl EditorApp {
             posicion,
             &thumbnail::carpeta_cache(),
             rod_player::SalidaAudio::Sistema,
+            true,
         )
     }
 
@@ -651,6 +653,8 @@ impl EditorApp {
             posicion,
             base_thumbs,
             rod_player::SalidaAudio::Nula,
+            // El arnés no escribe en la configuración real del usuario.
+            false,
         )
     }
 
@@ -660,6 +664,7 @@ impl EditorApp {
         posicion: f64,
         base_thumbs: &Path,
         salida: rod_player::SalidaAudio,
+        persistir_semilla: bool,
     ) -> Result<Self, String> {
         let video_path = proyecto.ruta_video.clone();
         let player = rod_player::Player::open_con_salida(&video_path, salida)
@@ -671,6 +676,7 @@ impl EditorApp {
         };
         let mut editor = EstadoEditor::nuevo(documento);
         let duration = player.duration();
+        let fps = player.fps().unwrap_or(25.0);
         let paused = player.paused();
         let audio_tracks = player.audio_tracks();
         let selected_audio = audio_tracks.first().cloned();
@@ -702,7 +708,9 @@ impl EditorApp {
                     ultimo_uso: 0.0,
                 })
                 .collect();
-            let _ = biblioteca_io::escribir(&ruta_biblioteca, &biblioteca);
+            if persistir_semilla {
+                let _ = biblioteca_io::escribir(&ruta_biblioteca, &biblioteca);
+            }
         }
         materializar_presets(&mut editor, &biblioteca, &legados);
         if editor.proyecto().presets.is_empty() {
@@ -737,6 +745,7 @@ impl EditorApp {
             pixels: vec![0; WIDTH * HEIGHT * 4],
             layers: Arc::new(Vec::new()),
             duration,
+            fps,
             position: posicion,
             arrastrando: false,
             paused,
@@ -870,6 +879,7 @@ fn reemplazar_player(
     position: f64,
 ) {
     state.duration = player.duration();
+    state.fps = player.fps().unwrap_or(25.0);
     state.position = position.clamp(0.0, state.duration.max(0.0));
     state.paused = player.paused();
     state.video_path = ruta_video.to_owned();
@@ -1094,9 +1104,15 @@ fn cargar_proyecto(
 
 /// Mueve el reproductor al segundo pedido. Un clic en la regla o en un hueco
 /// del carril no es una edición: no toca el proyecto ni el historial.
-/// Redondea al cuadro (25 fps por defecto) y acota a la duración.
-fn snap_a_frame(tiempo: f64, duracion: f64) -> f64 {
-    let cuadro = 1.0 / 25.0;
+/// Redondea al cuadro del video (`fps`; 25 si se desconoce) y acota a la
+/// duración.
+fn snap_a_frame(tiempo: f64, duracion: f64, fps: f64) -> f64 {
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        25.0
+    };
+    let cuadro = 1.0 / fps;
     ((tiempo / cuadro).round() * cuadro).clamp(0.0, duracion.max(0.0))
 }
 
@@ -1415,12 +1431,17 @@ fn sincronizar_borrador(state: &mut EditorApp) {
 }
 
 /// Identificador único para captions nuevos, sin depender de una crate más.
+/// Lleva un contador además del reloj: dos llamadas en el mismo tick de nanos
+/// no pueden colisionar.
 fn id_nuevo() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CONTADOR: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duracion| duracion.as_nanos())
         .unwrap_or(0);
-    format!("cap-{nanos}")
+    let n = CONTADOR.fetch_add(1, Ordering::Relaxed);
+    format!("cap-{nanos}-{n}")
 }
 
 /// Compone la lógica pura de `rod_core::autosubs`: turnos del TXT → números
@@ -2756,9 +2777,6 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 refrescar_preview(state);
             }
         }
-        MensajeEditor::AplicarPresetSeleccion(preset) => {
-            aplicar_a_seleccion_agrupado(state, &preset);
-        }
         MensajeEditor::AsignarPreset(hablante_id, preset_id) => {
             state.editando_hablante = None;
             if state.editor.asignar_preset(&hablante_id, preset_id) {
@@ -2873,7 +2891,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     .iter()
                     .any(|entrada| entrada.preset.id == origen.plantilla_id);
                 if entrada_viva {
-                    if hash_estilo(&preset) != origen.huella {
+                    if !rod_core::huella_coincide(&preset, origen.huella) {
                         pedir_confirmacion_sobrescribir(state, &preset);
                     }
                     return Tarea::Ninguna;
@@ -3519,7 +3537,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::ScrubInicio(tiempo) => {
             // Con un arrastre de clip en curso manda el clip, no el playhead.
             if !arrastre_de_clip(state) {
-                let objetivo = snap_a_frame(tiempo, state.duration);
+                let objetivo = snap_a_frame(tiempo, state.duration, state.fps);
                 state.scrub_ui_time = Some(objetivo);
                 state.position = objetivo;
                 let _ = state.player.seek(objetivo);
@@ -3528,7 +3546,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::ScrubMover(tiempo) => {
             // Último gana: no hay cola de seeks, solo el objetivo más reciente.
             if !arrastre_de_clip(state) {
-                let objetivo = snap_a_frame(tiempo, state.duration);
+                let objetivo = snap_a_frame(tiempo, state.duration, state.fps);
                 state.scrub_ui_time = Some(objetivo);
                 state.position = objetivo;
                 let _ = state.player.seek(objetivo);
@@ -3540,7 +3558,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 // selección manual al terminar.
                 state.scrub_ui_time = None;
             } else {
-                let objetivo = snap_a_frame(tiempo, state.duration);
+                let objetivo = snap_a_frame(tiempo, state.duration, state.fps);
                 state.position = objetivo;
                 state.scrub_ui_time = None;
                 state.texto.manual = false;
@@ -4419,6 +4437,25 @@ mod tests {
             editor.texto.manual,
             "el playhead no debe robar la selección recién creada"
         );
+    }
+
+    #[test]
+    fn el_scrub_redondea_a_la_rejilla_del_video() {
+        let fps = 23.976;
+        let valor = super::snap_a_frame(1.234, 10.0, fps);
+        assert!((valor - 30.0 / fps).abs() < 1e-9, "valor {valor}");
+        assert_eq!(
+            super::snap_a_frame(1.234, 10.0, 0.0),
+            31.0 / 25.0,
+            "sin fps conocido se cae a la rejilla de 25"
+        );
+    }
+
+    #[test]
+    fn los_ids_nuevos_no_colisionan_en_rafaga() {
+        let ids: std::collections::HashSet<String> =
+            (0..10_000).map(|_| super::id_nuevo()).collect();
+        assert_eq!(ids.len(), 10_000);
     }
 
     fn editor_dos_captions() -> super::EditorApp {

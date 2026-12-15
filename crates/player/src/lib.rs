@@ -172,6 +172,22 @@ impl Player {
         self.mpv.get_property::<f64>("duration").unwrap_or(0.0)
     }
 
+    /// Cuadros por segundo del archivo (`container-fps`, con `fps` de
+    /// respaldo). `None` si mpv aún no lo sabe: la app cae a 25.
+    pub fn fps(&self) -> Option<f64> {
+        let valido = |valor: f64| valor.is_finite() && valor > 0.0;
+        self.mpv
+            .get_property::<f64>("container-fps")
+            .ok()
+            .filter(|valor| valido(*valor))
+            .or_else(|| {
+                self.mpv
+                    .get_property::<f64>("fps")
+                    .ok()
+                    .filter(|valor| valido(*valor))
+            })
+    }
+
     pub fn position(&self) -> f64 {
         if self.ended.get() {
             return self.duration();
