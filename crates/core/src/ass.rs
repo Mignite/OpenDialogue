@@ -133,6 +133,10 @@ pub fn preset_por_defecto() -> PresetAss {
     }
 }
 
+/// Overrides ASS que una línea necesita para verse con su preset, relativos a
+/// `base` (el estilo del evento). La secuencia va sin llaves: quien la pega en
+/// el texto decide el bloque, y siempre abre con `\r` para no heredar nada de
+/// la línea anterior.
 pub fn overrides_de_linea(line: &PresetAss, base: &PresetAss) -> String {
     let mut overrides = Vec::new();
     if line.fontname != base.fontname {
@@ -159,11 +163,7 @@ pub fn overrides_de_linea(line: &PresetAss, base: &PresetAss) -> String {
     if line.shadow != base.shadow {
         overrides.push(format!("\\shad{}", line.shadow));
     }
-    if overrides.is_empty() {
-        String::new()
-    } else {
-        format!("{{{}}}", overrides.join(""))
-    }
+    overrides.join("")
 }
 
 pub fn fusionar_lineas<F>(captions: &[Caption], preset_de: F, base: &PresetAss) -> String
@@ -174,8 +174,11 @@ where
         .iter()
         .map(|caption| {
             let preset = preset_de(caption);
+            // Cada línea abre su bloque con `\r`: los overrides de ASS siguen
+            // vigentes tras `\N` y, sin el reset, la última línea heredaba el
+            // color o la fuente de la anterior.
             format!(
-                "{}{}",
+                "{{\\r{}}}{}",
                 overrides_de_linea(&preset, base),
                 escape_ass_text(&caption.texto)
             )
@@ -1245,7 +1248,7 @@ mod tests {
             caption("A", 1.0, 4.0, "vieja", None),
             caption("B", 2.0, 3.0, "nueva", None),
         ]);
-        assert!(out.contains(",,nueva\\Nvieja"), "{out}");
+        assert!(out.contains(",,{\\r}nueva\\N{\\r}vieja"), "{out}");
     }
 
     #[test]
@@ -1256,7 +1259,7 @@ mod tests {
             caption("A", 1.0, 10.0, "larga", None),
             caption("B", 1.0, 2.0, "corta", None),
         ]);
-        assert!(out.contains(",,corta\\Nlarga"), "{out}");
+        assert!(out.contains(",,{\\r}corta\\N{\\r}larga"), "{out}");
     }
 
     #[test]
@@ -1274,14 +1277,14 @@ mod tests {
     fn uses_the_cosmetic_name_in_the_name_column_and_the_style_in_the_style_column() {
         let out = build(&[caption("a", 0.0, 3.0, "x", Some("sp2"))]);
         assert!(
-            out.contains("Dialogue: 0,0:00:00.00,0:00:03.00,H2,María,0,0,40,,x"),
+            out.contains("Dialogue: 0,0:00:00.00,0:00:03.00,H2,María,0,0,40,,{\\r}x"),
             "{out}"
         );
     }
 
     #[test]
     fn captions_without_a_speaker_go_to_the_default_style() {
-        assert!(build(&[cap("a", 0.0, 3.0)]).contains(",Default,,0,0,40,,x"));
+        assert!(build(&[cap("a", 0.0, 3.0)]).contains(",Default,,0,0,40,,{\\r}x"));
     }
 
     #[test]
@@ -1318,7 +1321,7 @@ mod tests {
             1920,
             1080,
         );
-        assert!(out.contains(",H1,Smith John,0,0,40,,x"), "{out}");
+        assert!(out.contains(",H1,Smith John,0,0,40,,{\\r}x"), "{out}");
     }
 
     #[test]
@@ -1348,7 +1351,10 @@ mod tests {
         ]);
         // El segundo caption está contenido en el primero, así que el segmento
         // los fusiona en un solo evento; el que empieza después va arriba.
-        assert!(out.contains(",H1,Juan,0,0,40,,otro\\Nhola"), "{out}");
+        assert!(
+            out.contains(",H1,Juan,0,0,40,,{\\r}otro\\N{\\r}hola"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -1359,7 +1365,7 @@ mod tests {
         ]);
         assert!(
             out.contains(
-                "Dialogue: 0,0:00:03.00,0:00:06.00,H1,Juan,0,0,40,,{\\c&H00E8A84E&}linea de Maria\\Nlinea de Juan"
+                "Dialogue: 0,0:00:03.00,0:00:06.00,H1,Juan,0,0,40,,{\\r\\c&H00E8A84E&}linea de Maria\\N{\\r}linea de Juan"
             ),
             "{out}"
         );
@@ -1386,7 +1392,7 @@ mod tests {
             1080,
         );
         assert!(
-            out.contains("{\\fnSpace Grotesk\\fs64\\c&H00E8A84E&}maria\\Njuan"),
+            out.contains("{\\r\\fnSpace Grotesk\\fs64\\c&H00E8A84E&}maria\\N{\\r}juan"),
             "{out}"
         );
     }
@@ -1402,6 +1408,22 @@ mod tests {
     }
 
     #[test]
+    fn cada_linea_empieza_de_cero_para_no_heredar_el_estilo_de_la_anterior() {
+        // En ASS los overrides siguen vigentes tras \N: sin reset, la segunda
+        // línea saldría con el color de la primera.
+        let base = preset_por_defecto();
+        let texto = fusionar(
+            &[
+                caption("a", 0.0, 3.0, "uno", None),
+                caption("b", 0.0, 3.0, "dos", None),
+            ],
+            |c| if c.id == "a" { p_rojo() } else { base.clone() },
+            &base,
+        );
+        assert_eq!(texto, "{\\r\\c&H004E5DE8&}uno\\N{\\r}dos");
+    }
+
+    #[test]
     fn joins_with_backslash_n_and_emits_no_overrides_when_every_line_uses_the_base() {
         let base = preset_por_defecto();
         let texto = fusionar(
@@ -1412,7 +1434,7 @@ mod tests {
             |_| base.clone(),
             &base,
         );
-        assert_eq!(texto, "uno\\Ndos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r}dos");
     }
 
     #[test]
@@ -1428,7 +1450,7 @@ mod tests {
             },
             &base,
         );
-        assert_eq!(texto, "uno\\N{\\c&H004E5DE8&}dos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r\\c&H004E5DE8&}dos");
     }
 
     #[test]
@@ -1456,7 +1478,7 @@ mod tests {
         );
         assert_eq!(
             texto,
-            "uno\\N{\\fnSpace Grotesk\\fs64\\c&H00E8A84E&\\bord4}dos"
+            "{\\r}uno\\N{\\r\\fnSpace Grotesk\\fs64\\c&H00E8A84E&\\bord4}dos"
         );
     }
 
@@ -1486,7 +1508,7 @@ mod tests {
             },
             &base,
         );
-        assert_eq!(texto, "uno\\N{\\b1\\i1}dos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r\\b1\\i1}dos");
     }
 
     #[test]
@@ -1510,11 +1532,11 @@ mod tests {
             },
             &negrita,
         );
-        assert_eq!(texto, "uno\\N{\\b0\\i0}dos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r\\b0\\i0}dos");
     }
 
     #[test]
-    fn emits_no_override_for_the_first_line_when_it_uses_the_base() {
+    fn la_primera_linea_tambien_abre_su_bloque_aunque_use_el_base() {
         let base = preset_por_defecto();
         let texto = fusionar(
             &[
@@ -1526,7 +1548,7 @@ mod tests {
             },
             &base,
         );
-        assert!(texto.starts_with("uno\\N"), "{texto}");
+        assert!(texto.starts_with("{\\r}uno\\N{\\r\\c"), "{texto}");
     }
 
     #[test]
@@ -1540,7 +1562,7 @@ mod tests {
             |_| base.clone(),
             &base,
         );
-        assert_eq!(texto, "l1\\Nl2\\N\\{x\\}");
+        assert_eq!(texto, "{\\r}l1\\Nl2\\N{\\r}\\{x\\}");
     }
 
     // --- parseAss --------------------------------------------------------
