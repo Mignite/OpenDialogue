@@ -384,6 +384,8 @@ impl EstadoTexto {
         state.texto.original = texto_final;
         state.texto.nueva_linea = false;
         state.texto.lineas = 1;
+        // Terminó la edición: si la pausamos nosotros, el video sigue.
+        reanudar_tras_editar(state);
     }
 
     /// Marquesina con Shift: añade sin quitar lo ya seleccionado.
@@ -406,6 +408,8 @@ impl EstadoTexto {
         state.texto.ultimo_tipeo = None;
         state.texto.nueva_linea = false;
         state.texto.lineas = 1;
+        // Esc cancela la edición, no la reproducción previa.
+        reanudar_tras_editar(state);
     }
 }
 
@@ -426,6 +430,9 @@ pub struct EditorApp {
     /// El usuario tiene el slider tomado: `time-pos` no debe pisar el thumb.
     pub(crate) arrastrando: bool,
     pub(crate) paused: bool,
+    /// La edición de texto pausó el video: al cerrar la sesión se reanuda.
+    /// Un play/pausa manual mientras se edita lo limpia (manda el usuario).
+    pub(crate) reanudar_al_terminar_edicion: bool,
     /// Un seek en pausa necesita otro frame para que mpv entregue la imagen.
     pub frame_pendiente: bool,
     pub(crate) video_path: String,
@@ -775,6 +782,7 @@ impl EditorApp {
             position: posicion,
             arrastrando: false,
             paused,
+            reanudar_al_terminar_edicion: false,
             frame_pendiente: false,
             video_path,
             audio_tracks,
@@ -940,11 +948,39 @@ fn reemplazar_player(
     }
 }
 
+/// Pausa el video al empezar a editar texto y recuerda que lo pausamos
+/// nosotros: al cerrar la sesión se reanuda. Idempotente, porque el campo
+/// conserva el foco muchos frames y esto se llama en cada uno.
+pub(crate) fn pausar_para_editar(state: &mut EditorApp) {
+    if !state.player.paused() {
+        state.reanudar_al_terminar_edicion = true;
+        if let Err(error) = state.player.set_paused(true) {
+            eprintln!("no se pudo pausar al editar texto: {error}");
+        }
+    }
+    state.paused = state.player.paused();
+}
+
+/// Cierra la pausa de edición: si la pusimos nosotros y el video sigue en
+/// pausa, vuelve a correr. Si el usuario tocó play/pausa mientras editaba, la
+/// bandera ya está limpia y no se le pisa la decisión.
+pub(crate) fn reanudar_tras_editar(state: &mut EditorApp) {
+    if std::mem::take(&mut state.reanudar_al_terminar_edicion)
+        && state.player.paused()
+        && let Err(error) = state.player.set_paused(false)
+    {
+        eprintln!("no se pudo reanudar tras editar texto: {error}");
+    }
+    state.paused = state.player.paused();
+}
+
 /// Prepara el editor para volver al inicio: aplica el texto que se estaba
 /// tecleando y fuerza la copia de recuperación si hay cambios sin guardar.
 /// El intervalo de autosave no puede dejar fuera los últimos segundos de
 /// trabajo solo porque el usuario haya cerrado la pantalla.
 pub fn cerrar(state: &mut EditorApp) {
+    // Salir no reanuda lo que la edición pausó: el editor se descarta.
+    state.reanudar_al_terminar_edicion = false;
     EstadoTexto::cerrar_sesion(state);
     state.ultimo_chequeo = 0.0;
     state.ultima_escritura = None;
@@ -1635,6 +1671,9 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
                 state.mensaje = Some(txt(state).msg_un_solo_subtitulo.to_owned());
                 Tarea::Ninguna
             } else {
+                // Editar con el video corriendo es imposible: el objetivo salta
+                // con el playhead. Se pausa y se reanuda al cerrar la sesión.
+                pausar_para_editar(state);
                 state.texto.foco = true;
                 Tarea::Ninguna
             }
@@ -1792,6 +1831,7 @@ fn agregar_fragmento(state: &mut EditorApp) -> Tarea {
     state.texto.borrador = String::new();
     state.texto.original = String::new();
     state.texto.manual = true;
+    pausar_para_editar(state);
     state.texto.foco = true;
     state.texto.lineas = 1;
     refrescar_preview(state);
@@ -2638,6 +2678,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             importar_autosubs_txt(state, ruta);
         }
         MensajeEditor::PlayPause => {
+            // El usuario tomó el control de la reproducción: no se le pisa al
+            // cerrar la edición de texto.
+            state.reanudar_al_terminar_edicion = false;
             let destino = !state.player.paused();
             if destino && state.player.position() >= state.duration - 0.05 {
                 if let Err(error) = state.player.seek(0.0) {
@@ -5165,6 +5208,52 @@ mod tests {
             !std::sync::Arc::ptr_eq(&capas_tras_primero, &editor.layers),
             "el preview debe reconstruirse también en el segundo frame del arrastre"
         );
+    }
+
+    #[test]
+    fn editar_texto_pausa_y_al_terminar_reanuda_si_estaba_corriendo() {
+        let mut editor = editor_con_caption();
+        editor.player.set_paused(false).expect("mpv reproduce");
+        assert!(!editor.player.paused());
+
+        super::pausar_para_editar(&mut editor);
+        assert!(editor.player.paused(), "editar pausa el video");
+        assert!(editor.reanudar_al_terminar_edicion);
+
+        super::reanudar_tras_editar(&mut editor);
+        assert!(!editor.player.paused(), "al terminar sigue corriendo");
+        assert!(!editor.reanudar_al_terminar_edicion);
+        let _ = editor.player.set_paused(true);
+    }
+
+    #[test]
+    fn si_estaba_pausado_editar_no_lo_reanuda() {
+        let mut editor = editor_con_caption();
+        let _ = editor.player.set_paused(true);
+
+        super::pausar_para_editar(&mut editor);
+        assert!(
+            !editor.reanudar_al_terminar_edicion,
+            "no lo pausamos nosotros: no hay nada que reanudar"
+        );
+        super::reanudar_tras_editar(&mut editor);
+        assert!(editor.player.paused());
+    }
+
+    #[test]
+    fn un_play_manual_durante_la_edicion_manda_sobre_la_reanudacion() {
+        let mut editor = editor_con_caption();
+        editor.player.set_paused(false).expect("mpv reproduce");
+        super::pausar_para_editar(&mut editor);
+        assert!(editor.player.paused());
+
+        // El usuario le da play mientras edita: al cerrar no se le pisa.
+        let _ = super::update(&mut editor, MensajeEditor::PlayPause);
+        assert!(!editor.player.paused());
+        assert!(!editor.reanudar_al_terminar_edicion);
+        super::reanudar_tras_editar(&mut editor);
+        assert!(!editor.player.paused());
+        let _ = editor.player.set_paused(true);
     }
 
     #[test]

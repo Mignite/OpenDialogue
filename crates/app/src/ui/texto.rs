@@ -286,6 +286,8 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         }
         let mut cerrada = false;
         if respuesta.has_focus() {
+            // Editar pausa el video (y al terminar se reanuda si corría).
+            crate::editor_app::pausar_para_editar(state);
             if objetivo.is_some() && state.texto.borrador != state.texto.original {
                 update_texto(state);
             }
