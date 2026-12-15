@@ -27,7 +27,7 @@ impl fmt::Display for ErrorWaveform {
 
 impl std::error::Error for ErrorWaveform {}
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Picos {
     pub por_segundo: u32,
     /// Valor absoluto máximo por ventana de 10 ms.
@@ -205,18 +205,156 @@ pub fn analizar(ruta: &Path) -> Result<Picos, ErrorWaveform> {
     })
 }
 
-/// Lanza el análisis en un hilo y devuelve el canal de resultados.
-pub fn analizar_en_hilo(ruta: PathBuf) -> Receiver<Result<Picos, ErrorWaveform>> {
+/// Archivo de caché de un video: subcarpeta `waveform` de `dir_cache`, con
+/// clave por ruta + tamaño + fecha de modificación. Si el archivo cambia,
+/// la clave cambia y la entrada vieja simplemente deja de usarse.
+fn ruta_cache(dir_cache: &Path, ruta: &Path) -> Option<PathBuf> {
+    let meta = std::fs::metadata(ruta).ok()?;
+    let modificado = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mezclar = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    mezclar(ruta.to_string_lossy().as_bytes());
+    mezclar(&meta.len().to_le_bytes());
+    mezclar(&modificado.as_nanos().to_le_bytes());
+    Some(
+        dir_cache
+            .join("waveform")
+            .join(format!("{hash:016x}.wavebin")),
+    )
+}
+
+fn leer_cache(archivo: &Path) -> Option<Picos> {
+    let bytes = std::fs::read(archivo).ok()?;
+    // Formato: magia (8) + por_segundo (u32) + n (u64) + max (n×f32) + rms (n×f32), LE.
+    let cabecera = 8 + 4 + 8;
+    if bytes.len() < cabecera || &bytes[..8] != b"RODWAVE1" {
+        return None;
+    }
+    let por_segundo = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+    if por_segundo != POR_SEGUNDO {
+        return None;
+    }
+    let n = usize::try_from(u64::from_le_bytes(bytes[12..20].try_into().ok()?)).ok()?;
+    if bytes.len() != cabecera + n * 4 * 2 {
+        return None;
+    }
+    let leer = |desde: usize| -> Vec<f32> {
+        (0..n)
+            .map(|i| {
+                f32::from_le_bytes(bytes[desde + i * 4..desde + i * 4 + 4].try_into().unwrap())
+            })
+            .collect()
+    };
+    Some(Picos {
+        por_segundo,
+        max: leer(cabecera),
+        rms: leer(cabecera + n * 4),
+    })
+}
+
+fn escribir_cache(archivo: &Path, picos: &Picos) {
+    let Some(padre) = archivo.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(padre).is_err() {
+        return;
+    }
+    let mut bytes = Vec::with_capacity(20 + picos.max.len() * 8);
+    bytes.extend_from_slice(b"RODWAVE1");
+    bytes.extend_from_slice(&picos.por_segundo.to_le_bytes());
+    bytes.extend_from_slice(&(picos.max.len() as u64).to_le_bytes());
+    for valor in picos.max.iter().chain(picos.rms.iter()) {
+        bytes.extend_from_slice(&valor.to_le_bytes());
+    }
+    // Atómico por rename: un cierre a mitad no deja una caché a medias que
+    // la próxima lectura tome por válida.
+    let temporal = archivo.with_extension(format!("tmp{}", std::process::id()));
+    if std::fs::write(&temporal, &bytes).is_ok() {
+        let _ = std::fs::rename(&temporal, archivo);
+    }
+}
+
+/// Lanza el análisis en un hilo y devuelve el canal de resultados. Con
+/// `dir_cache` presente, los picos se reutilizan entre aperturas (clave por
+/// ruta+tamaño+fecha del video) y el análisis completo se guarda al terminar;
+/// sin él —o si la lectura falla— se decodifica como siempre.
+pub fn analizar_en_hilo(
+    ruta: PathBuf,
+    dir_cache: Option<PathBuf>,
+) -> Receiver<Result<Picos, ErrorWaveform>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let _ = tx.send(analizar(&ruta));
+        if let Some(dir) = &dir_cache
+            && let Some(archivo) = ruta_cache(dir, &ruta)
+            && let Some(picos) = leer_cache(&archivo)
+        {
+            let _ = tx.send(Ok(picos));
+            return;
+        }
+        let resultado = analizar(&ruta);
+        if let (Ok(picos), Some(dir)) = (&resultado, &dir_cache)
+            && let Some(archivo) = ruta_cache(dir, &ruta)
+        {
+            escribir_cache(&archivo, picos);
+        }
+        let _ = tx.send(resultado);
     });
     rx
 }
 
 #[cfg(test)]
 mod tests {
-    use super::acumular;
+    use super::{POR_SEGUNDO, Picos, acumular};
+    use std::path::PathBuf;
+
+    fn dir_temporal(nombre: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CONTADOR: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "rod-wave-{}-{}-{nombre}",
+            std::process::id(),
+            CONTADOR.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("crea el temporal");
+        dir
+    }
+
+    #[test]
+    fn la_cache_de_picos_sobrevive_la_ida_y_vuelta() {
+        let dir = dir_temporal("cache");
+        let video = dir.join("clip.mp4");
+        std::fs::write(&video, b"fake").expect("escribe el fake");
+        let picos = Picos {
+            por_segundo: POR_SEGUNDO,
+            max: vec![0.1, 0.5, 0.25],
+            rms: vec![0.05, 0.25, 0.1],
+        };
+        let archivo = super::ruta_cache(&dir, &video).expect("clave de caché");
+        super::escribir_cache(&archivo, &picos);
+        assert_eq!(super::leer_cache(&archivo), Some(picos));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn la_clave_cambia_si_el_video_cambia() {
+        let dir = dir_temporal("clave");
+        let video = dir.join("clip.mp4");
+        std::fs::write(&video, b"fake").expect("escribe el fake");
+        let primera = super::ruta_cache(&dir, &video).expect("clave");
+        std::fs::write(&video, b"fake-distinto-y-mas-largo").expect("reescribe");
+        let segunda = super::ruta_cache(&dir, &video).expect("clave");
+        assert_ne!(primera, segunda, "otro archivo, otra entrada de caché");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn el_estereo_avanza_una_ventana_por_frame() {

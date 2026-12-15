@@ -840,7 +840,10 @@ impl EditorApp {
             mute_hablantes: std::collections::HashSet::new(),
             solo_hablantes: std::collections::HashSet::new(),
             picos: None,
-            rx_picos: Some(rod_player::waveform::analizar_en_hilo(ruta_audio)),
+            rx_picos: Some(rod_player::waveform::analizar_en_hilo(
+                ruta_audio,
+                persistir_semilla.then(thumbnail::carpeta_cache),
+            )),
             rx_registro: None,
         };
         if estado.biblioteca_bloqueada {
@@ -921,6 +924,7 @@ fn reemplazar_player(
     state.picos = None;
     state.rx_picos = Some(rod_player::waveform::analizar_en_hilo(
         std::path::PathBuf::from(ruta_video),
+        Some(thumbnail::carpeta_cache()),
     ));
     // Otro video, otra escala: se encaja entero en la ventana.
     state.vista = state.vista.encajar(state.duration, state.ancho_timeline);
