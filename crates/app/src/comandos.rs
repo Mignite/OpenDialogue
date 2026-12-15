@@ -8,6 +8,9 @@ pub enum Comando {
     NuevoProyecto,
     /// Cierra el editor y vuelve a la pantalla de inicio.
     VolverAlInicio,
+    /// Cierra la app (la X de la cabecera). Con cambios sin guardar pide
+    /// confirmación en el editor antes de salir.
+    CerrarApp,
     AbrirProyecto,
     AbrirVideo,
     Guardar,
@@ -64,6 +67,7 @@ impl Comando {
         &[
             Comando::NuevoProyecto,
             Comando::VolverAlInicio,
+            Comando::CerrarApp,
             Comando::AbrirProyecto,
             Comando::AbrirVideo,
             Comando::Guardar,
@@ -137,6 +141,7 @@ pub fn seccion(comando: Comando) -> Seccion {
         Comando::CargarSrt | Comando::CargarAss | Comando::ImportarAutosubs => Seccion::Importar,
         Comando::NuevoProyecto
         | Comando::VolverAlInicio
+        | Comando::CerrarApp
         | Comando::AbrirProyecto
         | Comando::AbrirVideo
         | Comando::Guardar

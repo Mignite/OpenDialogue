@@ -39,6 +39,9 @@ struct RustyDialogue {
     acerca_de: ui::chrome::EstadoAcercaDe,
     /// Hay medidas de layout cambiadas sin escribir en preferencias.
     prefs_pendientes: bool,
+    /// El editor confirmó el cierre (o no había cambios): se cierra en el
+    /// siguiente `update`, donde hay contexto para el comando de ventana.
+    cerrar_pendiente: bool,
 }
 
 fn nuevo() -> Pantalla {
@@ -92,11 +95,12 @@ impl RustyDialogue {
             panel_atajos: Default::default(),
             acerca_de: Default::default(),
             prefs_pendientes: false,
+            cerrar_pendiente: false,
         }
     }
 
     /// Ejecuta los efectos que el front-end solo describe.
-    fn ejecutar_tarea(&self, tarea: Tarea) {
+    fn ejecutar_tarea(&mut self, tarea: Tarea) {
         let tx = &self.tx_dialogos;
         match tarea {
             Tarea::MostrarEnCarpeta(ruta) => {
@@ -120,6 +124,9 @@ impl RustyDialogue {
             Tarea::GuardarBibliotecaJson => dialogos::pedir_biblioteca_guardar(tx.clone()),
             Tarea::ImportarSrt => dialogos::pedir_autosubs_srt(tx.clone()),
             Tarea::ImportarTxt => dialogos::pedir_autosubs_txt(tx.clone()),
+            Tarea::CerrarApp => {
+                self.cerrar_pendiente = true;
+            }
             Tarea::EnfocarTexto | Tarea::Ninguna => {}
         }
     }
@@ -127,6 +134,7 @@ impl RustyDialogue {
     fn abrir(&mut self, editor: Result<EditorApp, String>) -> bool {
         match editor {
             Ok(mut editor) => {
+                editor.idioma = self.preferencias.idioma;
                 editor.snap = self.preferencias.snap;
                 editor.seguir = self.preferencias.seguir;
                 editor.preset_seleccionado = self.preferencias.preset_abierto.clone();
@@ -244,6 +252,18 @@ impl RustyDialogue {
             self.acerca_de.abrir();
             return;
         }
+        if comando == Comando::CerrarApp {
+            let tarea = match &mut self.pantalla {
+                Pantalla::Editor(editor) => {
+                    Some(editor_app::update(editor, MensajeEditor::PedirCerrarApp))
+                }
+                Pantalla::Inicio(_) => None,
+            };
+            if let Some(tarea) = tarea {
+                self.ejecutar_tarea(tarea);
+            }
+            return;
+        }
         if comando == Comando::VolverAlInicio {
             if let Pantalla::Editor(editor) = &mut self.pantalla {
                 editor_app::cerrar(editor);
@@ -298,6 +318,11 @@ impl RustyDialogue {
 
 impl eframe::App for RustyDialogue {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.cerrar_pendiente {
+            self.cerrar_pendiente = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         // Al minimizar, wgpu recibe una superficie de 0x0 y el renderizador
         // puede fallar. No pintamos ni pedimos frames mientras no haya área.
         let minimizado = ctx.input(|entrada| {
@@ -317,6 +342,25 @@ impl eframe::App for RustyDialogue {
 
         // Ventana sin marco: devolver los bordes al SO con WM_NCHITTEST.
         ui::borde::mostrar(ctx, frame);
+
+        if let Pantalla::Editor(editor) = &mut self.pantalla {
+            editor.idioma = self.preferencias.idioma;
+        }
+
+        // Cierre del SO (Alt+F4, barra de tareas): con cambios sin guardar se
+        // cancela y se pide la confirmación en el editor, igual que la X.
+        if ctx.input(|entrada| entrada.viewport().close_requested()) {
+            let tarea = match &mut self.pantalla {
+                Pantalla::Editor(editor) => {
+                    Some(editor_app::update(editor, MensajeEditor::PedirCerrarApp))
+                }
+                Pantalla::Inicio(_) => None,
+            };
+            if let Some(tarea) = tarea {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.ejecutar_tarea(tarea);
+            }
+        }
 
         // Respuestas de los diálogos que se abrieron en otro hilo.
         let pendientes: Vec<_> = self.rx_dialogos.try_iter().collect();

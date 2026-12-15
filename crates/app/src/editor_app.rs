@@ -116,6 +116,11 @@ pub(crate) enum AccionConfirmable {
     EliminarPlantillaHablante(String),
     /// Exportar pese a los avisos: el payload es el formato («ASS»/«SRT»/«JSON»).
     ExportarConAvisos(String),
+    /// Abrir otro proyecto descartando los cambios sin guardar (con copia de
+    /// recuperación previa). El payload ya viene leído del disco.
+    CargarProyectoDescartando(Box<Proyecto>, PathBuf),
+    /// Cerrar la app con cambios sin guardar (con copia de recuperación).
+    CerrarApp,
 }
 
 /// Confirmación modal pendiente: sobrescribir una plantilla de la biblioteca
@@ -215,6 +220,9 @@ pub enum MensajeEditor {
     GuardarHablanteBiblioteca(String),
     /// Confirma o descarta la acción destructiva pendiente.
     ConfirmarAccion,
+    /// La X de la cabecera o el cierre del SO: con cambios sin guardar pide
+    /// confirmación; sin ellos devuelve la tarea de cerrar.
+    PedirCerrarApp,
     CancelarAccion,
     AbrirBiblioteca(ContextoBiblioteca),
     CerrarBiblioteca,
@@ -397,6 +405,8 @@ impl EstadoTexto {
 pub struct EditorApp {
     pub(crate) editor: EstadoEditor,
     pub texto: EstadoTexto,
+    /// Idioma de los avisos que `update` compone (la tabla vive en `main`).
+    pub idioma: crate::textos::Idioma,
     pub(crate) player: rod_player::Player,
     pub(crate) subtitles: rod_subs::Subtitulos,
     pub(crate) pixels: Vec<u8>,
@@ -742,6 +752,7 @@ impl EditorApp {
         let mut estado = Self {
             editor,
             texto: EstadoTexto::default(),
+            idioma: crate::textos::Idioma::default(),
             player,
             subtitles,
             pixels: vec![0; WIDTH * HEIGHT * 4],
@@ -822,10 +833,7 @@ impl EditorApp {
             rx_picos: Some(rod_player::waveform::analizar_en_hilo(ruta_audio)),
         };
         if estado.biblioteca_bloqueada {
-            estado.mensaje = Some(
-                "Biblioteca de otra versión: no se sobrescribirá. Haz una copia del archivo antes de reemplazarla."
-                    .into(),
-            );
+            estado.mensaje = Some(txt(&estado).msg_biblioteca_bloqueada.to_owned());
         }
         // El playhead del `.cdp` no se copia solo al estado: mpv sigue en 0.
         // Sin este seek, el primer `Tick` sobreescribe `position` con 0 y la
@@ -921,6 +929,11 @@ pub fn cerrar(state: &mut EditorApp) {
     state.ultimo_chequeo = 0.0;
     state.ultima_escritura = None;
     autosave(state);
+}
+
+/// Tabla de textos del idioma activo, para los avisos que compone `update`.
+fn txt(state: &EditorApp) -> &'static crate::textos::Textos {
+    state.idioma.textos()
 }
 
 /// ¿El proyecto en memoria difiere del que está en disco? Cuentan captions,
@@ -1033,21 +1046,25 @@ fn borrar_recovery(state: &mut EditorApp) {
 
 /// Resumen de «Exportar SRT por hablante» para la barra de estado. Dice lo que
 /// el usuario no ve: cuántos captions quedaron sin hablante y si hubo solapes.
-fn resumen_srt(exportacion: &ExportacionSrt, escritos: usize) -> String {
+fn resumen_srt(
+    exportacion: &ExportacionSrt,
+    escritos: usize,
+    textos: &crate::textos::Textos,
+) -> String {
     if escritos == 0 {
-        return "No se exportó ningún SRT: ningún caption tiene hablante.".into();
+        return textos.msg_exportados_srt_cero.to_owned();
     }
-    let mut texto = format!("Exportados {escritos} SRT");
+    let mut texto = textos.plantilla(textos.msg_exportados_srt, &[("n", escritos.to_string())]);
     if exportacion.sin_asignar > 0 {
-        texto.push_str(&format!(
-            "; {} caption(s) sin hablante",
-            exportacion.sin_asignar
+        texto.push_str(&textos.plantilla(
+            textos.msg_exportados_sin_hablante,
+            &[("n", exportacion.sin_asignar.to_string())],
         ));
     }
     if exportacion.solapes > 0 {
-        texto.push_str(&format!(
-            "; {} solape(s) en solapes.txt",
-            exportacion.solapes
+        texto.push_str(&textos.plantilla(
+            textos.msg_exportados_solapes,
+            &[("n", exportacion.solapes.to_string())],
         ));
     }
     texto
@@ -1248,15 +1265,16 @@ fn materializar_presets(editor: &mut EstadoEditor, biblioteca: &Biblioteca, lega
 /// Escribe la biblioteca global. `false` deja el error en `state.mensaje`.
 fn guardar_biblioteca(state: &mut EditorApp) -> bool {
     if state.biblioteca_bloqueada {
-        state.mensaje = Some(
-            "Biblioteca bloqueada por versión incompatible: no se escribió el archivo.".to_owned(),
-        );
+        state.mensaje = Some(txt(state).msg_biblioteca_bloqueada_escritura.to_owned());
         return false;
     }
     match biblioteca_io::escribir(&state.ruta_biblioteca, &state.biblioteca) {
         Ok(()) => true,
         Err(error) => {
-            state.mensaje = Some(format!("No se pudo guardar en la biblioteca: {error}"));
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_guardar_biblioteca_error,
+                &[("error", error.to_string())],
+            ));
             false
         }
     }
@@ -1336,6 +1354,24 @@ fn aplicar_vista_del_proyecto(state: &mut EditorApp) {
     };
 }
 
+/// Confirmación genérica de descarte por cambios sin guardar: el cuerpo y el
+/// botón varian si se va a abrir otro proyecto o a cerrar la app; el aviso de
+/// la copia de recuperación es el mismo y va en el cuerpo de cada caso.
+fn pedir_confirmacion_cambios(
+    state: &mut EditorApp,
+    cuerpo: &'static str,
+    confirmar: &'static str,
+    accion: AccionConfirmable,
+) {
+    let textos = txt(state);
+    state.confirmacion_pendiente = Some(ConfirmacionPendiente {
+        titulo: textos.cambios_sin_guardar_titulo.to_owned(),
+        cuerpo: cuerpo.to_owned(),
+        confirmar: confirmar.to_owned(),
+        accion,
+    });
+}
+
 /// Deja el zoom y la ubicación actuales escritos en la vista del proyecto.
 /// Se llama al guardar (y en la copia de recuperación): la vista no cuenta
 /// como cambio sin guardar (`sucio` no la compara).
@@ -1371,14 +1407,18 @@ fn pedir_confirmacion_sobrescribir(state: &mut EditorApp, preset: &PresetAss) {
         return;
     };
     state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-        titulo: format!("¿Sobrescribir la plantilla «{}»?", entrada.preset.nombre),
-        cuerpo: format!(
-            "La rev {} de la biblioteca se reemplazará por la copia de este proyecto: «{}». \
-             Los proyectos que ya la aplicaron no cambian (tienen su copia); \
-             solo afecta a aplicaciones futuras.",
-            entrada.rev, preset.nombre
+        titulo: txt(state).plantilla(
+            txt(state).confirmar_sobrescribir_titulo,
+            &[("nombre", entrada.preset.nombre.clone())],
         ),
-        confirmar: "Sobrescribir plantilla".to_owned(),
+        cuerpo: txt(state).plantilla(
+            txt(state).confirmar_sobrescribir_cuerpo,
+            &[
+                ("rev", entrada.rev.to_string()),
+                ("nombre", preset.nombre.clone()),
+            ],
+        ),
+        confirmar: txt(state).confirmar_sobrescribir.to_owned(),
         accion: AccionConfirmable::SobrescribirPlantilla(preset.id.clone()),
     });
 }
@@ -1528,7 +1568,10 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             match id {
                 Some(id) => update(state, MensajeEditor::AsignarHablante(Some(id))),
                 None => {
-                    state.mensaje = Some(format!("No hay hablante con la tecla {numero}"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_sin_hablante_tecla,
+                        &[("tecla", numero.to_string())],
+                    ));
                     Tarea::Ninguna
                 }
             }
@@ -1564,7 +1607,7 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
         }
         C::EditarTexto => {
             if state.editor.seleccion.len() > 1 {
-                state.mensaje = Some("Selecciona un solo subtítulo para editar su texto".into());
+                state.mensaje = Some(txt(state).msg_un_solo_subtitulo.to_owned());
                 Tarea::Ninguna
             } else {
                 state.texto.foco = true;
@@ -1577,17 +1620,16 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             Tarea::Ninguna
         }
         C::Ayuda => {
-            state.mensaje = Some(
-                "Atajos: Space, ←/→, Alt+←/→, Shift+←/→, Ctrl+Shift+←/→, E, A, C, Delete, Ctrl+Z/Y/C/V, ?, +/−".into(),
-            );
+            state.mensaje = Some(txt(state).msg_ayuda_atajos.to_owned());
             Tarea::Ninguna
         }
         C::ImportarAutosubs => importar_autosubs(state),
         C::CargarSrt | C::CargarAss => cargar_subtitulos(state, comando == C::CargarAss),
         C::NuevoProyecto | C::AbrirProyecto | C::AbrirVideo => {
-            state.mensaje = Some("Usa el menú de inicio para abrir un proyecto".into());
+            state.mensaje = Some(txt(state).msg_menu_inicio.to_owned());
             Tarea::Ninguna
         }
+        C::CerrarApp => update(state, MensajeEditor::PedirCerrarApp),
         // El enrutador abre Ajustes, AcercaDe y vuelve al inicio antes de llegar aquí.
         C::Ajustes | C::VolverAlInicio | C::AcercaDe => Tarea::Ninguna,
     }
@@ -1608,12 +1650,12 @@ fn importar_autosubs_srt(state: &mut EditorApp, ruta_srt: Option<PathBuf>) -> Ta
         return Tarea::Ninguna;
     };
     let Ok(texto_srt) = std::fs::read_to_string(&ruta_srt) else {
-        state.mensaje = Some("No se pudo leer el SRT".into());
+        state.mensaje = Some(txt(state).msg_srt_ilegible.to_owned());
         return Tarea::Ninguna;
     };
     let captions = parse_srt(&texto_srt);
     if captions.is_empty() {
-        state.mensaje = Some("El SRT no tiene subtítulos".into());
+        state.mensaje = Some(txt(state).msg_srt_vacio.to_owned());
         return Tarea::Ninguna;
     }
 
@@ -1637,7 +1679,7 @@ fn importar_autosubs_txt(state: &mut EditorApp, ruta_txt: Option<PathBuf>) -> Ta
         return Tarea::Ninguna;
     };
     let Ok(texto_txt) = std::fs::read_to_string(&ruta_txt) else {
-        state.mensaje = Some("No se pudo leer el TXT de turnos".into());
+        state.mensaje = Some(txt(state).msg_txt_ilegible.to_owned());
         return Tarea::Ninguna;
     };
     let Some(texto_srt) = state.pendiente_srt.take() else {
@@ -2006,19 +2048,22 @@ fn aplicar_subtitulos_cargados(state: &mut EditorApp, ruta: Option<PathBuf>) -> 
         return Tarea::Ninguna;
     };
     let Ok(texto) = std::fs::read_to_string(&ruta) else {
-        state.mensaje = Some("No se pudo leer el archivo de subtítulos".into());
+        state.mensaje = Some(txt(state).msg_subtitulos_ilegible.to_owned());
         return Tarea::Ninguna;
     };
     let documento = match crate::project_io::cargar(&texto, &state.video_path) {
         Ok(documento) => documento,
         Err(error) => {
-            state.mensaje = Some(format!("No se pudieron cargar los subtítulos: {error}"));
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_subtitulos_error,
+                &[("error", error.to_string())],
+            ));
             return Tarea::Ninguna;
         }
     };
     let captions = documento.proyecto.captions.len();
     if captions == 0 {
-        state.mensaje = Some("El archivo no tiene subtítulos".into());
+        state.mensaje = Some(txt(state).msg_archivo_vacio.to_owned());
         return Tarea::Ninguna;
     }
     // El import de `.ass` crea un preset con el `Style Default` del archivo:
@@ -2026,12 +2071,19 @@ fn aplicar_subtitulos_cargados(state: &mut EditorApp, ruta: Option<PathBuf>) -> 
     // (oráculo `handleCargarAss`). El nombre es el del archivo, sin extensión.
     let nombre_preset = nombre_desde_ruta(&ruta);
     let preset = (documento.formato == FormatoSubtitulo::Ass).then(|| nombre_preset.clone());
+    let textos = txt(state);
     let resumen = match documento.formato {
-        FormatoSubtitulo::Ass => format!(
-            "ASS importado: {captions} subtítulos, {} hablantes. Estilo «{nombre_preset}» agregado",
-            documento.proyecto.hablantes.len(),
+        FormatoSubtitulo::Ass => textos.plantilla(
+            textos.msg_importado_ass,
+            &[
+                ("n", captions.to_string()),
+                ("h", documento.proyecto.hablantes.len().to_string()),
+                ("nombre", nombre_preset.clone()),
+            ],
         ),
-        FormatoSubtitulo::Srt => format!("SRT importado: {captions} subtítulos"),
+        FormatoSubtitulo::Srt => {
+            textos.plantilla(textos.msg_importado_srt, &[("n", captions.to_string())])
+        }
     };
     solicitar_importacion(state, documento, preset, resumen);
     Tarea::Ninguna
@@ -2136,8 +2188,9 @@ fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
                 WIDTH as u32,
                 HEIGHT as u32,
             ) {
-                state.mensaje = Some(format!(
-                    "Proyecto guardado, pero no se pudo registrar en recientes: {error}"
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_recientes_error,
+                    &[("error", error.to_string())],
                 ));
             }
             state.miniatura_pendiente = false;
@@ -2147,7 +2200,10 @@ fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
             borrar_recovery(state);
         }
         Err(error) => {
-            state.mensaje = Some(format!("No se pudo guardar el proyecto: {error}"));
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_guardar_proyecto_error,
+                &[("error", error.to_string())],
+            ));
         }
     }
 }
@@ -2168,16 +2224,22 @@ fn exportar_srt_en(state: &mut EditorApp, carpeta: PathBuf) {
             eprintln!("no se pudo escribir '{}': {error}", ruta.display());
         }
     }
-    state.mensaje = Some(resumen_srt(&exportacion, escritos));
+    state.mensaje = Some(resumen_srt(&exportacion, escritos, txt(state)));
 }
 
 fn exportar_json_en(state: &mut EditorApp, ruta: PathBuf) {
     let texto = exportar_json_combinado(state.editor.proyecto());
     state.mensaje = Some(match std::fs::write(&ruta, texto) {
-        Ok(()) => format!("JSON exportado: {}", ruta.display()),
+        Ok(()) => txt(state).plantilla(
+            txt(state).msg_exportar_json_ok,
+            &[("ruta", ruta.display().to_string())],
+        ),
         Err(error) => {
             eprintln!("no se pudo escribir el JSON: {error}");
-            format!("No se pudo exportar el JSON: {error}")
+            txt(state).plantilla(
+                txt(state).msg_exportar_json_error,
+                &[("error", error.to_string())],
+            )
         }
     });
 }
@@ -2215,13 +2277,19 @@ fn avisos_exportacion(state: &mut EditorApp, kind: &str) -> bool {
     if sin_hablante + vacias + solapes + cps_alto == 0 {
         return false;
     }
+    let textos = txt(state);
     state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-        titulo: "Exportar con avisos".to_owned(),
-        cuerpo: format!(
-            "{sin_hablante} sin hablante · {vacias} vacías · {solapes} solapes · \
-             {cps_alto} con CPS > 17. Se exportarán tal cual (sin hablante usa el estilo por defecto)."
+        titulo: textos.confirmar_exportar_titulo.to_owned(),
+        cuerpo: textos.plantilla(
+            textos.confirmar_exportar_cuerpo,
+            &[
+                ("sin", sin_hablante.to_string()),
+                ("vacias", vacias.to_string()),
+                ("solapes", solapes.to_string()),
+                ("cps", cps_alto.to_string()),
+            ],
         ),
-        confirmar: "Exportar de todos modos".to_owned(),
+        confirmar: textos.confirmar_exportar.to_owned(),
         accion: AccionConfirmable::ExportarConAvisos(kind.to_owned()),
     });
     true
@@ -2232,10 +2300,16 @@ fn exportar_ass_en(state: &mut EditorApp, ruta: PathBuf) {
     // divergieran, sería un bug (invariante del proyecto).
     let texto = ass_del_proyecto(&state.editor, &state.editor.proyecto().presets);
     state.mensaje = Some(match std::fs::write(&ruta, texto) {
-        Ok(()) => format!("ASS exportado: {}", ruta.display()),
+        Ok(()) => txt(state).plantilla(
+            txt(state).msg_exportar_ass_ok,
+            &[("ruta", ruta.display().to_string())],
+        ),
         Err(error) => {
             eprintln!("no se pudo escribir el .ass: {error}");
-            format!("No se pudo exportar el .ass: {error}")
+            txt(state).plantilla(
+                txt(state).msg_exportar_ass_error,
+                &[("error", error.to_string())],
+            )
         }
     });
 }
@@ -2307,6 +2381,17 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             match abrir_proyecto(&ruta) {
+                // Con cambios sin guardar no se reemplaza en silencio: se
+                // confirma (y al confirmar se deja copia de recuperación).
+                Ok(proyecto) if sucio(state) => {
+                    let textos = txt(state);
+                    pedir_confirmacion_cambios(
+                        state,
+                        textos.cambios_cuerpo_abrir,
+                        textos.descartar_y_abrir,
+                        AccionConfirmable::CargarProyectoDescartando(Box::new(proyecto), ruta),
+                    );
+                }
                 Ok(proyecto) => match cargar_proyecto(state, proyecto, Some(ruta)) {
                     Ok(()) => {
                         // Abrir es empezar de cero con un archivo que ya está
@@ -2314,11 +2399,17 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         state.limpio = state.editor.proyecto().clone();
                     }
                     Err(error) => {
-                        state.mensaje = Some(format!("No se pudo abrir el proyecto: {error}"));
+                        state.mensaje = Some(txt(state).plantilla(
+                            txt(state).msg_abrir_proyecto_error,
+                            &[("error", error.to_string())],
+                        ));
                     }
                 },
                 Err(error) => {
-                    state.mensaje = Some(format!("No se pudo leer el proyecto: {error}"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_abrir_proyecto_ilegible,
+                        &[("error", error.to_string())],
+                    ));
                 }
             }
         }
@@ -2339,7 +2430,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::DescartarRecovery => descartar_recovery(state),
         MensajeEditor::ExportarSrtHablantes => {
             if state.editor.proyecto().captions.is_empty() {
-                state.mensaje = Some("No hay subtítulos para exportar.".into());
+                state.mensaje = Some(txt(state).msg_sin_subtitulos_exportar.to_owned());
                 return Tarea::Ninguna;
             }
             if avisos_exportacion(state, "SRT") {
@@ -2354,7 +2445,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::ExportarJson => {
             if state.editor.proyecto().captions.is_empty() {
-                state.mensaje = Some("No hay subtítulos para exportar.".into());
+                state.mensaje = Some(txt(state).msg_sin_subtitulos_exportar.to_owned());
                 return Tarea::Ninguna;
             }
             if avisos_exportacion(state, "JSON") {
@@ -2369,7 +2460,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::ExportarAss => {
             if state.editor.proyecto().captions.is_empty() {
-                state.mensaje = Some("No hay subtítulos para exportar.".into());
+                state.mensaje = Some(txt(state).msg_sin_subtitulos_exportar.to_owned());
                 return Tarea::Ninguna;
             }
             if avisos_exportacion(state, "ASS") {
@@ -2706,7 +2797,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     .find(|hablante| hablante.id != id && hablante.tecla == tec)
                 {
                     state.borradores_tecla.remove(&id);
-                    state.mensaje = Some(format!("La tecla «{tec}» ya la usa {}", dup.nombre));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_tecla_en_uso,
+                        &[("tecla", tec.to_string()), ("nombre", dup.nombre.clone())],
+                    ));
                     return Tarea::Ninguna;
                 }
             }
@@ -2764,9 +2858,15 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     .map(|hablante| hablante.nombre.clone())
                     .unwrap_or_default();
                 state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-                    titulo: format!("¿Eliminar a {nombre}?"),
-                    cuerpo: format!("Tiene {n_lineas} líneas asignadas. Quedarán sin asignar."),
-                    confirmar: "Eliminar speaker".to_owned(),
+                    titulo: txt(state).plantilla(
+                        txt(state).confirmar_eliminar_speaker_titulo,
+                        &[("nombre", nombre.to_string())],
+                    ),
+                    cuerpo: txt(state).plantilla(
+                        txt(state).confirmar_eliminar_speaker_cuerpo,
+                        &[("n", n_lineas.to_string())],
+                    ),
+                    confirmar: txt(state).confirmar_eliminar_speaker.to_owned(),
                     accion: AccionConfirmable::EliminarHablante(id),
                 });
             } else {
@@ -2930,7 +3030,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     rev: 1,
                     huella: hash_estilo(&preset),
                 });
-                state.mensaje = Some(format!("«{nombre_plantilla}» guardada en la biblioteca"));
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_plantilla_guardada,
+                    &[("nombre", nombre_plantilla.clone())],
+                ));
             } else {
                 // Sin escritura no hay plantilla: se retira para no dejar el
                 // proyecto apuntando a una entrada que no existe en disco.
@@ -2984,9 +3087,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 origen_mut.nombre_biblioteca = entrada.preset.nombre.clone();
                 origen_mut.huella = huella;
             }
-            state.mensaje = Some(format!(
-                "«{nombre_local}» actualizada desde la biblioteca (rev {})",
-                entrada.rev
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_plantilla_actualizada,
+                &[
+                    ("nombre", nombre_local.to_string()),
+                    ("rev", entrada.rev.to_string()),
+                ],
             ));
             refrescar_preview(state);
         }
@@ -3042,9 +3148,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     ultimo_uso: ahora,
                 });
             if guardar_biblioteca(state) {
-                state.mensaje = Some(format!(
-                    "Speaker «{}» guardado en la biblioteca",
-                    hablante.nombre
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_speaker_guardado,
+                    &[("nombre", hablante.nombre.clone())],
                 ));
             }
         }
@@ -3053,6 +3159,24 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             match pendiente.accion {
+                AccionConfirmable::CargarProyectoDescartando(proyecto, ruta) => {
+                    cerrar(state);
+                    match cargar_proyecto(state, *proyecto, Some(ruta)) {
+                        Ok(()) => {
+                            state.limpio = state.editor.proyecto().clone();
+                        }
+                        Err(error) => {
+                            state.mensaje = Some(txt(state).plantilla(
+                                txt(state).msg_abrir_proyecto_error,
+                                &[("error", error.to_string())],
+                            ));
+                        }
+                    }
+                }
+                AccionConfirmable::CerrarApp => {
+                    cerrar(state);
+                    return Tarea::CerrarApp;
+                }
                 AccionConfirmable::ExportarConAvisos(kind) => {
                     return match kind.as_str() {
                         "ASS" => Tarea::GuardarAss,
@@ -3066,7 +3190,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         .plantillas_estilo
                         .retain(|entrada| entrada.preset.id != id);
                     if guardar_biblioteca(state) {
-                        state.mensaje = Some("Plantilla eliminada de la biblioteca".to_owned());
+                        state.mensaje = Some(txt(state).msg_plantilla_eliminada.to_owned());
                     }
                 }
                 AccionConfirmable::EliminarPlantillaHablante(id) => {
@@ -3075,7 +3199,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         .plantillas_hablante
                         .retain(|entrada| entrada.id != id);
                     if guardar_biblioteca(state) {
-                        state.mensaje = Some("Plantilla eliminada de la biblioteca".to_owned());
+                        state.mensaje = Some(txt(state).msg_plantilla_eliminada.to_owned());
                     }
                 }
                 AccionConfirmable::EliminarHablante(id) => {
@@ -3136,8 +3260,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         }
                     }
                     if guardar_biblioteca(state) {
-                        state.mensaje = Some(format!(
-                            "Plantilla «{nombre_entrada}» sobrescrita (rev {rev})"
+                        state.mensaje = Some(txt(state).plantilla(
+                            txt(state).msg_plantilla_sobrescrita,
+                            &[("nombre", nombre_entrada.clone()), ("rev", rev.to_string())],
                         ));
                     }
                     refrescar_preview(state);
@@ -3146,6 +3271,20 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::CancelarAccion => {
             state.confirmacion_pendiente = None;
+        }
+        MensajeEditor::PedirCerrarApp => {
+            if sucio(state) {
+                let textos = txt(state);
+                pedir_confirmacion_cambios(
+                    state,
+                    textos.cambios_cuerpo_cerrar,
+                    textos.cerrar_sin_guardar,
+                    AccionConfirmable::CerrarApp,
+                );
+            } else {
+                cerrar(state);
+                return Tarea::CerrarApp;
+            }
         }
         MensajeEditor::AbrirBiblioteca(contexto) => {
             state.biblioteca_abierta = true;
@@ -3171,7 +3310,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let texto = match std::fs::read_to_string(&ruta) {
                 Ok(texto) => texto,
                 Err(error) => {
-                    state.mensaje = Some(format!("No se pudo leer la biblioteca: {error}"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_biblioteca_ilegible,
+                        &[("error", error.to_string())],
+                    ));
                     return Tarea::Ninguna;
                 }
             };
@@ -3179,22 +3321,32 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 .ok()
                 .and_then(|valor| valor.get("version").and_then(|v| v.as_u64()));
             if version != Some(u64::from(rod_core::BIBLIOTECA_VERSION)) {
-                state.mensaje = Some(format!("Biblioteca no compatible (versión {version:?})"));
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_biblioteca_version,
+                    &[("version", format!("{version:?}"))],
+                ));
                 return Tarea::Ninguna;
             }
             let origen = rod_core::biblioteca_desde_json(Some(&texto));
             let anadidas = biblioteca_io::fusionar_biblioteca(&mut state.biblioteca, origen);
             if guardar_biblioteca(state) {
-                state.mensaje = Some(format!(
-                    "Biblioteca importada: {anadidas} plantillas nuevas"
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_biblioteca_importada,
+                    &[("n", anadidas.to_string())],
                 ));
             }
         }
         MensajeEditor::DialogoBibliotecaExportar(ruta) => {
             if let Some(ruta) = ruta {
                 state.mensaje = match biblioteca_io::escribir(&ruta, &state.biblioteca) {
-                    Ok(()) => Some(format!("Biblioteca exportada: {}", ruta.display())),
-                    Err(error) => Some(format!("No se pudo exportar la biblioteca: {error}")),
+                    Ok(()) => Some(txt(state).plantilla(
+                        txt(state).msg_biblioteca_exportada_ok,
+                        &[("ruta", ruta.display().to_string())],
+                    )),
+                    Err(error) => Some(txt(state).plantilla(
+                        txt(state).msg_biblioteca_exportada_error,
+                        &[("error", error.to_string())],
+                    )),
                 };
             }
         }
@@ -3243,11 +3395,17 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             state.biblioteca_abierta = false;
             if guardada {
                 state.mensaje = Some(match &asignado_a {
-                    Some(nombre) => format!(
-                        "Estilo «{}» copiado y asignado a {nombre} (solo este proyecto)",
-                        entrada.preset.nombre
+                    Some(nombre) => txt(state).plantilla(
+                        txt(state).msg_estilo_copiado_asignado,
+                        &[
+                            ("nombre", entrada.preset.nombre.clone()),
+                            ("speaker", nombre.clone()),
+                        ],
                     ),
-                    None => format!("Copia «{}» añadida a este proyecto", entrada.preset.nombre),
+                    None => txt(state).plantilla(
+                        txt(state).msg_estilo_copiado,
+                        &[("nombre", entrada.preset.nombre.clone())],
+                    ),
                 });
             }
             state.preset_seleccionado = Some(copia_id);
@@ -3275,13 +3433,14 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let guardada = guardar_biblioteca(state);
             state.biblioteca_abierta = false;
             if guardada {
-                state.mensaje = Some(format!(
-                    "Speaker «{}» añadido desde la biblioteca (copia)",
-                    state
-                        .editor
-                        .hablante(&nuevo_id)
-                        .map(|hablante| hablante.nombre.clone())
-                        .unwrap_or_default()
+                let nombre_speaker = state
+                    .editor
+                    .hablante(&nuevo_id)
+                    .map(|hablante| hablante.nombre.clone())
+                    .unwrap_or_default();
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_speaker_anadido,
+                    &[("nombre", nombre_speaker)],
                 ));
             }
             refrescar_preview(state);
@@ -3310,10 +3469,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let guardada = guardar_biblioteca(state);
             state.biblioteca_abierta = false;
             if guardada {
-                state.mensaje = Some(format!(
-                    "Set «{}» añadido a este proyecto ({} speakers, copias)",
-                    set.nombre,
-                    set.hablantes.len()
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_set_anadido,
+                    &[
+                        ("nombre", set.nombre.clone()),
+                        ("n", set.hablantes.len().to_string()),
+                    ],
                 ));
             }
             refrescar_preview(state);
@@ -3332,7 +3493,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     renombrada = true;
                 }
                 if renombrada && guardar_biblioteca(state) {
-                    state.mensaje = Some(format!("Plantilla renombrada a «{nombre}»"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_plantilla_renombrada,
+                        &[("nombre", nombre.to_string())],
+                    ));
                 }
             }
             state.bib_renombrando = None;
@@ -3351,7 +3515,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     renombrada = true;
                 }
                 if renombrada && guardar_biblioteca(state) {
-                    state.mensaje = Some(format!("Plantilla renombrada a «{nombre}»"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_plantilla_renombrada,
+                        &[("nombre", nombre.to_string())],
+                    ));
                 }
             }
             state.bib_renombrando = None;
@@ -3366,10 +3533,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-                titulo: format!("¿Eliminar la plantilla «{}»?", entrada.preset.nombre),
-                cuerpo: "Se borra de la biblioteca. Los proyectos que ya la copiaron no cambian (tienen su copia)."
-                    .to_owned(),
-                confirmar: "Eliminar plantilla".to_owned(),
+                titulo: txt(state).plantilla(
+                    txt(state).confirmar_eliminar_plantilla_titulo,
+                    &[("nombre", entrada.preset.nombre.clone())],
+                ),
+                cuerpo: txt(state).confirmar_eliminar_plantilla_cuerpo.to_owned(),
+                confirmar: txt(state).confirmar_eliminar_plantilla.to_owned(),
                 accion: AccionConfirmable::EliminarPlantillaEstilo(id),
             });
         }
@@ -3383,10 +3552,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-                titulo: format!("¿Eliminar la plantilla «{}»?", entrada.name),
-                cuerpo: "Se borra de la biblioteca. Los proyectos que ya la copiaron no cambian (tienen su copia)."
-                    .to_owned(),
-                confirmar: "Eliminar plantilla".to_owned(),
+                titulo: txt(state).plantilla(
+                    txt(state).confirmar_eliminar_plantilla_titulo,
+                    &[("nombre", entrada.name.clone())],
+                ),
+                cuerpo: txt(state).confirmar_eliminar_plantilla_cuerpo.to_owned(),
+                confirmar: txt(state).confirmar_eliminar_plantilla.to_owned(),
                 accion: AccionConfirmable::EliminarPlantillaHablante(id),
             });
         }
@@ -4199,7 +4370,7 @@ mod tests {
 
     #[test]
     fn el_resumen_nombra_lo_que_quedo_fuera() {
-        let texto = resumen_srt(&exportacion(2, 1), 1);
+        let texto = resumen_srt(&exportacion(2, 1), 1, &crate::textos::ES);
         assert!(texto.contains("Exportados 1 SRT"), "{texto}");
         assert!(texto.contains("2 caption(s) sin hablante"), "{texto}");
         assert!(texto.contains("1 solape(s)"), "{texto}");
@@ -4207,13 +4378,13 @@ mod tests {
 
     #[test]
     fn el_resumen_no_menciona_lo_que_no_paso() {
-        let texto = resumen_srt(&exportacion(0, 0), 3);
+        let texto = resumen_srt(&exportacion(0, 0), 3, &crate::textos::ES);
         assert_eq!(texto, "Exportados 3 SRT");
     }
 
     #[test]
     fn sin_hablantes_el_resumen_lo_dice() {
-        let texto = resumen_srt(&exportacion(4, 0), 0);
+        let texto = resumen_srt(&exportacion(4, 0), 0, &crate::textos::ES);
         assert!(texto.contains("ningún caption tiene hablante"), "{texto}");
     }
 
@@ -4605,6 +4776,86 @@ mod tests {
 
         assert_eq!(editor.seleccion(), &["c1".to_owned()]);
         assert!((editor.position - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn abrir_otro_proyecto_con_cambios_pide_confirmacion() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = editor_dos_captions();
+        assert!(super::sucio(&editor), "el fixture trae cambios sin guardar");
+        let carpeta = std::env::temp_dir().join(format!("rod-abrir-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("crea carpeta temporal");
+        let ruta = carpeta.join("otro.cdp");
+        super::guardar_proyecto(&ruta, &Proyecto::nuevo(video)).expect("escribe el .cdp");
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::DialogoProyecto(Some(ruta.clone())),
+        );
+        let pendiente = editor
+            .confirmacion_pendiente
+            .as_ref()
+            .expect("debe pedir confirmación antes de descartar");
+        assert!(matches!(
+            pendiente.accion,
+            super::AccionConfirmable::CargarProyectoDescartando(_, _)
+        ));
+        assert_eq!(
+            editor.editor.proyecto().captions.len(),
+            2,
+            "sin confirmar no se reemplaza nada"
+        );
+
+        let _ = super::update(&mut editor, MensajeEditor::ConfirmarAccion);
+        assert_eq!(
+            editor.editor.proyecto().captions.len(),
+            0,
+            "confirmado, carga el nuevo"
+        );
+        assert!(!super::sucio(&editor));
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn cerrar_con_cambios_pide_confirmacion_y_limpio_cierra_directo() {
+        let mut editor = editor_dos_captions();
+        let tarea = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+        assert_eq!(tarea, Tarea::Ninguna);
+        assert!(matches!(
+            editor
+                .confirmacion_pendiente
+                .as_ref()
+                .expect("debe pedir confirmación")
+                .accion,
+            super::AccionConfirmable::CerrarApp
+        ));
+        let tarea = super::update(&mut editor, MensajeEditor::ConfirmarAccion);
+        assert_eq!(tarea, Tarea::CerrarApp);
+
+        let mut limpio = editor_con_caption();
+        let tarea = super::update(&mut limpio, MensajeEditor::PedirCerrarApp);
+        assert_eq!(tarea, Tarea::CerrarApp, "sin cambios cierra sin preguntar");
+        assert!(limpio.confirmacion_pendiente.is_none());
+    }
+
+    #[test]
+    fn los_avisos_salen_en_el_idioma_del_editor() {
+        let mut editor = editor_con_caption();
+        let _ = super::update(&mut editor, MensajeEditor::Comando(Comando::Hablante(9)));
+        assert_eq!(
+            editor.mensaje.as_deref(),
+            Some("No speaker with key 9"),
+            "el idioma por defecto es inglés, no español hardcodeado"
+        );
+        editor.idioma = crate::textos::Idioma::Es;
+        let _ = super::update(&mut editor, MensajeEditor::Comando(Comando::Hablante(9)));
+        assert_eq!(
+            editor.mensaje.as_deref(),
+            Some("No hay hablante con la tecla 9")
+        );
     }
 
     #[test]

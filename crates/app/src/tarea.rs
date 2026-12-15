@@ -22,6 +22,8 @@ pub enum Tarea {
     GuardarBibliotecaJson,
     ImportarSrt,
     ImportarTxt,
+    /// Cerrar la ventana (confirmado en el editor si había cambios).
+    CerrarApp,
 }
 
 impl Tarea {
