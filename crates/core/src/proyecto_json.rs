@@ -56,6 +56,23 @@ mod tests {
     }
 
     #[test]
+    fn una_vista_vieja_sin_zoom_cae_a_none() {
+        // `.cdp` guardado antes de persistir escala/inicio: debe abrir con
+        // el fallback por defecto, no fallar.
+        let texto = r#"{
+  "ruta_video": "C:/videos/clip.mp4",
+  "hablantes": [],
+  "captions": [],
+  "vista": { "alturaPista": "grande", "ocultarVacios": true },
+  "playhead": 0
+}"#;
+        let proyecto = desde_json(texto).expect("deserializa una vista vieja");
+        let vista = proyecto.vista.expect("trae vista");
+        assert_eq!(vista.escala, None);
+        assert_eq!(vista.inicio, None);
+    }
+
+    #[test]
     fn ida_y_vuelta_sin_perder_nada() {
         let original = proyecto();
         let texto = a_json(&original).expect("serializa");
@@ -139,6 +156,8 @@ mod tests {
         proyecto.vista = Some(VistaProyecto {
             altura_pista: "pequena".into(),
             ocultar_vacios: true,
+            escala: Some(0.005),
+            inicio: Some(3.25),
         });
         let texto = a_json(&proyecto).expect("serializa");
         assert!(texto.contains("\"presets\""), "{texto}");

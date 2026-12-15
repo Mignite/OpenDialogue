@@ -300,6 +300,8 @@ pub fn show(
                 state.editor.proyecto_mut().vista = Some(rod_core::VistaProyecto {
                     altura_pista: medidas.altura_pista.como_texto().to_owned(),
                     ocultar_vacios: medidas.ocultar_vacios,
+                    escala: Some(state.vista.escala),
+                    inicio: Some(state.vista.inicio),
                 });
             }
             guardar_medidas(ctx, medidas);

@@ -715,6 +715,7 @@ impl EditorApp {
             ),
             None => (AlturaPista::default(), false),
         };
+        let vista_inicial = vista_restaurada(editor.proyecto().vista.as_ref()).unwrap_or_default();
         let preset_seleccionado = editor
             .proyecto()
             .presets
@@ -754,7 +755,7 @@ impl EditorApp {
             editando_hablante: None,
             arrastre: None,
             // 15 s caben en ~750 px: el clip de prueba entra completo.
-            vista: Vista::default(),
+            vista: vista_inicial,
             // Ancho 0 = el canvas todavía no se midió. Con 0 el pan no tiene
             // sentido y el seguimiento espera; el primer `Ancho` lo arregla y,
             // de paso, ajusta la ventana al video.
@@ -954,6 +955,7 @@ fn autosave(state: &mut EditorApp) {
     if !rod_core::debe_guardar_recovery(sucio(state), n_captions, state.ultima_escritura, ahora) {
         return;
     }
+    sincronizar_vista_en_proyecto(state);
     let mut proyecto = state.editor.proyecto().clone();
     proyecto.playhead = state.position;
     let ruta_proyecto = state
@@ -1077,11 +1079,13 @@ fn cargar_proyecto(
             .presets
             .push(preset_por_defecto());
     }
-    aplicar_vista_del_proyecto(state);
     state.editando_hablante = None;
     state.arrastre = None;
     state.borrador = String::new();
     reemplazar_player(state, &ruta_video, player, playhead);
+    // Después del reproductor: la ubicación restaurada se acota contra la
+    // duración del video nuevo, no la del anterior.
+    aplicar_vista_del_proyecto(state);
     state.ruta_proyecto = ruta;
     refrescar_preview(state);
     sincronizar_borrador(state);
@@ -1284,6 +1288,17 @@ fn crear_speaker_desde_plantilla(state: &mut EditorApp, plantilla: &PlantillaHab
     nuevo_id
 }
 
+/// Zoom y ubicación guardados en el proyecto, si los hay. Sin escala
+/// guardada (proyecto viejo) devuelve `None`: manda el encaje por defecto.
+fn vista_restaurada(vista: Option<&rod_core::VistaProyecto>) -> Option<timeline::Vista> {
+    let vista = vista?;
+    let escala = vista.escala.filter(|escala| escala.is_finite())?;
+    Some(timeline::Vista {
+        escala: escala.max(timeline::Vista::ESCALA_MINIMA),
+        inicio: vista.inicio.unwrap_or(0.0).max(0.0),
+    })
+}
+
 /// Aplica al estado la vista del timeline guardada en el proyecto (o los
 /// defaults si el proyecto no trae ninguna: proyectos viejos).
 fn aplicar_vista_del_proyecto(state: &mut EditorApp) {
@@ -1296,6 +1311,22 @@ fn aplicar_vista_del_proyecto(state: &mut EditorApp) {
     };
     state.altura_pista = altura;
     state.ocultar_vacios = ocultar;
+    state.vista = match vista_restaurada(state.editor.proyecto().vista.as_ref()) {
+        Some(restaurada) => restaurada.acotar(state.duration, state.ancho_timeline),
+        None => timeline::Vista::default(),
+    };
+}
+
+/// Deja el zoom y la ubicación actuales escritos en la vista del proyecto.
+/// Se llama al guardar (y en la copia de recuperación): la vista no cuenta
+/// como cambio sin guardar (`sucio` no la compara).
+fn sincronizar_vista_en_proyecto(state: &mut EditorApp) {
+    state.editor.proyecto_mut().vista = Some(rod_core::VistaProyecto {
+        altura_pista: state.altura_pista.como_texto().to_owned(),
+        ocultar_vacios: state.ocultar_vacios,
+        escala: Some(state.vista.escala),
+        inicio: Some(state.vista.inicio),
+    });
 }
 
 /// Borra un hablante y sus referencias, refrescando el preview si cambió algo.
@@ -2059,7 +2090,8 @@ fn crear_preset_importado(nombre: &str, estilos: &[rod_core::EstiloAss]) -> Pres
 fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
     // El playhead no es parte de la edición (vive fuera del editor y del
     // historial), pero sí del proyecto: se escribe al guardar y se restaura al
-    // abrir.
+    // abrir. Con el zoom y la ubicación del timeline, igual.
+    sincronizar_vista_en_proyecto(state);
     let mut proyecto = state.editor.proyecto().clone();
     proyecto.playhead = state.position;
     match guardar_proyecto(&ruta, &proyecto) {
@@ -3340,8 +3372,15 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     // Antes de medir no se puede saber cuánto abarca la
                     // ventana. La primera medida ajusta la vista al video: con
                     // la escala por defecto un clip de 15 s ocupaba media
-                    // pantalla y el resto era vacío.
-                    state.vista = state.vista.encajar(state.duration, ancho);
+                    // pantalla y el resto era vacío. Si el proyecto guardó su
+                    // zoom, se respeta y solo se reacota la ubicación.
+                    let restaurada =
+                        vista_restaurada(state.editor.proyecto().vista.as_ref()).is_some();
+                    state.vista = if restaurada {
+                        state.vista.acotar(state.duration, ancho)
+                    } else {
+                        state.vista.encajar(state.duration, ancho)
+                    };
                 }
             }
             timeline::Mensaje::Rueda { lineas, punto } => {
@@ -3573,12 +3612,19 @@ mod tests {
         proyecto.vista = Some(rod_core::VistaProyecto {
             altura_pista: "pequena".into(),
             ocultar_vacios: true,
+            escala: Some(0.005),
+            inicio: Some(3.0),
         });
         let editor =
             super::EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
                 .expect("abre el clip de prueba");
         assert_eq!(editor.altura_pista, crate::ui::editor::AlturaPista::Pequeña);
         assert!(editor.ocultar_vacios);
+        assert_eq!(editor.vista.escala, 0.005, "el zoom guardado se restaura");
+        assert_eq!(
+            editor.vista.inicio, 3.0,
+            "la ubicación guardada se restaura"
+        );
         // Y sin vista guardada, los defaults de la app.
         let sin_vista = super::EditorApp::desde_proyecto_en(
             Proyecto::nuevo(video),
@@ -3592,6 +3638,64 @@ mod tests {
             crate::ui::editor::AlturaPista::default()
         );
         assert!(!sin_vista.ocultar_vacios);
+        assert_eq!(
+            sin_vista.vista,
+            crate::timeline::Vista::default(),
+            "sin zoom guardado manda el default (y luego el primer encaje)"
+        );
+    }
+
+    #[test]
+    fn el_primer_ancho_no_pisa_el_zoom_restaurado() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut proyecto = Proyecto::nuevo(video);
+        proyecto.vista = Some(rod_core::VistaProyecto {
+            altura_pista: "grande".into(),
+            ocultar_vacios: false,
+            escala: Some(0.005),
+            inicio: Some(3.0),
+        });
+        let mut editor =
+            super::EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
+                .expect("abre el clip de prueba");
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Ancho(800.0)),
+        );
+
+        assert_eq!(editor.vista.escala, 0.005);
+        assert_eq!(editor.vista.inicio, 3.0);
+    }
+
+    #[test]
+    fn sincronizar_vista_deja_zoom_y_ubicacion_en_el_proyecto() {
+        let mut editor = editor_con_caption();
+        editor.vista = crate::timeline::Vista {
+            escala: 0.01,
+            inicio: 2.0,
+        };
+        editor.altura_pista = crate::ui::editor::AlturaPista::Mediana;
+        editor.ocultar_vacios = true;
+
+        super::sincronizar_vista_en_proyecto(&mut editor);
+
+        assert_eq!(
+            editor.editor.proyecto().vista,
+            Some(rod_core::VistaProyecto {
+                altura_pista: "mediana".into(),
+                ocultar_vacios: true,
+                escala: Some(0.01),
+                inicio: Some(2.0),
+            })
+        );
+        assert!(
+            !super::sucio(&editor),
+            "sincronizar la vista no cuenta como cambio sin guardar"
+        );
     }
 
     #[test]

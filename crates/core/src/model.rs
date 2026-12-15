@@ -23,11 +23,17 @@ pub struct Proyecto {
 
 /// Vista del timeline persistida en el proyecto. Los valores son texto para
 /// no acoplar el núcleo al enum de UI: la app traduce con fallback al default.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `escala` (segundos por píxel) e `inicio` (segundo en el borde izquierdo)
+/// son opcionales: un `.cdp` viejo sin ellos abre con el encaje por defecto.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VistaProyecto {
     pub altura_pista: String,
     pub ocultar_vacios: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escala: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inicio: Option<f64>,
 }
 
 pub type Preset = PresetAss;
