@@ -508,6 +508,14 @@ fn se_pisan(a: egui::Rect, b: egui::Rect) -> bool {
     a.shrink(0.5).intersects(b.shrink(0.5))
 }
 
+/// Origen del texto de un clip: 4 px desde el borde izquierdo y centrado
+/// vertical en el clip. Sin recortar por arriba: en pista pequeña, donde el
+/// texto no cabe, lo que sobra se reparte a ambos lados; el pintado clipa al
+/// rect del clip.
+fn posicion_etiqueta(clip: egui::Rect, tamano: egui::Vec2) -> egui::Pos2 {
+    egui::pos2(clip.min.x + tema::ESP_4, clip.center().y - tamano.y / 2.0)
+}
+
 pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<MensajeEditor> {
     let alto = ui.available_height();
     let mut config = crate::ui::editor::medidas_en_ctx(ui.ctx(), &MedidasEditor::default());
@@ -870,8 +878,10 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     let mut cursor_borde = false;
     // Las etiquetas se pintan después de todos los clips y solo si no pisan a
     // otra: dos captions solapados en el mismo carril comparten rect y sus
-    // textos se dibujaban uno encima de otro.
-    let mut etiquetas: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, bool)> = Vec::new();
+    // textos se dibujaban uno encima de otro. El rect del clip viaja con la
+    // etiqueta para recortarla a él.
+    let mut etiquetas: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, bool, egui::Rect)> =
+        Vec::new();
     for caption in proyecto.captions.iter() {
         let indice = match caption.hablante_id.as_deref() {
             Some(id) => filas.iter().position(|fila| fila.id == id),
@@ -940,11 +950,12 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 (clip.width() / tema::ESP_8).max(4.0) as usize,
             );
             let galley = painter.layout_no_wrap(texto, tema::fuente(Estilo::Pequeno), tema::TEXTO);
-            let pos = clip.min + egui::vec2(tema::ESP_4, tema::ESP_4);
+            let pos = posicion_etiqueta(clip, galley.size());
             etiquetas.push((
                 egui::Rect::from_min_size(pos, galley.size()),
                 galley,
                 indice == 0,
+                clip,
             ));
         }
         let clip_visible = if indice == 0 {
@@ -980,19 +991,21 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
 
     // De la última a la primera: el clip pintado encima gana la etiqueta.
     let mut ocupadas: Vec<egui::Rect> = Vec::new();
-    let mut visibles: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, bool)> = Vec::new();
-    for (rect, galley, fija) in etiquetas.into_iter().rev() {
+    let mut visibles: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, bool, egui::Rect)> =
+        Vec::new();
+    for (rect, galley, fija, clip) in etiquetas.into_iter().rev() {
         if !ocupadas.iter().any(|otra| se_pisan(*otra, rect)) {
             ocupadas.push(rect);
-            visibles.push((rect, galley, fija));
+            visibles.push((rect, galley, fija, clip));
         }
     }
-    for (rect, galley, fija) in visibles {
-        if fija {
-            painter.galley(rect.min, galley, tema::TEXTO);
-        } else {
-            painter_scroll.galley(rect.min, galley, tema::TEXTO);
-        }
+    for (rect, galley, fija, clip) in visibles {
+        let pintor = if fija { painter } else { &painter_scroll };
+        // Recortada al clip: en pista pequeña el texto es más alto que el
+        // clip y sin esto se derramaba sobre los bordes vecinos.
+        pintor
+            .with_clip_rect(clip)
+            .galley(rect.min, galley, tema::TEXTO);
     }
 
     // Marquesina en vivo: durante el arrastre de selección se pinta el rect
@@ -1415,6 +1428,33 @@ mod tests {
         // x: 128 + 100; y: fila 0 (40) + centro de la fila 1 (36/2) desde y_audio=26.
         assert_eq!(rect.min, egui::pos2(228.0, 26.0 + 40.0 + 18.0));
         assert_eq!(rect.max, egui::pos2(428.0, 146.0));
+    }
+
+    #[test]
+    fn la_etiqueta_del_clip_va_centrada_a_cualquier_altura_de_pista() {
+        // Las tres alturas (S/M/L) que el menú Vista ofrece, menos el margen
+        // vertical que el clip deja en la fila.
+        for alto_fila in [
+            crate::ui::tema::ALTO_CONTROL,
+            crate::ui::tema::ALTO_FILA_SUB,
+            crate::ui::tema::ALTO_PISTA_AUDIO,
+        ] {
+            let clip = egui::Rect::from_min_size(
+                egui::pos2(100.0, 30.0),
+                egui::vec2(120.0, alto_fila - crate::ui::tema::ESP_16),
+            );
+            // Texto más alto que el clip incluido: se centra igual (lo que
+            // sobra se reparte) en vez de colgarse del borde superior.
+            for alto_texto in [8.0, 14.0, 40.0] {
+                let tamano = egui::vec2(40.0, alto_texto);
+                let pos = super::posicion_etiqueta(clip, tamano);
+                assert_eq!(pos.x, clip.min.x + crate::ui::tema::ESP_4);
+                assert!(
+                    (pos.y + tamano.y / 2.0 - clip.center().y).abs() < 0.01,
+                    "fila de {alto_fila} px, texto de {alto_texto} px: {pos:?} no queda centrado en {clip:?}"
+                );
+            }
+        }
     }
 
     #[test]
