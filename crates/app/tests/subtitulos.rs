@@ -26,6 +26,28 @@ fn editor() -> EditorApp {
 }
 
 #[test]
+fn ctrl_buscar_abre_la_lista_y_enfoca_el_buscador() {
+    let mut app = editor();
+    let _ = rod_app::editor_app::update(&mut app, MensajeEditor::Comando(Comando::Buscar));
+    assert!(app.buscar_foco);
+
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(320.0, 700.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let _ = rod_app::ui::paneles::subtitulos::mostrar(ui, editor, &ES);
+            },
+            app,
+        );
+    h.run();
+    assert!(
+        h.ctx.memory(|memoria| memoria.focused().is_some()),
+        "el buscador recibe el foco"
+    );
+    assert!(!h.state().buscar_foco, "la petición se consume al usarla");
+}
+
+#[test]
 fn doble_clic_en_la_fila_enfoca_la_barra_y_escape_no_cambia_el_texto() {
     let mut h = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))

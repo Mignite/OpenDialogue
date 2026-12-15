@@ -427,6 +427,8 @@ pub struct EditorApp {
     pub scrub_ui_time: Option<f64>,
     /// Texto buscado en la pestaña de subtítulos.
     pub busqueda_subtitulos: String,
+    /// Ctrl+F pide el foco del buscador de la lista al pintarlo (un solo uso).
+    pub buscar_foco: bool,
     /// Sesión de edición en vivo del inspector (para un solo paso de deshacer).
     pub editando_texto: Option<String>,
     /// Hablantes silenciados / en solo, estado de UI.
@@ -812,6 +814,7 @@ impl EditorApp {
             bib_borrador: String::new(),
             scrub_ui_time: None,
             busqueda_subtitulos: String::new(),
+            buscar_foco: false,
             editando_texto: None,
             mute_hablantes: std::collections::HashSet::new(),
             solo_hablantes: std::collections::HashSet::new(),
@@ -1569,7 +1572,8 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             }
         }
         C::Buscar => {
-            state.mensaje = Some("Buscar: usa el panel de subtítulos para localizar texto".into());
+            state.panel = Panel::Subtitulos;
+            state.buscar_foco = true;
             Tarea::Ninguna
         }
         C::Ayuda => {

@@ -121,12 +121,16 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = tema::ESP_8;
-            kit::campo_linea(
+            let respuesta_busqueda = kit::campo_linea(
                 ui,
                 &mut state.busqueda_subtitulos,
                 textos.buscar_subtitulos,
                 ui.available_width() - tema::ESP_72,
             );
+            if state.buscar_foco {
+                respuesta_busqueda.request_focus();
+                state.buscar_foco = false;
+            }
             if kit::icon_button(ui, Icono::Mas, false, textos.anadir_linea, None).clicked() {
                 mensajes.push(MensajeEditor::Comando(Comando::AgregarFragmento));
             }
