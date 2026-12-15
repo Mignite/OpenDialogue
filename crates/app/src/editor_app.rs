@@ -1873,14 +1873,21 @@ fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
         .or_else(|| state.editor.seleccion.first().cloned())
         .and_then(|id| captions.iter().position(|caption| caption.id == id));
     let indice = match actual {
+        // Sin envolver: en el último diálogo, Alt+→ se queda en el último.
         Some(actual) => {
-            (actual as isize + paso as isize).rem_euclid(captions.len() as isize) as usize
+            (actual as isize + paso as isize).clamp(0, captions.len() as isize - 1) as usize
         }
         None => {
             if paso < 0 {
-                captions.len() - 1
+                captions
+                    .iter()
+                    .rposition(|caption| caption.inicio < state.position)
+                    .unwrap_or(0)
             } else {
-                0
+                captions
+                    .iter()
+                    .position(|caption| caption.fin > state.position)
+                    .unwrap_or(captions.len() - 1)
             }
         }
     };
@@ -4522,6 +4529,41 @@ mod tests {
             "el campo muestra el texto del diálogo nuevo, no el anterior"
         );
         assert_eq!(editor.texto.original, "mundo");
+    }
+
+    #[test]
+    fn alt_a_la_derecha_en_el_ultimo_dialogo_se_queda_en_el_ultimo() {
+        let mut editor = editor_dos_captions();
+        let _ = update(&mut editor, MensajeEditor::Seleccionar("c2".into()));
+        editor.set_position(2.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+
+        assert_eq!(
+            editor.seleccion(),
+            &["c2".to_owned()],
+            "no envuelve al primero"
+        );
+        assert!((editor.position - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn alt_a_la_izquierda_sin_seleccion_parte_del_playhead() {
+        let mut editor = editor_dos_captions();
+        editor.editor.seleccion.clear();
+        editor.texto.manual = false;
+        editor.set_position(2.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionAnterior),
+        );
+
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+        assert!((editor.position - 1.0).abs() < 1e-9);
     }
 
     #[test]

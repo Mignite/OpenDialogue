@@ -15,16 +15,18 @@ use crate::ui::kit::{self, Icono};
 use crate::ui::tema::{self, Estilo};
 
 /// El slider va en 0–100; `Vista.escala` está en segundos/píxel, así que el
-/// mapeo es logarítmico entre los límites de la vista.
-pub fn zoom_desde_slider(valor: f32) -> f64 {
+/// mapeo es logarítmico entre los límites de la vista. El máximo lo pasa
+/// quien llama (`ESCALA_MAXIMA` o la escala actual si el encaje la dejó por
+/// encima): con el tope manual fijo, el slider se clavaba en 100 en vídeos
+/// largos y el primer toque saltaba al rango manual.
+pub fn zoom_desde_slider(valor: f32, maxima: f64) -> f64 {
     let t = f64::from(valor.clamp(0.0, 100.0)) / 100.0;
-    Vista::ESCALA_MINIMA * (Vista::ESCALA_MAXIMA / Vista::ESCALA_MINIMA).powf(t)
+    Vista::ESCALA_MINIMA * (maxima / Vista::ESCALA_MINIMA).powf(t)
 }
 
-pub fn slider_desde_zoom(escala: f64) -> f32 {
-    let escala = escala.clamp(Vista::ESCALA_MINIMA, Vista::ESCALA_MAXIMA);
-    (100.0 * (escala / Vista::ESCALA_MINIMA).ln()
-        / (Vista::ESCALA_MAXIMA / Vista::ESCALA_MINIMA).ln()) as f32
+pub fn slider_desde_zoom(escala: f64, maxima: f64) -> f32 {
+    let escala = escala.clamp(Vista::ESCALA_MINIMA, maxima);
+    (100.0 * (escala / Vista::ESCALA_MINIMA).ln() / (maxima / Vista::ESCALA_MINIMA).ln()) as f32
 }
 
 /// Divisor vertical de un píxel entre grupos de la cabecera.
@@ -212,14 +214,15 @@ pub fn toolbar(
 
             // Zoom pegado al borde derecho.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut zoom = slider_desde_zoom(state.vista.escala);
+                let maxima = Vista::ESCALA_MAXIMA.max(state.vista.escala);
+                let mut zoom = slider_desde_zoom(state.vista.escala, maxima);
                 let slider = ui.add_sized(
                     Vec2::new(tema::ANCHO_SLIDER_ZOOM, tema::ALTO_CHIP),
                     egui::Slider::new(&mut zoom, 0.0..=100.0)
                         .show_value(false)
                         .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.5 }),
                 );
-                let nueva = zoom_desde_slider(zoom);
+                let nueva = zoom_desde_slider(zoom, maxima);
                 if (nueva - state.vista.escala).abs() > 1e-9 {
                     mensajes.push(MensajeEditor::Zoom(state.vista.escala / nueva));
                 }

@@ -54,9 +54,11 @@ pub fn ancho_reservado_derecha() -> f32 {
     tema::ANCHO_DROPDOWN_VELOCIDAD * 2.0 + tema::ANCHO_BOTON_28 + tema::ESP_4 * 2.0 + tema::ESP_8
 }
 
-/// Una sesión de tipeo se cierra sola tras ~1 s sin teclear.
+/// Una sesión de tipeo se cierra sola tras ~3 s sin teclear: margen para
+/// pensar a mitad de frase sin que el foco salte a los atajos, y aun así el
+/// teclado vuelve a la timeline para asignar speakers al terminar la línea.
 pub fn sesion_vencida(ultimo: Option<std::time::Instant>, ahora: std::time::Instant) -> bool {
-    ultimo.is_some_and(|instante| ahora.duration_since(instante) > Duration::from_millis(1000))
+    ultimo.is_some_and(|instante| ahora.duration_since(instante) > Duration::from_millis(3000))
 }
 
 /// Sincroniza el borrador con la línea activa (selección o playhead). Cuando

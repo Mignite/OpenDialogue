@@ -269,12 +269,13 @@ pub fn fila_de_carril(y: f32, hablantes: usize) -> i32 {
 }
 
 /// Clip bajo `x` en el carril dado. El de arriba (el más reciente en el vector)
-/// gana si dos se solapan: es el que se ve.
+/// gana si dos se solapan: es el que se ve. Acepta la franja de agarre de los
+/// bordes a cada lado: el cursor ya promete redimensionar ahí fuera.
 pub fn clip_en(captions: &[Caption], vista: Vista, x: f32) -> Option<&Caption> {
     captions.iter().rev().find(|caption| {
         let inicio = vista.x_de(caption.inicio);
         let fin = vista.x_de(caption.fin);
-        x >= inicio && x <= fin.max(inicio + 2.0)
+        x >= inicio - arrastre::AGARRE_BORDE && x <= fin.max(inicio + 2.0) + arrastre::AGARRE_BORDE
     })
 }
 
@@ -409,6 +410,26 @@ mod tests {
         let encontrado = clip_en(del_hablante, vista, 100.0);
         assert_eq!(encontrado.map(|caption| caption.id.as_str()), Some("cap-1"));
         assert!(clip_en(del_hablante, vista, 10.0).is_none());
+    }
+
+    #[test]
+    fn el_agarre_del_borde_acepta_unos_pixeles_fuera_del_clip() {
+        let proyecto = proyecto();
+        let vista = Vista::nueva(0.02);
+        let agrupacion = agrupar_captions_por_carril(&proyecto.captions, &proyecto.hablantes);
+        let del_hablante = &agrupacion.por_hablante["sp-1"];
+        // cap-1: x 50..150. El cursor promete redimensionar hasta 8 px fuera
+        // del borde; el agarre acepta 6 a cada lado y más allá es hueco.
+        assert_eq!(
+            clip_en(del_hablante, vista, 46.0).map(|c| c.id.as_str()),
+            Some("cap-1")
+        );
+        assert_eq!(
+            clip_en(del_hablante, vista, 154.0).map(|c| c.id.as_str()),
+            Some("cap-1")
+        );
+        assert!(clip_en(del_hablante, vista, 42.0).is_none());
+        assert!(clip_en(del_hablante, vista, 158.0).is_none());
     }
 
     #[test]

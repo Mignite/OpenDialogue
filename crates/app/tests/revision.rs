@@ -23,23 +23,42 @@ fn editor() -> EditorApp {
 
 #[test]
 fn el_slider_de_zoom_usa_la_escala_real_de_la_vista() {
-    assert!((rod_app::ui::timeline::zoom_desde_slider(0.0) - Vista::ESCALA_MINIMA).abs() < 1e-9);
-    assert!((rod_app::ui::timeline::zoom_desde_slider(100.0) - Vista::ESCALA_MAXIMA).abs() < 1e-9);
-    let escala = rod_app::ui::timeline::zoom_desde_slider(50.0);
+    assert!(
+        (rod_app::ui::timeline::zoom_desde_slider(0.0, Vista::ESCALA_MAXIMA)
+            - Vista::ESCALA_MINIMA)
+            .abs()
+            < 1e-9
+    );
+    assert!(
+        (rod_app::ui::timeline::zoom_desde_slider(100.0, Vista::ESCALA_MAXIMA)
+            - Vista::ESCALA_MAXIMA)
+            .abs()
+            < 1e-9
+    );
+    let escala = rod_app::ui::timeline::zoom_desde_slider(50.0, Vista::ESCALA_MAXIMA);
     assert!(escala > Vista::ESCALA_MINIMA && escala < Vista::ESCALA_MAXIMA);
-    assert!((rod_app::ui::timeline::slider_desde_zoom(escala) - 50.0).abs() < 0.01);
+    assert!(
+        (rod_app::ui::timeline::slider_desde_zoom(escala, Vista::ESCALA_MAXIMA) - 50.0).abs()
+            < 0.01
+    );
+    // Con la escala de encaje por encima del tope manual, el slider no se
+    // clava en 100: el máximo sigue a la escala actual y bajarlo es suave.
+    let encajada = 2.0;
+    assert!((rod_app::ui::timeline::slider_desde_zoom(encajada, encajada) - 100.0).abs() < 0.01);
+    assert!(rod_app::ui::timeline::slider_desde_zoom(Vista::ESCALA_MAXIMA, encajada) < 100.0);
+    assert!((rod_app::ui::timeline::zoom_desde_slider(100.0, encajada) - encajada).abs() < 1e-9);
 }
 
 #[test]
-fn la_sesion_se_cierra_solo_tras_un_segundo_sin_teclear() {
+fn la_sesion_se_cierra_solo_tras_tres_segundos_sin_teclear() {
     let ahora = Instant::now();
     assert!(!rod_app::ui::texto::sesion_vencida(
         Some(ahora),
-        ahora + Duration::from_millis(900)
+        ahora + Duration::from_millis(2900)
     ));
     assert!(rod_app::ui::texto::sesion_vencida(
         Some(ahora),
-        ahora + Duration::from_millis(1100)
+        ahora + Duration::from_millis(3100)
     ));
 }
 
