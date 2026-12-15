@@ -51,7 +51,8 @@ pub fn duracion(inicio: f64, fin: f64) -> String {
 /// resta **antes** de fijar el ancho del `TextEdit` para que los controles no
 /// se pinten encima del texto (C1).
 pub fn ancho_reservado_derecha() -> f32 {
-    tema::ANCHO_DROPDOWN_VELOCIDAD * 2.0 + tema::ANCHO_BOTON_28 + tema::ESP_4 * 2.0 + tema::ESP_8
+    // Huecos de 8: CPS→altavoz, altavoz→velocidad y el aire derecho.
+    tema::ANCHO_BOTON_28 + (tema::ANCHO_DROPDOWN_VELOCIDAD - tema::ESP_8) + tema::ESP_8 * 3.0
 }
 
 /// Una sesión de tipeo se cierra sola tras ~3 s sin teclear: margen para
@@ -221,13 +222,28 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         let reserva = ancho_reservado_derecha();
         let libre = (ui.available_width() - reserva).max(0.0);
         let mostrar_cps = libre >= tema::ANCHO_MINIMO_TEXTO;
-        // Ancho de "00.0 CPS" con la fuente pequeña: dos keycaps y un espacio.
+        let valor_cps = cps(state);
+        let texto_cps = format!("{valor_cps:.1} CPS");
+        // El ancho se mide con la fuente real: estimarlo de más dejaba un
+        // hueco muerto entre el CPS y el altavoz.
         let ancho_cps = if mostrar_cps {
-            tema::ANCHO_BOTON_28 * 2.0 + tema::ESP_8
+            ui.fonts_mut(|fuentes| {
+                fuentes
+                    .layout_no_wrap(
+                        texto_cps.clone(),
+                        tema::fuente(Estilo::Pequeno),
+                        tema::TEXTO,
+                    )
+                    .size()
+                    .x
+            })
         } else {
             0.0
         };
-        let ancho = (libre - ancho_cps - tema::ESP_8).max(tema::ESP_72);
+        // El ancho del CPS se mide con la fuente real, y se le suman los
+        // huecos del layout: 4 tras el campo + 4 de aire antes del CPS +
+        // 4 de separación tras la etiqueta + 8 hasta el altavoz.
+        let ancho = (libre - ancho_cps - tema::ESP_4 * 3.0 - tema::ESP_8).max(tema::ESP_72);
         // Con una sola línea usamos el TextEdit simple (más barato); si el
         // usuario pide salto, cambiamos a multicampo en este mismo frame para
         // que egui inserte el '\n' en la posición correcta del cursor.
@@ -334,18 +350,21 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         state.texto.nueva_linea = objetivo.is_none();
 
         if mostrar_cps {
-            let valor = cps(state);
-            let color = if valor > tema::CPS_MAXIMO {
+            let color = if valor_cps > tema::CPS_MAXIMO {
                 tema::AMBAR
             } else {
                 tema::TEXTO_2
             };
+            // Huecos explícitos (4 tras el campo, 8 hasta el altavoz): con el
+            // spacing automático el CPS quedaba a distancias distintas.
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(tema::ESP_4);
             ui.label(
-                RichText::new(format!("{:.1} CPS", valor))
+                RichText::new(&texto_cps)
                     .font(tema::fuente(Estilo::Pequeno))
                     .color(color),
             );
+            ui.add_space(tema::ESP_8);
         }
     });
     mensajes
@@ -379,12 +398,12 @@ mod tests {
 
     #[test]
     fn la_reserva_deja_hueco_para_audio_volumen_y_velocidad() {
+        // Huecos de 8 px: CPS→altavoz, altavoz→velocidad y el aire derecho.
         assert_eq!(
             ancho_reservado_derecha(),
-            tema::ANCHO_DROPDOWN_VELOCIDAD * 2.0
-                + tema::ANCHO_BOTON_28
-                + tema::ESP_4 * 2.0
-                + tema::ESP_8
+            tema::ANCHO_BOTON_28
+                + (tema::ANCHO_DROPDOWN_VELOCIDAD - tema::ESP_8)
+                + tema::ESP_8 * 3.0
         );
     }
 }
