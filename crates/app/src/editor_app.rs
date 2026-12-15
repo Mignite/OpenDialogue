@@ -455,9 +455,12 @@ pub struct EditorApp {
     pub picos: Option<rod_player::waveform::Picos>,
     pub rx_picos: Option<
         std::sync::mpsc::Receiver<
-            Result<rod_player::waveform::Picos, rod_player::waveform::ErrorWaveform>,
+            Result<rod_player::waveform::ProgresoWaveform, rod_player::waveform::ErrorWaveform>,
         >,
     >,
+    /// Si este editor puede usar la caché de la onda en disco (la app sí; el
+    /// arnés de tests, no, para no escribir en la configuración real).
+    pub(crate) cache_waveform: bool,
     /// Resultado del registro en recientes tras guardar (hilo aparte: la
     /// miniatura PNG no debe dar el lagazo en el guardado).
     pub rx_registro: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
@@ -845,6 +848,7 @@ impl EditorApp {
                 persistir_semilla.then(thumbnail::carpeta_cache),
             )),
             rx_registro: None,
+            cache_waveform: persistir_semilla,
         };
         if estado.biblioteca_bloqueada {
             estado.mensaje = Some(txt(&estado).msg_biblioteca_bloqueada.to_owned());
@@ -924,7 +928,7 @@ fn reemplazar_player(
     state.picos = None;
     state.rx_picos = Some(rod_player::waveform::analizar_en_hilo(
         std::path::PathBuf::from(ruta_video),
-        Some(thumbnail::carpeta_cache()),
+        state.cache_waveform.then(thumbnail::carpeta_cache),
     ));
     // Otro video, otra escala: se encaja entero en la ventana.
     state.vista = state.vista.encajar(state.duration, state.ancho_timeline);
@@ -1646,6 +1650,10 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             if state.confirmacion_pendiente.is_none() && !state.biblioteca_abierta {
                 soltar_seleccion(state);
             }
+            Tarea::Ninguna
+        }
+        C::RegenerarWaveform => {
+            regenerar_waveform(state);
             Tarea::Ninguna
         }
         C::Ayuda => {
@@ -2401,16 +2409,48 @@ fn exportar_ass_en(state: &mut EditorApp, ruta: PathBuf) {
     });
 }
 
+/// Publica lo que el hilo de la waveform tenga listo: cada instantánea
+/// parcial reemplaza los picos (la onda crece de izquierda a derecha) y la
+/// completa cierra el análisis. En error se conserva la última parcial.
+fn procesar_picos(state: &mut EditorApp) {
+    use rod_player::waveform::ProgresoWaveform;
+    let Some(receptor) = state.rx_picos.take() else {
+        return;
+    };
+    match receptor.try_recv() {
+        Ok(Ok(ProgresoWaveform::Parcial(picos))) => {
+            state.picos = Some(picos);
+            state.rx_picos = Some(receptor);
+        }
+        Ok(Ok(ProgresoWaveform::Completa(picos))) => {
+            state.picos = Some(picos);
+        }
+        Ok(Err(_)) => {}
+        Err(std::sync::mpsc::TryRecvError::Empty) => {
+            state.rx_picos = Some(receptor);
+        }
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+    }
+}
+
+/// Borra la caché de la onda del video actual y la reanaliza desde cero
+/// (menú Archivo): la red de seguridad si la entrada corrupta deja una onda
+/// que no cuadra con el audio.
+fn regenerar_waveform(state: &mut EditorApp) {
+    let ruta = std::path::PathBuf::from(&state.video_path);
+    let dir_cache = state.cache_waveform.then(thumbnail::carpeta_cache);
+    if let Some(dir) = &dir_cache {
+        rod_player::waveform::invalidar_cache(dir, &ruta);
+    }
+    state.picos = None;
+    state.rx_picos = Some(rod_player::waveform::analizar_en_hilo(ruta, dir_cache));
+}
+
 pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
     match message {
         MensajeEditor::Comando(comando) => return ejecutar_comando(state, comando),
         MensajeEditor::Tick => {
-            if let Some(receptor) = &state.rx_picos
-                && let Ok(resultado) = receptor.try_recv()
-            {
-                state.picos = resultado.ok();
-                state.rx_picos = None;
-            }
+            procesar_picos(state);
             if let Some(receptor) = state.rx_registro.take() {
                 match receptor.try_recv() {
                     Ok(Ok(())) => {}
@@ -5125,6 +5165,53 @@ mod tests {
             !std::sync::Arc::ptr_eq(&capas_tras_primero, &editor.layers),
             "el preview debe reconstruirse también en el segundo frame del arrastre"
         );
+    }
+
+    #[test]
+    fn la_waveform_parcial_se_publica_y_la_completa_cierra() {
+        use rod_player::waveform::{Picos, ProgresoWaveform};
+        let mut editor = editor_con_caption();
+        let (tx, rx) = std::sync::mpsc::channel();
+        editor.rx_picos = Some(rx);
+        let parcial = Picos {
+            por_segundo: 100,
+            max: vec![0.5],
+            rms: vec![0.25],
+        };
+        tx.send(Ok(ProgresoWaveform::Parcial(parcial.clone())))
+            .expect("envía la parcial");
+        super::procesar_picos(&mut editor);
+        assert_eq!(editor.picos, Some(parcial));
+        assert!(editor.rx_picos.is_some(), "sigue esperando la completa");
+
+        let completa = Picos {
+            por_segundo: 100,
+            max: vec![0.5, 0.9],
+            rms: vec![0.25, 0.4],
+        };
+        tx.send(Ok(ProgresoWaveform::Completa(completa.clone())))
+            .expect("envía la completa");
+        super::procesar_picos(&mut editor);
+        assert_eq!(editor.picos, Some(completa));
+        assert!(editor.rx_picos.is_none());
+    }
+
+    #[test]
+    fn regenerar_la_waveform_reinicia_el_analisis() {
+        let mut editor = editor_con_caption();
+        editor.picos = Some(rod_player::waveform::Picos {
+            por_segundo: 100,
+            max: vec![0.5],
+            rms: vec![0.25],
+        });
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::RegenerarWaveform),
+        );
+
+        assert!(editor.picos.is_none(), "la onda vieja se descarta");
+        assert!(editor.rx_picos.is_some(), "arranca un análisis nuevo");
     }
 
     #[test]

@@ -24,6 +24,8 @@ pub enum Comando {
     AbrirBiblioteca,
     ImportarBiblioteca,
     ExportarBiblioteca,
+    /// Borra la caché de la onda del video actual y la reanaliza.
+    RegenerarWaveform,
     Estilos,
     ReproducirPausa,
     CaptionAnterior,
@@ -151,7 +153,8 @@ pub fn seccion(comando: Comando) -> Seccion {
         | Comando::GuardarComo
         | Comando::AbrirBiblioteca
         | Comando::ImportarBiblioteca
-        | Comando::ExportarBiblioteca => Seccion::Archivo,
+        | Comando::ExportarBiblioteca
+        | Comando::RegenerarWaveform => Seccion::Archivo,
         Comando::ExportarSrt | Comando::ExportarJson | Comando::ExportarAss => Seccion::Exportar,
         Comando::Estilos => Seccion::Estilos,
         Comando::PanelSubtitulos | Comando::PanelHablantes | Comando::PanelEstilos => Seccion::Ver,

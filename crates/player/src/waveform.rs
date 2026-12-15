@@ -70,9 +70,47 @@ fn acumular(
     }
 }
 
+/// Avance publicado mientras se analiza: instantáneas parciales (la onda
+/// se dibuja por el principio mientras el resto sigue decodificando; que
+/// llegue más lejos a la derecha es el progreso, sin barra aparte) y el
+/// resultado final.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProgresoWaveform {
+    Parcial(Picos),
+    Completa(Picos),
+}
+
+fn instantanea(max: &[f32], sumas: &[f64], cuentas: &[u64]) -> Picos {
+    let rms = sumas
+        .iter()
+        .zip(cuentas.iter())
+        .map(|(suma, cuenta)| {
+            if *cuenta == 0 {
+                0.0
+            } else {
+                (*suma / *cuenta as f64).sqrt() as f32
+            }
+        })
+        .collect();
+    Picos {
+        por_segundo: POR_SEGUNDO,
+        max: max.to_vec(),
+        rms,
+    }
+}
+
 /// Decodifica la primera pista de audio y acumula máximo y RMS por décima de
 /// segundo. Un archivo sin audio, roto o con códec no soportado da error.
 pub fn analizar(ruta: &Path) -> Result<Picos, ErrorWaveform> {
+    analizar_con_progreso(ruta, &mut |_| {})
+}
+
+/// Como [`analizar`], pero avisando cada ~2 s de audio con una instantánea
+/// parcial (para pintar la onda por el principio mientras decodifica).
+pub fn analizar_con_progreso(
+    ruta: &Path,
+    progreso: &mut dyn FnMut(ProgresoWaveform),
+) -> Result<Picos, ErrorWaveform> {
     let archivo = File::open(ruta).map_err(|e| ErrorWaveform(e.to_string()))?;
     let fuente = MediaSourceStream::new(Box::new(archivo), Default::default());
     let mut hint = Hint::new();
@@ -109,6 +147,7 @@ pub fn analizar(ruta: &Path) -> Result<Picos, ErrorWaveform> {
     let mut sumas: Vec<f64> = Vec::new();
     let mut cuentas: Vec<u64> = Vec::new();
     let mut indice: u64 = 0;
+    let mut proximo_envio: u64 = por_ventana * 200;
 
     while let Ok(paquete) = formato.next_packet() {
         if paquete.track_id() != id {
@@ -182,27 +221,20 @@ pub fn analizar(ruta: &Path) -> Result<Picos, ErrorWaveform> {
             }
             _ => continue,
         }
+        if indice >= proximo_envio {
+            while indice >= proximo_envio {
+                proximo_envio += por_ventana * 200;
+            }
+            progreso(ProgresoWaveform::Parcial(instantanea(
+                &max, &sumas, &cuentas,
+            )));
+        }
     }
 
     if max.is_empty() {
         return Err(ErrorWaveform("sin muestras de audio".into()));
     }
-    let rms = sumas
-        .iter()
-        .zip(cuentas.iter())
-        .map(|(suma, cuenta)| {
-            if *cuenta == 0 {
-                0.0
-            } else {
-                (*suma / *cuenta as f64).sqrt() as f32
-            }
-        })
-        .collect();
-    Ok(Picos {
-        por_segundo: POR_SEGUNDO,
-        max,
-        rms,
-    })
+    Ok(instantanea(&max, &sumas, &cuentas))
 }
 
 /// Archivo de caché de un video: subcarpeta `waveform` de `dir_cache`, con
@@ -283,30 +315,41 @@ fn escribir_cache(archivo: &Path, picos: &Picos) {
     }
 }
 
+/// Borra la entrada de caché de un video (botón de regenerar): la próxima
+/// apertura vuelve a decodificar. `true` si había algo que borrar.
+pub fn invalidar_cache(dir_cache: &Path, ruta: &Path) -> bool {
+    ruta_cache(dir_cache, ruta).is_some_and(|archivo| std::fs::remove_file(archivo).is_ok())
+}
+
 /// Lanza el análisis en un hilo y devuelve el canal de resultados. Con
 /// `dir_cache` presente, los picos se reutilizan entre aperturas (clave por
 /// ruta+tamaño+fecha del video) y el análisis completo se guarda al terminar;
-/// sin él —o si la lectura falla— se decodifica como siempre.
+/// sin él —o si la lectura falla— se decodifica como siempre. Durante la
+/// decodificación se publican instantáneas parciales cada ~2 s de audio.
 pub fn analizar_en_hilo(
     ruta: PathBuf,
     dir_cache: Option<PathBuf>,
-) -> Receiver<Result<Picos, ErrorWaveform>> {
+) -> Receiver<Result<ProgresoWaveform, ErrorWaveform>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         if let Some(dir) = &dir_cache
             && let Some(archivo) = ruta_cache(dir, &ruta)
             && let Some(picos) = leer_cache(&archivo)
         {
-            let _ = tx.send(Ok(picos));
+            let _ = tx.send(Ok(ProgresoWaveform::Completa(picos)));
             return;
         }
-        let resultado = analizar(&ruta);
+        let tx_parcial = tx.clone();
+        let resultado = analizar_con_progreso(&ruta, &mut |progreso| {
+            let _ = tx_parcial.send(Ok(progreso));
+        });
+        drop(tx_parcial);
         if let (Ok(picos), Some(dir)) = (&resultado, &dir_cache)
             && let Some(archivo) = ruta_cache(dir, &ruta)
         {
             escribir_cache(&archivo, picos);
         }
-        let _ = tx.send(resultado);
+        let _ = tx.send(resultado.map(ProgresoWaveform::Completa));
     });
     rx
 }
@@ -340,7 +383,12 @@ mod tests {
         };
         let archivo = super::ruta_cache(&dir, &video).expect("clave de caché");
         super::escribir_cache(&archivo, &picos);
-        assert_eq!(super::leer_cache(&archivo), Some(picos));
+        assert_eq!(super::leer_cache(&archivo), Some(picos.clone()));
+        assert!(
+            super::invalidar_cache(&dir, &video),
+            "había una entrada que borrar"
+        );
+        assert_eq!(super::leer_cache(&archivo), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
