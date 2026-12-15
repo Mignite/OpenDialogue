@@ -217,11 +217,9 @@ pub fn mostrar(
                     ));
                 });
                 boton_ventana(ui, Icono::Cerrar, textos.cerrar_ventana, || {
-                    if estado.sucio {
-                        elegido = Some(crate::comandos::Comando::CerrarApp);
-                    } else {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
+                    // Siempre por el comando: con cambios pide confirmación
+                    // en el editor; limpio, sale sin preguntar.
+                    elegido = Some(crate::comandos::Comando::CerrarApp);
                 });
             });
         });

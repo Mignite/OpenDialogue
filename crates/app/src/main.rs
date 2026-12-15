@@ -39,9 +39,32 @@ struct RustyDialogue {
     acerca_de: ui::chrome::EstadoAcercaDe,
     /// Hay medidas de layout cambiadas sin escribir en preferencias.
     prefs_pendientes: bool,
-    /// El editor confirmó el cierre (o no había cambios): se cierra en el
-    /// siguiente `update`, donde hay contexto para el comando de ventana.
+    /// El editor confirmó el cierre (o no había cambios). Una vez puesto no
+    /// se quita: el `Close` programático vuelve a entrar como petición en el
+    /// siguiente frame y hay que dejarlo pasar, no interceptarlo otra vez
+    /// (si no, la app no cierra nunca).
     cerrar_pendiente: bool,
+}
+
+/// Qué hacer con una petición de cierre en un frame. El `Close` programático
+/// vuelve a entrar como `close_requested` al frame siguiente: una vez
+/// confirmado, hay que dejarlo pasar siempre (`Cerrar`), no interceptarlo
+/// otra vez o la ventana no cierra nunca.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecisionCierre {
+    Seguir,
+    Cerrar,
+    Interceptar,
+}
+
+fn decision_cierre(solicitado: bool, confirmado: bool) -> DecisionCierre {
+    if confirmado {
+        DecisionCierre::Cerrar
+    } else if solicitado {
+        DecisionCierre::Interceptar
+    } else {
+        DecisionCierre::Seguir
+    }
 }
 
 fn nuevo() -> Pantalla {
@@ -318,10 +341,31 @@ impl RustyDialogue {
 
 impl eframe::App for RustyDialogue {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        if self.cerrar_pendiente {
-            self.cerrar_pendiente = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
+        match decision_cierre(
+            ctx.input(|entrada| entrada.viewport().close_requested()),
+            self.cerrar_pendiente,
+        ) {
+            // Confirmado (o sin cambios): se envía el cierre y no se vuelve
+            // a interceptar la petición que el propio `Close` genera.
+            DecisionCierre::Cerrar => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            DecisionCierre::Interceptar => {
+                let tarea = match &mut self.pantalla {
+                    Pantalla::Editor(editor) => {
+                        Some(editor_app::update(editor, MensajeEditor::PedirCerrarApp))
+                    }
+                    Pantalla::Inicio(_) => None,
+                };
+                if let Some(tarea) = tarea {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    self.ejecutar_tarea(tarea);
+                } else {
+                    return;
+                }
+            }
+            DecisionCierre::Seguir => {}
         }
         // Al minimizar, wgpu recibe una superficie de 0x0 y el renderizador
         // puede fallar. No pintamos ni pedimos frames mientras no haya área.
@@ -345,21 +389,6 @@ impl eframe::App for RustyDialogue {
 
         if let Pantalla::Editor(editor) = &mut self.pantalla {
             editor.idioma = self.preferencias.idioma;
-        }
-
-        // Cierre del SO (Alt+F4, barra de tareas): con cambios sin guardar se
-        // cancela y se pide la confirmación en el editor, igual que la X.
-        if ctx.input(|entrada| entrada.viewport().close_requested()) {
-            let tarea = match &mut self.pantalla {
-                Pantalla::Editor(editor) => {
-                    Some(editor_app::update(editor, MensajeEditor::PedirCerrarApp))
-                }
-                Pantalla::Inicio(_) => None,
-            };
-            if let Some(tarea) = tarea {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.ejecutar_tarea(tarea);
-            }
         }
 
         // Respuestas de los diálogos que se abrieron en otro hilo.
@@ -604,6 +633,15 @@ mod tests {
             &base.join("recovery.json"),
             super::Preferencias::default(),
         )
+    }
+
+    #[test]
+    fn un_cierre_confirmado_no_se_vuelve_a_interceptar() {
+        use super::{DecisionCierre, decision_cierre};
+        assert_eq!(decision_cierre(true, true), DecisionCierre::Cerrar);
+        assert_eq!(decision_cierre(false, true), DecisionCierre::Cerrar);
+        assert_eq!(decision_cierre(true, false), DecisionCierre::Interceptar);
+        assert_eq!(decision_cierre(false, false), DecisionCierre::Seguir);
     }
 
     #[test]

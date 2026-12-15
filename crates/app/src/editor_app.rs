@@ -1926,11 +1926,11 @@ fn dividir_en_playhead(state: &mut EditorApp) -> Tarea {
     Tarea::Ninguna
 }
 
-/// Alt+←/→: ir al diálogo anterior/siguiente, sea la selección manual
-/// (clic) o suave (la que elige el playhead). La navegación fija la
-/// selección a mano y mueve el playhead al inicio del diálogo: sin el seek
-/// y sin fijarla, el autoselector del playhead revertía el salto en el
-/// siguiente frame cuando la selección era suave.
+/// Alt+←/→: ir al diálogo anterior/siguiente conservando el modo: si la
+/// selección era suave (la del playhead) sigue suave —el playhead entra en
+/// el diálogo y el autoselector lo elige— y si era manual sigue manual, con
+/// el playhead al inicio exacto. Sin el seek, el autoselector revertía el
+/// salto en el siguiente frame cuando la selección era suave.
 fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
     let captions = &state.editor.proyecto().captions;
     if captions.is_empty() {
@@ -1958,17 +1958,26 @@ fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
             }
         }
     };
-    let (id, inicio) = {
+    let (id, inicio, fin) = {
         let caption = &captions[indice];
-        (caption.id.clone(), caption.inicio)
+        (caption.id.clone(), caption.inicio, caption.fin)
     };
+    let manual_previo = state.texto.manual;
     state.editor.seleccionar_uno(&id);
     // Sin fijar `texto.objetivo` a mano: si quedara igual al nuevo objetivo,
     // la sincronización de la barra saldría temprano y el campo seguiría
     // mostrando el borrador del diálogo anterior.
-    state.texto.manual = true;
+    state.texto.manual = manual_previo;
     sincronizar_borrador(state);
-    buscar(state, inicio);
+    let destino = if manual_previo {
+        inicio
+    } else {
+        // Suave: un cuadro dentro del diálogo. En el inicio exacto, si el
+        // anterior termina ahí mismo, el autoselector elegiría el anterior.
+        let cuadro = 1.0 / state.fps.max(1.0);
+        inicio + ((fin - inicio) / 2.0).min(cuadro).max(0.0)
+    };
+    buscar(state, destino);
     Tarea::Ninguna
 }
 
@@ -4693,12 +4702,13 @@ mod tests {
 
         assert_eq!(editor.seleccion(), &["c2".to_owned()]);
         assert!(
-            (editor.position - 2.0).abs() < 1e-9,
-            "el playhead va al inicio del diálogo siguiente: {}",
+            editor.position > 2.0 && editor.position < 3.0,
+            "en suave el playhead entra en el diálogo siguiente: {}",
             editor.position
         );
-        // El Tick autoselecciona bajo el playhead solo sin selección manual:
-        // ya no debe robar la navegación.
+        assert!(!editor.texto.manual, "el modo suave se conserva");
+        // El Tick autoselecciona bajo el playhead: elige este mismo diálogo
+        // porque el playhead quedó dentro de él.
         super::autoseleccionar_bajo_playhead(&mut editor);
         assert_eq!(editor.seleccion(), &["c2".to_owned()]);
     }
@@ -4715,6 +4725,7 @@ mod tests {
         );
 
         assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+        assert!(editor.texto.manual, "el modo manual se conserva");
         assert!(
             (editor.position - 1.0).abs() < 1e-9,
             "el playhead va al inicio del diálogo anterior: {}",
