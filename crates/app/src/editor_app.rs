@@ -5097,7 +5097,7 @@ mod tests {
     fn arrastrar_refresca_el_preview_en_cada_frame_con_cambio() {
         let mut editor = editor_dos_captions();
         editor.set_position(1.5);
-        let y = crate::timeline::y_de_carril(0) + crate::timeline::ALTO_CARRIL / 2.0;
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
         let vista = editor.vista;
         let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
 

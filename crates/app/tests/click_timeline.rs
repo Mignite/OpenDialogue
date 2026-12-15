@@ -132,15 +132,36 @@ fn arrastrar(x0: f32, y0: f32, x1: f32, y1: f32) -> ResultadoArrastre {
 }
 
 #[test]
+fn clic_en_el_audio_busca_y_no_selecciona_un_sin_asignar() {
+    let mut proyecto = rod_core::Proyecto::nuevo(VIDEO);
+    proyecto.captions.push(rod_core::Caption {
+        id: "c0".into(),
+        inicio: 0.0,
+        fin: 0.8,
+        texto: "sin asignar".into(),
+        hablante_id: None,
+    });
+    let app = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir()).unwrap();
+    // y=54: centro de la fila de audio (regla 26 + carril 56/2), sobre el
+    // tiempo del caption sin asignar.
+    let (tiempo, seleccion, _, _, _) = clic_con(app, 125.0, 54.0);
+    assert!(tiempo > 0.1, "clicar el audio busca: {tiempo}");
+    assert!(
+        seleccion.is_empty(),
+        "el caption sin asignar ya no vive en el audio: {seleccion:?}"
+    );
+}
+
+#[test]
 fn clic_sin_arrastre_busca_el_tiempo_bajo_el_cursor() {
-    let (tiempo, _, pendiente) = clic_sin_arrastre(400.0, 110.0);
+    let (tiempo, _, pendiente) = clic_sin_arrastre(400.0, 166.0);
     assert!(tiempo > 1.0, "el clic no movió el playhead: {tiempo}");
     assert!(pendiente, "el seek en pausa debe pedir otro frame");
 }
 
 #[test]
 fn clic_sobre_un_clip_lo_selecciona() {
-    let (_, seleccion, _) = clic_sin_arrastre(125.0, 110.0);
+    let (_, seleccion, _) = clic_sin_arrastre(125.0, 166.0);
     assert_eq!(seleccion, vec!["c0".to_owned()]);
 }
 
@@ -148,7 +169,7 @@ fn clic_sobre_un_clip_lo_selecciona() {
 /// redimensiona; el playhead no debe seguir al ratón.
 #[test]
 fn arrastrar_el_borde_redimensiona_sin_mover_el_playhead() {
-    let (tiempo, tiempos, _) = arrastrar(149.0, 110.0, 271.0, 110.0);
+    let (tiempo, tiempos, _) = arrastrar(149.0, 166.0, 271.0, 166.0);
     assert!(
         tiempos[0].1 > 2.0,
         "el borde derecho no se redimensionó: fin {}",
@@ -163,7 +184,7 @@ fn arrastrar_el_borde_redimensiona_sin_mover_el_playhead() {
 /// Arrastrar el cuerpo de c0 mueve el clip, no el playhead.
 #[test]
 fn arrastrar_el_cuerpo_mueve_el_clip_sin_mover_el_playhead() {
-    let (tiempo, tiempos, _) = arrastrar(125.0, 110.0, 225.0, 110.0);
+    let (tiempo, tiempos, _) = arrastrar(125.0, 166.0, 225.0, 166.0);
     assert!(
         tiempos[0].0 > 1.0,
         "el clip no se movió: inicio {}",
@@ -178,7 +199,7 @@ fn arrastrar_el_cuerpo_mueve_el_clip_sin_mover_el_playhead() {
 /// Arrastrar sobre el fondo (hueco del carril) sí mueve el playhead.
 #[test]
 fn arrastrar_sobre_el_fondo_mueve_el_playhead() {
-    let (tiempo, tiempos, _) = arrastrar(400.0, 110.0, 500.0, 110.0);
+    let (tiempo, tiempos, _) = arrastrar(400.0, 166.0, 500.0, 166.0);
     assert!(
         tiempo > 2.0,
         "el scrub sobre el fondo no movió el playhead: {tiempo}"
@@ -199,7 +220,7 @@ fn clic_en_el_fondo_deselecciona() {
         &mut app,
         rod_app::editor_app::MensajeEditor::Seleccionar("c0".into()),
     );
-    let (tiempo, seleccion, _, manual, _) = clic_con(app, 400.0, 110.0);
+    let (tiempo, seleccion, _, manual, _) = clic_con(app, 400.0, 166.0);
     assert!(tiempo > 1.0, "el clic en el fondo debe buscar: {tiempo}");
     assert!(
         seleccion.is_empty(),

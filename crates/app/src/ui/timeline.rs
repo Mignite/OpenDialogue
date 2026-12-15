@@ -29,6 +29,20 @@ pub fn slider_desde_zoom(escala: f64, maxima: f64) -> f32 {
     (100.0 * (escala / Vista::ESCALA_MINIMA).ln() / (maxima / Vista::ESCALA_MINIMA).ln()) as f32
 }
 
+/// Suelo de la escala de la onda: por debajo de −48 dB respecto al pico del
+/// video se pinta el trazo mínimo. En lineal, un golpe fuerte al final deja
+/// el resto del vídeo plano contra el centro; en decibelios se sigue leyendo.
+pub const SUELO_DB: f64 = -48.0;
+
+/// Altura (medio alto) de un pico de la onda en escala logarítmica de
+/// decibelios relativos al pico global del video.
+pub fn altura_pico(valor: f32, pico: f32, altura: f32) -> f32 {
+    let relativo = (f64::from(valor) / f64::from(pico.max(0.001))).clamp(0.0, 1.0);
+    let db = 20.0 * relativo.max(1e-4).log10();
+    let normalizado = ((db - SUELO_DB) / -SUELO_DB).clamp(0.0, 1.0);
+    (normalizado as f32 * altura * 0.5).max(tema::GROSOR_BORDE)
+}
+
 /// Divisor vertical de un píxel entre grupos de la cabecera.
 fn divisor_vertical(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(
@@ -564,7 +578,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         .iter()
         .filter_map(|caption| caption.hablante_id.as_deref())
         .collect();
-    let mut filas = Vec::with_capacity(hablantes.len() + 1);
+    let mut filas = Vec::with_capacity(hablantes.len() + 2);
     let id_audio = "";
     let push_fila = |id: String,
                      nombre: String,
@@ -592,6 +606,26 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         config.pistas_colapsadas.iter().any(|id| id == id_audio),
         &mut filas,
     );
+    // Fila propia para los sin asignar: la de audio es solo la onda, y clicar
+    // ahí busca en vez de agarrar un caption que vive en otro carril.
+    let hay_sin_asignar = proyecto
+        .captions
+        .iter()
+        .any(|caption| caption.hablante_id.is_none());
+    if !(config.ocultar_vacios && !hay_sin_asignar) {
+        let id_sin_asignar = "sin-asignar";
+        push_fila(
+            id_sin_asignar.to_owned(),
+            textos.sin_asignar.to_owned(),
+            tema::TEXTO_3,
+            1,
+            config
+                .pistas_colapsadas
+                .iter()
+                .any(|id| id == id_sin_asignar),
+            &mut filas,
+        );
+    }
     for (indice, hablante) in hablantes.iter().enumerate() {
         if config.ocultar_vacios && !con_captiones.contains(hablante.id.as_str()) {
             continue;
@@ -605,7 +639,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             hablante.id.clone(),
             nombre,
             tema::color(rod_core::color_identidad(hablante, indice)),
-            indice + 1,
+            indice + 2,
             config.pistas_colapsadas.contains(&hablante.id),
             &mut filas,
         );
@@ -801,7 +835,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             let Some(&valor) = picos.max.get(indice) else {
                 continue;
             };
-            let alto = ((valor / pico).clamp(0.0, 1.0) * altura * 0.5).max(tema::GROSOR_BORDE);
+            let alto = altura_pico(valor, pico, altura);
             let x = area.min.x + xpx as f32;
             let centro = y_audio + filas[0].alto / 2.0;
             painter.line_segment(
@@ -835,7 +869,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     for caption in proyecto.captions.iter() {
         let indice = match caption.hablante_id.as_deref() {
             Some(id) => filas.iter().position(|fila| fila.id == id),
-            None => Some(0),
+            None => filas.iter().position(|fila| fila.modelo == 1),
         };
         let Some(indice) = indice else {
             continue;
@@ -1378,9 +1412,27 @@ mod tests {
     }
 
     #[test]
+    fn la_onda_usa_escala_de_decibelios() {
+        // El pico llena media altura; −40 dB respecto a él sigue visible
+        // (en lineal sería el 1 %: un trazo mínimo).
+        assert!((super::altura_pico(1.0, 1.0, 100.0) - 50.0).abs() < 0.01);
+        let bajo = super::altura_pico(0.01, 1.0, 100.0);
+        assert!(
+            bajo > 5.0,
+            "−40 dB no debe aplastarse contra el centro: {bajo}"
+        );
+        assert!(bajo < 50.0);
+        // Silencio: el trazo mínimo, sin logaritmo de cero.
+        assert_eq!(super::altura_pico(0.0, 1.0, 100.0), 1.0);
+        // Monótona creciente con la amplitud.
+        assert!(super::altura_pico(0.5, 1.0, 100.0) > super::altura_pico(0.05, 1.0, 100.0));
+    }
+
+    #[test]
     fn arrastre_termina_en_el_tiempo_soltado_y_es_un_paso() {
         let mut editor = editor();
-        let y = super::ALTO_REGLA + crate::timeline::ALTO_CARRIL / 2.0;
+        let y =
+            super::ALTO_REGLA + crate::timeline::ALTO_CARRIL + crate::timeline::ALTO_CARRIL / 2.0;
         let x_inicio = editor.vista.x_de(1.5);
         let x_fin = editor.vista.x_de(2.5);
 

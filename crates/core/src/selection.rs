@@ -5,21 +5,22 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{Caption, Hablante};
 
-/// Fila del carril de un caption: 0 = sin asignar (`—`), luego 1 por hablante.
+/// Fila del carril de un caption: 1 = sin asignar (`—`), luego 2 por hablante.
+/// La 0 es la fila de audio, que no lleva captions.
 pub fn caption_row_index(hablante_id: Option<&str>, hablantes: &[Hablante]) -> usize {
     let Some(hablante_id) = hablante_id else {
-        return 0;
+        return 1;
     };
     hablantes
         .iter()
         .position(|hablante| hablante.id == hablante_id)
-        .map_or(0, |indice| indice + 1)
+        .map_or(1, |indice| indice + 2)
 }
 
 /// Corrimiento relativo de carriles para el arrastre de bloque: cada clip
-/// conserva su offset respecto al lead y el destino se acota a `[0, max_fila]`
-/// (0 = sin asignar). Solo cede la relación en los bordes, donde el clip que se
-/// saldría se queda.
+/// conserva su offset respecto al lead y el destino se acota a `[1, max_fila]`
+/// (1 = sin asignar; la 0 es el audio y nunca es destino). Solo cede la
+/// relación en los bordes, donde el clip que se saldría se queda.
 pub fn filas_destino_relativas(
     filas_origen: &BTreeMap<String, i32>,
     shift: i32,
@@ -27,7 +28,7 @@ pub fn filas_destino_relativas(
 ) -> BTreeMap<String, i32> {
     filas_origen
         .iter()
-        .map(|(id, fila)| (id.clone(), (fila + shift).clamp(0, max_fila)))
+        .map(|(id, fila)| (id.clone(), (fila + shift).clamp(1, max_fila)))
         .collect()
 }
 
@@ -164,20 +165,20 @@ mod tests {
     }
 
     #[test]
-    fn maps_unassigned_captions_to_row_zero() {
-        assert_eq!(caption_row_index(None, &hablantes()), 0);
+    fn maps_unassigned_captions_to_row_one() {
+        assert_eq!(caption_row_index(None, &hablantes()), 1);
     }
 
     #[test]
-    fn maps_each_speaker_to_its_position_plus_one() {
+    fn maps_each_speaker_to_its_position_plus_two() {
         let hablantes = hablantes();
-        assert_eq!(caption_row_index(Some("s1"), &hablantes), 1);
-        assert_eq!(caption_row_index(Some("s2"), &hablantes), 2);
+        assert_eq!(caption_row_index(Some("s1"), &hablantes), 2);
+        assert_eq!(caption_row_index(Some("s2"), &hablantes), 3);
     }
 
     #[test]
-    fn falls_back_to_row_zero_for_an_unknown_speaker() {
-        assert_eq!(caption_row_index(Some("nope"), &hablantes()), 0);
+    fn falls_back_to_row_one_for_an_unknown_speaker() {
+        assert_eq!(caption_row_index(Some("nope"), &hablantes()), 1);
     }
 
     #[test]
@@ -201,8 +202,8 @@ mod tests {
         let rect = RectMarquee {
             t1: 4.0,
             t2: 13.0,
-            fila1: 1,
-            fila2: 1,
+            fila1: 2,
+            fila2: 2,
         };
         assert_eq!(
             filtrar_por_marquee(&captions, &hablantes(), rect),
@@ -220,8 +221,8 @@ mod tests {
         let rect = RectMarquee {
             t1: 0.0,
             t2: 10.0,
-            fila1: 2,
-            fila2: 2,
+            fila1: 3,
+            fila2: 3,
         };
         assert_eq!(
             filtrar_por_marquee(&captions, &hablantes(), rect),
@@ -235,8 +236,8 @@ mod tests {
         let rect = RectMarquee {
             t1: 5.0,
             t2: 0.0,
-            fila1: 1,
-            fila2: 0,
+            fila1: 2,
+            fila2: 1,
         };
         assert_eq!(
             filtrar_por_marquee(&captions, &hablantes(), rect),
@@ -253,8 +254,8 @@ mod tests {
         let rect = RectMarquee {
             t1: 2.0,
             t2: 9.0,
-            fila1: 1,
-            fila2: 1,
+            fila1: 2,
+            fila2: 2,
         };
         assert!(filtrar_por_marquee(&captions, &hablantes(), rect).is_empty());
     }
@@ -270,10 +271,10 @@ mod tests {
 
     #[test]
     fn is_identity_with_shift_zero() {
-        let origen = filas(&[("a", 0), ("b", 2)]);
+        let origen = filas(&[("a", 1), ("b", 2)]);
         assert_eq!(
             filas_destino_relativas(&origen, 0, 5),
-            filas(&[("a", 0), ("b", 2)])
+            filas(&[("a", 1), ("b", 2)])
         );
     }
 
@@ -282,16 +283,17 @@ mod tests {
         let origen = filas(&[("a", 2), ("b", 3)]);
         assert_eq!(
             filas_destino_relativas(&origen, -2, 5),
-            filas(&[("a", 0), ("b", 1)])
+            filas(&[("a", 1), ("b", 1)])
         );
     }
 
     #[test]
-    fn clamps_at_row_zero_instead_of_going_negative() {
+    fn clamps_at_row_one_instead_of_going_negative() {
+        // La fila 0 es el audio: ningún destino es 0.
         let origen = filas(&[("a", 0), ("b", 1)]);
         assert_eq!(
             filas_destino_relativas(&origen, -1, 5),
-            filas(&[("a", 0), ("b", 0)])
+            filas(&[("a", 1), ("b", 1)])
         );
     }
 
