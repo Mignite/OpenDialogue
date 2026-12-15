@@ -296,6 +296,12 @@ pub struct EstadoTexto {
     pub lineas: u8,
     /// El usuario eligió una línea a mano; el playhead no la sobrescribe.
     pub manual: bool,
+    /// Ciclo alcanzado con Alt+←/→ en suave: con diálogos solapados, el
+    /// autoselector elegiría siempre el primero que contiene el playhead y
+    /// la navegación oscilaría entre dos. Esta ancla manda mientras el
+    /// playhead siga dentro de ese diálogo; al soltar la selección, al
+    /// hacer scrub o al dar un paso se limpia.
+    pub salto: Option<String>,
 }
 
 impl Default for EstadoTexto {
@@ -318,6 +324,7 @@ impl EstadoTexto {
             nueva_linea: false,
             lineas: 1,
             manual: false,
+            salto: None,
         }
     }
 
@@ -1150,6 +1157,7 @@ fn buscar(state: &mut EditorApp, tiempo: f64) {
 fn soltar_seleccion(state: &mut EditorApp) {
     state.editor.seleccion.clear();
     state.texto.manual = false;
+    state.texto.salto = None;
     sincronizar_borrador(state);
 }
 
@@ -1767,7 +1775,21 @@ pub fn autoseleccionar_bajo_playhead(state: &mut EditorApp) {
     if state.texto.manual {
         return;
     }
-    let id = estado_bajo_playhead(state).first().cloned();
+    // El ancla de Alt+flechas manda sobre el primero del solape mientras el
+    // playhead siga dentro del diálogo anclado.
+    let id = state
+        .texto
+        .salto
+        .as_ref()
+        .filter(|id| {
+            state.editor.proyecto().captions.iter().any(|caption| {
+                &caption.id == *id
+                    && state.position >= caption.inicio
+                    && state.position <= caption.fin
+            })
+        })
+        .cloned()
+        .or_else(|| estado_bajo_playhead(state).first().cloned());
     if let Some(id) = id {
         if state.editor.seleccion != [id.clone()] {
             state.editor.seleccionar_uno(&id);
@@ -1936,9 +1958,22 @@ fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
     if captions.is_empty() {
         return Tarea::Ninguna;
     }
-    let actual = EstadoTexto::objetivo(state)
-        .or_else(|| state.editor.seleccion.first().cloned())
-        .and_then(|id| captions.iter().position(|caption| caption.id == id));
+    let manual_previo = state.texto.manual;
+    // En suave la base es el ancla del salto anterior, no la selección que el
+    // autoselector haya puesto en el solape (el primero que contiene el
+    // playhead): si no, cada Alt+→ vuelve al mismo par de diálogos.
+    let actual = if manual_previo {
+        EstadoTexto::objetivo(state).or_else(|| state.editor.seleccion.first().cloned())
+    } else {
+        state
+            .texto
+            .salto
+            .clone()
+            .filter(|id| captions.iter().any(|caption| &caption.id == id))
+            .or_else(|| EstadoTexto::objetivo(state))
+            .or_else(|| state.editor.seleccion.first().cloned())
+    }
+    .and_then(|id| captions.iter().position(|caption| caption.id == id));
     let indice = match actual {
         // Sin envolver: en el último diálogo, Alt+→ se queda en el último.
         Some(actual) => {
@@ -1962,7 +1997,11 @@ fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
         let caption = &captions[indice];
         (caption.id.clone(), caption.inicio, caption.fin)
     };
-    let manual_previo = state.texto.manual;
+    state.texto.salto = if manual_previo {
+        None
+    } else {
+        Some(id.clone())
+    };
     state.editor.seleccionar_uno(&id);
     // Sin fijar `texto.objetivo` a mano: si quedara igual al nuevo objetivo,
     // la sincronización de la barra saldría temprano y el campo seguiría
@@ -2562,6 +2601,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::Step(delta) => {
             state.texto.manual = false;
+            state.texto.salto = None;
             state.position = (state.position + delta).clamp(0.0, state.duration);
             autoseleccionar_bajo_playhead(state);
             if let Err(error) = state.player.seek(state.position) {
@@ -3719,6 +3759,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             aplicar_escala(state, state.vista.escala / factor, ancla);
         }
         MensajeEditor::ScrubInicio(tiempo) => {
+            state.texto.salto = None;
             // Con un arrastre de clip en curso manda el clip, no el playhead.
             if !arrastre_de_clip(state) {
                 let objetivo = snap_a_frame(tiempo, state.duration, state.fps);
@@ -4786,7 +4827,12 @@ mod tests {
         );
 
         assert_eq!(editor.seleccion(), &["c1".to_owned()]);
-        assert!((editor.position - 1.0).abs() < 1e-9);
+        assert!(
+            editor.position > 1.0 && editor.position < 2.0,
+            "en suave el playhead entra dentro de c1: {}",
+            editor.position
+        );
+        assert!(!editor.texto.manual, "sigue en suave");
     }
 
     #[test]
@@ -4867,6 +4913,65 @@ mod tests {
             editor.mensaje.as_deref(),
             Some("No hay hablante con la tecla 9")
         );
+    }
+
+    /// c1 (1–3 s) y c2 (1,5–3,5 s) solapados, más c3 (4–5 s) detrás. En suave,
+    /// el autoselector elige c1 en el solape: sin ancla, Alt+→ oscila entre
+    /// c1 y c2 para siempre.
+    fn editor_simultaneos() -> super::EditorApp {
+        let mut editor = editor_dos_captions();
+        editor.editor.proyecto_mut().captions[0].fin = 3.0;
+        editor.editor.proyecto_mut().captions[1].inicio = 1.5;
+        editor.editor.proyecto_mut().captions[1].fin = 3.5;
+        editor
+            .editor
+            .proyecto_mut()
+            .captions
+            .push(rod_core::Caption {
+                id: "c3".into(),
+                inicio: 4.0,
+                fin: 5.0,
+                texto: "tercero".into(),
+                hablante_id: None,
+            });
+        editor
+    }
+
+    #[test]
+    fn alt_flechas_en_suave_atraviesa_dialogos_simultaneos() {
+        let mut editor = editor_simultaneos();
+        editor.set_position(1.2);
+        editor.texto.manual = false;
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(
+            editor.seleccion(),
+            &["c2".to_owned()],
+            "el salto a c2 no debe revertir a c1 en el solape"
+        );
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+        assert_eq!(
+            editor.seleccion(),
+            &["c3".to_owned()],
+            "el segundo Alt+→ sigue a c3, no vuelve a oscilar"
+        );
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionAnterior),
+        );
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.seleccion(), &["c2".to_owned()]);
     }
 
     #[test]
