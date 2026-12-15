@@ -127,6 +127,14 @@ fn pintar_borde_rayado(painter: &egui::Painter, rect: egui::Rect, color: egui::C
     }
 }
 
+/// Caracteres por segundo de una línea: largo del texto sobre su duración.
+/// Es la métrica de legibilidad de subtítulos; por encima de
+/// [`tema::CPS_MAXIMO`] se marca en ámbar. Duración cero no divide por cero.
+pub fn cps_de(caption: &rod_core::Caption) -> f32 {
+    let duracion = (caption.fin - caption.inicio).max(0.001) as f32;
+    caption.texto.chars().count() as f32 / duracion
+}
+
 fn cps(state: &EditorApp) -> f32 {
     let Some(id) = EstadoTexto::objetivo(state) else {
         return 0.0;
@@ -140,8 +148,7 @@ fn cps(state: &EditorApp) -> f32 {
     else {
         return 0.0;
     };
-    let duracion = (caption.fin - caption.inicio).max(0.001) as f32;
-    caption.texto.chars().count() as f32 / duracion
+    cps_de(caption)
 }
 
 /// Dibuja la barra. Devuelve mensajes para el bucle del editor.
@@ -383,6 +390,21 @@ fn update_texto(state: &mut EditorApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_cps_es_caracteres_por_segundo() {
+        let caption = |texto: &str, inicio: f64, fin: f64| rod_core::Caption {
+            id: "c".into(),
+            inicio,
+            fin,
+            texto: texto.into(),
+            hablante_id: None,
+        };
+        assert!((cps_de(&caption("hola", 0.0, 2.0)) - 2.0).abs() < 0.01);
+        assert!((cps_de(&caption("12345678901234567890", 0.0, 1.0)) - 20.0).abs() < 0.01);
+        // Duración cero no divide por cero ni da NaN.
+        assert!(cps_de(&caption("hola", 1.0, 1.0)).is_finite());
+    }
 
     #[test]
     fn timecode_y_duracion_comparten_base() {

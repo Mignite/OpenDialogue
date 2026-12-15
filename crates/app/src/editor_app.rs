@@ -570,6 +570,8 @@ pub struct EditorApp {
     /// Filtro «sin asignar» de la lista de subtítulos (compartido con el
     /// avance tras asignar con teclas).
     pub(crate) filtro_sin_asignar: bool,
+    /// Filtro «CPS alto» de la lista: solo líneas que se leen demasiado rápido.
+    pub(crate) filtro_cps_alto: bool,
     /// Última fila a la que el panel de subtítulos hizo scroll_to_me: evita
     /// pelear con el scroll manual en cada frame.
     pub(crate) ultima_fila_scroll: Option<String>,
@@ -832,6 +834,7 @@ impl EditorApp {
             borradores_hablante: HashMap::new(),
             borradores_tecla: HashMap::new(),
             filtro_sin_asignar: false,
+            filtro_cps_alto: false,
             ultima_fila_scroll: None,
             scroll_lista_y: 0.0,
             altura_pista: altura_inicial,

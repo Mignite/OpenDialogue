@@ -16,6 +16,7 @@ struct CacheFiltro {
     firma: u64,
     filtro: String,
     sin_asignar: bool,
+    cps_alto: bool,
     indices: Vec<usize>,
 }
 
@@ -53,6 +54,7 @@ fn indices_filtrados(
     proyecto: &rod_core::Proyecto,
     filtro: &str,
     sin_asignar: bool,
+    cps_alto: bool,
 ) -> Vec<usize> {
     let id = egui::Id::new("filtro-lista-subtitulos");
     let firma_actual = firma(proyecto);
@@ -60,13 +62,18 @@ fn indices_filtrados(
         && cache.firma == firma_actual
         && cache.filtro == filtro
         && cache.sin_asignar == sin_asignar
+        && cache.cps_alto == cps_alto
     {
         return cache.indices;
     }
 
+    let pasa = |caption: &rod_core::Caption| {
+        (!sin_asignar || caption.hablante_id.is_none())
+            && (!cps_alto || texto::cps_de(caption) > tema::CPS_MAXIMO)
+    };
     let indices: Vec<usize> = if filtro.is_empty() {
         (0..proyecto.captions.len())
-            .filter(|&indice| !sin_asignar || proyecto.captions[indice].hablante_id.is_none())
+            .filter(|&indice| pasa(&proyecto.captions[indice]))
             .collect()
     } else {
         proyecto
@@ -74,7 +81,7 @@ fn indices_filtrados(
             .iter()
             .enumerate()
             .filter(|(_, caption)| {
-                (!sin_asignar || caption.hablante_id.is_none())
+                pasa(caption)
                     && (caption.texto.to_lowercase().contains(filtro)
                         || caption
                             .hablante_id
@@ -96,6 +103,7 @@ fn indices_filtrados(
                 firma: firma_actual,
                 filtro: filtro.to_owned(),
                 sin_asignar,
+                cps_alto,
                 indices: indices.clone(),
             },
         );
@@ -169,6 +177,7 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
 
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.filtro_sin_asignar, textos.sin_asignar);
+        ui.checkbox(&mut state.filtro_cps_alto, textos.cps_alto);
     });
 
     // ── Lista a todo el alto restante ──────────────────────────────────────
@@ -196,7 +205,13 @@ fn dibujar_lista(
     // Préstamo por referencia: ni las captions ni los hablantes se clonan.
     let proyecto = state.editor.proyecto();
     let filtro = state.busqueda_subtitulos.trim().to_lowercase();
-    let indices = indices_filtrados(ui, proyecto, &filtro, state.filtro_sin_asignar);
+    let indices = indices_filtrados(
+        ui,
+        proyecto,
+        &filtro,
+        state.filtro_sin_asignar,
+        state.filtro_cps_alto,
+    );
     let seleccion = &state.editor.seleccion;
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -379,6 +394,19 @@ fn dibujar_lista(
                                         }
                                     });
                                 }
+                                // CPS junto a la duración: la misma métrica
+                                // que resalta la barra de texto, para cazar
+                                // líneas ilegibles desde la lista.
+                                let valor = texto::cps_de(caption);
+                                ui.label(
+                                    RichText::new(format!("{valor:.1} CPS"))
+                                        .font(tema::fuente(Estilo::Mono))
+                                        .color(if valor > tema::CPS_MAXIMO {
+                                            tema::AMBAR
+                                        } else {
+                                            tema::TEXTO_3
+                                        }),
+                                );
                             });
 
                             if mostrar_iconos {
