@@ -294,7 +294,9 @@ pub struct EstadoTexto {
     pub nueva_linea: bool,
     /// Líneas visibles del campo (1–3).
     pub lineas: u8,
-    /// El usuario eligió una línea a mano; el playhead no la sobrescribe.
+    /// Modo de selección de la app (ver `ModoSeleccion` en este módulo): en
+    /// suave el playhead elige la línea que se edita; en duro la selección a
+    /// mano manda hasta soltarla. `manual=true` es el duro.
     pub manual: bool,
     /// Ciclo alcanzado con Alt+←/→ en suave: con diálogos solapados, el
     /// autoselector elegiría siempre el primero que contiene el playhead y
@@ -1204,6 +1206,44 @@ fn buscar(state: &mut EditorApp, tiempo: f64) {
     state.frame_pendiente = true;
     if let Err(error) = state.player.seek(state.position) {
         eprintln!("no se pudo hacer seek desde el timeline: {error}");
+    }
+}
+
+/// Modo de selección de la app. Es el comportamiento central del editor:
+///
+/// - **Suave** (`texto.manual == false`): manda el playhead. La línea que se
+///   edita es la que contiene al playhead, y cambia sola al reproducir o
+///   hacer scrub. No hay selección «puesta» por el usuario (la lista de
+///   `editor.seleccion` está vacía o es residual).
+/// - **Duro** (`texto.manual == true`): el usuario fijó la selección a mano
+///   (clic en lista o clip, Ctrl/Shift, atajos de hablante) y esa manda hasta
+///   soltarla, aunque el playhead pase por encima de otras líneas.
+///
+/// Se suelta a suave con clic en el fondo o la regla, scrub, paso de cuadro
+/// (`Step`) o Escape en la timeline. Arrastrar un clip (bordes o bloque) NO
+/// cambia de modo: en suave no crea selección dura, porque el arrastre lleva
+/// sus propios ids; en duro conserva la selección que ya había. En suave,
+/// Alt+←/→ navega diálogos sin salir de suave: el playhead entra un cuadro
+/// dentro del diálogo alcanzado y `texto.salto` lo retiene ahí aunque haya
+/// solapes.
+pub(crate) enum ModoSeleccion {
+    Suave,
+    Duro,
+}
+
+impl ModoSeleccion {
+    /// El modo actual según el booleano de `EstadoTexto`.
+    pub fn de(state: &EditorApp) -> Self {
+        if state.texto.manual {
+            Self::Duro
+        } else {
+            Self::Suave
+        }
+    }
+
+    /// `true` si el usuario fijó la selección a mano.
+    pub fn es_duro(&self) -> bool {
+        matches!(self, Self::Duro)
     }
 }
 
@@ -3826,9 +3866,14 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                                 buscar(state, state.vista.tiempo_de(punto.x));
                             } else {
                                 state.editando_hablante = None;
-                                state.texto.manual = true;
-                                state.editor.reemplazar_seleccion(seleccion);
-                                sincronizar_borrador(state);
+                                // Arrastrar no toma la selección a mano: en
+                                // suave el playhead sigue mandando sobre la
+                                // barra de texto, y el arrastre ya lleva sus
+                                // propios ids. En duro se conserva lo de antes.
+                                if ModoSeleccion::de(state).es_duro() {
+                                    state.editor.reemplazar_seleccion(seleccion);
+                                    sincronizar_borrador(state);
+                                }
                                 state.arrastre = Some(arrastre);
                             }
                         }
@@ -5184,6 +5229,41 @@ mod tests {
     }
 
     #[test]
+    fn arrastrar_un_clip_en_suave_no_lo_convierte_en_seleccion_dura() {
+        let mut editor = editor_dos_captions();
+        // Modo suave: sin selección dura, la barra de texto sigue al playhead.
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual);
+        editor.set_position(1.5);
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(1.5))),
+        );
+
+        assert!(editor.arrastre.is_some(), "el arrastre empieza");
+        assert!(
+            !editor.texto.manual,
+            "arrastrar no toma la selección a mano"
+        );
+        assert!(
+            editor.editor.seleccion.is_empty(),
+            "no se crea una selección dura de la nada"
+        );
+
+        // Y el clip se mueve igual: el arrastre lleva sus propios ids.
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(2.5))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!((inicio - 2.0).abs() < 0.02, "el clip se movió: {inicio}");
+    }
+
+    #[test]
     fn arrastrar_refresca_el_preview_en_cada_frame_con_cambio() {
         let mut editor = editor_dos_captions();
         editor.set_position(1.5);
@@ -5324,6 +5404,19 @@ mod tests {
             "un solo Ctrl+Z deshace la división entera"
         );
         assert_eq!(captions[0].fin, 4.0);
+    }
+
+    #[test]
+    fn el_modo_de_seleccion_sigue_al_booleano_manual() {
+        let mut editor = editor_con_caption();
+        // El fixture selecciona a mano: duro.
+        assert!(editor.texto.manual);
+        assert!(super::ModoSeleccion::de(&editor).es_duro());
+
+        // Soltar la selección vuelve a suave.
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual);
+        assert!(!super::ModoSeleccion::de(&editor).es_duro());
     }
 
     #[test]

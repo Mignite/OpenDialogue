@@ -160,9 +160,34 @@ fn clic_sin_arrastre_busca_el_tiempo_bajo_el_cursor() {
 }
 
 #[test]
-fn clic_sobre_un_clip_lo_selecciona() {
-    let (_, seleccion, _) = clic_sin_arrastre(125.0, 166.0);
+fn clic_sobre_un_clip_lo_selecciona_en_modo_duro() {
+    // En duro (con la selección tomada a mano), clicar otro clip lo selecciona.
+    let (_, seleccion, _) = clic_sin_arrastre_en_duro(125.0, 166.0);
     assert_eq!(seleccion, vec!["c0".to_owned()]);
+}
+
+fn clic_sin_arrastre_en_duro(x: f32, y: f32) -> (f64, Vec<String>, bool) {
+    let mut app = app();
+    // Selección tomada a mano (modo duro) antes del clic.
+    let _ = rod_app::editor_app::update(
+        &mut app,
+        rod_app::editor_app::MensajeEditor::Seleccionar("c1".into()),
+    );
+    let (tiempo, seleccion, pendiente, _, _) = clic_con(app, x, y);
+    (tiempo, seleccion, pendiente)
+}
+
+#[test]
+fn clic_sobre_un_clip_en_suave_no_toma_la_seleccion() {
+    // En suave, clicar un clip fuera del playhead no crea selección dura ni
+    // cambia el modo: solo empieza el (micro)arrastre. La barra de texto
+    // sigue al playhead.
+    let (_, seleccion, _, manual, _) = clic_con(app(), 125.0, 166.0);
+    assert!(
+        seleccion.is_empty(),
+        "en suave no aparece selección dura: {seleccion:?}"
+    );
+    assert!(!manual, "sigue en suave");
 }
 
 /// Arrastrar el borde derecho de c0 (0–0,8 s en pantalla ≈ x 104–151) lo

@@ -405,6 +405,26 @@ mpv (decodifica, sincroniza, suena)
                            └─ iced compone la ventana (wgpu)
 ```
 
+### 4.6 Modo de selección: suave y duro
+
+Comportamiento central del editor: qué línea se está editando y quién la
+elige. `editor_app::ModoSeleccion` lo documenta en el código; aquí queda la
+regla.
+
+- **Suave**: manda el playhead. La línea en edición es la que contiene al
+  playhead y cambia sola al reproducir o hacer scrub. Sin selección fijada
+  por el usuario.
+- **Duro**: el usuario fijó la selección a mano (clic en lista o clip,
+  Ctrl/Shift, atajos de hablante) y esa manda hasta soltarla, aunque el
+  playhead pase por encima de otras líneas.
+
+El duro se suelta a suave con clic en el fondo o la regla, scrub, paso de
+cuadro o Escape en la timeline. Arrastrar un clip (bordes o bloque) **no**
+cambia de modo: en suave no crea selección dura (el arrastre lleva sus
+propios ids); en duro conserva la que había. En suave, Alt+←/→ navega
+diálogos sin salir de suave: el playhead entra un cuadro dentro del diálogo
+alcanzado y un ancla retiene esa elección entre solapes.
+
 ## 5. Manejo de errores
 
 - `core`: errores tipados con `thiserror`; nunca `panic!` por entrada del usuario
