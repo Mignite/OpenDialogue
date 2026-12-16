@@ -1222,7 +1222,9 @@ fn buscar(state: &mut EditorApp, tiempo: f64) {
 /// Se suelta a suave con clic en el fondo o la regla, scrub, paso de cuadro
 /// (`Step`) o Escape en la timeline. Arrastrar un clip (bordes o bloque) NO
 /// cambia de modo: en suave no crea selección dura, porque el arrastre lleva
-/// sus propios ids; en duro conserva la selección que ya había. En suave,
+/// sus propios ids; en duro conserva la selección que ya había. Un clic sin
+/// arrastre sobre un clip sí lo fija al soltar (en suave pasa a duro con ese
+/// clip), igual que hacer clic en la lista. En suave,
 /// Alt+←/→ navega diálogos sin salir de suave: el playhead entra un cuadro
 /// dentro del diálogo alcanzado y `texto.salto` lo retiene ahí aunque haya
 /// solapes.
@@ -3937,6 +3939,21 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         state.editor.reemplazar_seleccion(ids);
                         sincronizar_borrador(state);
                     }
+                } else if !arrastre.con_historial && !ModoSeleccion::de(state).es_duro() {
+                    // Fue un clic sin arrastre (ningún frame aplicó cambio):
+                    // en suave ese clic sí fija la selección, como hacer clic
+                    // en la lista. Un arrastre real no toca el modo.
+                    let ids: Vec<String> = match &arrastre.modo {
+                        timeline::Modo::Borde { id, .. } => vec![id.clone()],
+                        timeline::Modo::Bloque { originales, .. } => originales
+                            .iter()
+                            .map(|original| original.id.clone())
+                            .collect(),
+                        timeline::Modo::Marquesina { .. } => Vec::new(),
+                    };
+                    state.editor.reemplazar_seleccion(ids);
+                    state.texto.manual = true;
+                    sincronizar_borrador(state);
                 }
             }
         },
@@ -5261,6 +5278,51 @@ mod tests {
         );
         let inicio = editor.editor.proyecto().captions[0].inicio;
         assert!((inicio - 2.0).abs() < 0.02, "el clip se movió: {inicio}");
+
+        // Soltar tras arrastrar tampoco fija nada: sigue en suave.
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto(2.5))),
+        );
+        assert!(!editor.texto.manual, "soltar un arrastre no fija");
+        assert!(editor.editor.seleccion.is_empty());
+    }
+
+    #[test]
+    fn clic_sin_arrastrar_en_suave_fija_el_clip() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual);
+        editor.set_position(1.5);
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = crate::timeline::Punto::new(vista.x_de(1.5), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto)),
+        );
+        // Al pulsar todavía no: puede venir un arrastre.
+        assert!(!editor.texto.manual, "pulsar solo no fija");
+        assert!(editor.editor.seleccion.is_empty());
+
+        // Soltar sin arrastrar = clic: ese sí fija la selección (duro).
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto)),
+        );
+        assert!(editor.texto.manual, "el clic fija el modo duro");
+        assert_eq!(
+            editor.editor.seleccion,
+            vec!["c1".to_owned()],
+            "el clip clicado queda seleccionado"
+        );
+        // El clip no se movió.
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!(
+            (inicio - 1.0).abs() < 0.02,
+            "sin arrastre no se mueve: {inicio}"
+        );
     }
 
     #[test]

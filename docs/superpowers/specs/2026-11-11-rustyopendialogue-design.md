@@ -421,7 +421,9 @@ regla.
 El duro se suelta a suave con clic en el fondo o la regla, scrub, paso de
 cuadro o Escape en la timeline. Arrastrar un clip (bordes o bloque) **no**
 cambia de modo: en suave no crea selección dura (el arrastre lleva sus
-propios ids); en duro conserva la que había. En suave, Alt+←/→ navega
+propios ids); en duro conserva la que había. Un clic sin arrastre sobre un
+clip sí lo fija al soltar (pasa a duro con ese clip), igual que hacer clic
+en la lista. En suave, Alt+←/→ navega
 diálogos sin salir de suave: el playhead entra un cuadro dentro del diálogo
 alcanzado y un ancla retiene esa elección entre solapes.
 

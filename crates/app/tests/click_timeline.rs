@@ -178,16 +178,16 @@ fn clic_sin_arrastre_en_duro(x: f32, y: f32) -> (f64, Vec<String>, bool) {
 }
 
 #[test]
-fn clic_sobre_un_clip_en_suave_no_toma_la_seleccion() {
-    // En suave, clicar un clip fuera del playhead no crea selección dura ni
-    // cambia el modo: solo empieza el (micro)arrastre. La barra de texto
-    // sigue al playhead.
+fn clic_sobre_un_clip_en_suave_lo_fija() {
+    // En suave, un clic (pulsar y soltar sin arrastrar) sobre un clip sí lo
+    // fija: pasa a duro con ese clip seleccionado. Arrastrar no.
     let (_, seleccion, _, manual, _) = clic_con(app(), 125.0, 166.0);
-    assert!(
-        seleccion.is_empty(),
-        "en suave no aparece selección dura: {seleccion:?}"
+    assert_eq!(
+        seleccion,
+        vec!["c0".to_owned()],
+        "el clic sin arrastre fija el clip"
     );
-    assert!(!manual, "sigue en suave");
+    assert!(manual, "el clic pasa a modo duro");
 }
 
 /// Arrastrar el borde derecho de c0 (0–0,8 s en pantalla ≈ x 104–151) lo
