@@ -220,6 +220,10 @@ pub enum MensajeEditor {
     GuardarHablanteBiblioteca(String),
     /// Confirma o descarta la acción destructiva pendiente.
     ConfirmarAccion,
+    /// Como `ConfirmarAccion`, pero guardando el proyecto antes: solo para
+    /// los descartes (cerrar la app o abrir otro proyecto). Sin ruta pide el
+    /// diálogo de guardar-como y ejecuta al guardar.
+    GuardarYConfirmar,
     /// La X de la cabecera o el cierre del SO: con cambios sin guardar pide
     /// confirmación; sin ellos devuelve la tarea de cerrar.
     PedirCerrarApp,
@@ -565,6 +569,10 @@ pub struct EditorApp {
     pub(crate) importacion_pendiente: Option<ImportacionPendiente>,
     /// Acción destructiva esperando confirmación en el modal genérico.
     pub(crate) confirmacion_pendiente: Option<ConfirmacionPendiente>,
+    /// Tras «Guardar y cerrar» sin ruta: al guardar en el diálogo se ejecuta
+    /// la acción pendiente; si se cancela el diálogo, se aborta (la modal se
+    /// cierra sin cerrar la app).
+    pub(crate) confirmar_tras_guardar: bool,
     /// Selector de biblioteca: abierto, pestaña activa y contexto de aplicación.
     pub(crate) biblioteca_abierta: bool,
     pub(crate) bib_tipo: TipoBiblioteca,
@@ -848,6 +856,7 @@ impl EditorApp {
             altura_pista: altura_inicial,
             ocultar_vacios: ocultar_inicial,
             confirmacion_pendiente: None,
+            confirmar_tras_guardar: false,
             biblioteca_abierta: false,
             bib_tipo: TipoBiblioteca::Estilo,
             bib_contexto: ContextoBiblioteca::Proyecto,
@@ -2671,6 +2680,14 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::DialogoGuardarProyecto(ruta) => {
             if let Some(ruta) = ruta {
                 guardar_en(state, ruta);
+                if state.confirmar_tras_guardar {
+                    state.confirmar_tras_guardar = false;
+                    return update(state, MensajeEditor::ConfirmarAccion);
+                }
+            } else if state.confirmar_tras_guardar {
+                // Sin guardar no hay cierre: se aborta la acción pendiente.
+                state.confirmar_tras_guardar = false;
+                state.confirmacion_pendiente = None;
             }
         }
         MensajeEditor::Recuperar => recuperar(state),
@@ -3409,6 +3426,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let Some(pendiente) = state.confirmacion_pendiente.take() else {
                 return Tarea::Ninguna;
             };
+            state.confirmar_tras_guardar = false;
             match pendiente.accion {
                 AccionConfirmable::CargarProyectoDescartando(proyecto, ruta) => {
                     cerrar(state);
@@ -3520,8 +3538,32 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 }
             }
         }
+        MensajeEditor::GuardarYConfirmar => {
+            let Some(pendiente) = state.confirmacion_pendiente.clone() else {
+                return Tarea::Ninguna;
+            };
+            // Guardar antes solo tiene sentido en los descartes por cambios
+            // sin guardar; el resto de confirmaciones no toca el proyecto.
+            if !matches!(
+                pendiente.accion,
+                AccionConfirmable::CerrarApp | AccionConfirmable::CargarProyectoDescartando(..)
+            ) {
+                return Tarea::Ninguna;
+            }
+            match state.ruta_proyecto.clone() {
+                Some(ruta) => {
+                    guardar_en(state, ruta);
+                    return update(state, MensajeEditor::ConfirmarAccion);
+                }
+                None => {
+                    state.confirmar_tras_guardar = true;
+                    return Tarea::DialogoGuardar;
+                }
+            }
+        }
         MensajeEditor::CancelarAccion => {
             state.confirmacion_pendiente = None;
+            state.confirmar_tras_guardar = false;
         }
         MensajeEditor::PedirCerrarApp => {
             if sucio(state) {
@@ -5131,6 +5173,88 @@ mod tests {
         let tarea = super::update(&mut limpio, MensajeEditor::PedirCerrarApp);
         assert_eq!(tarea, Tarea::CerrarApp, "sin cambios cierra sin preguntar");
         assert!(limpio.confirmacion_pendiente.is_none());
+    }
+
+    #[test]
+    fn guardar_y_confirmar_con_ruta_escribe_el_proyecto_y_cierra() {
+        let mut editor = editor_con_caption();
+        let ruta = std::env::temp_dir().join("rod-guardar-cerrar.cdp");
+        super::guardar_en(&mut editor, ruta.clone());
+        assert!(!super::sucio(&editor), "recién guardado está limpio");
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::EditarEnVivo("c1".into(), "editado".into()),
+        );
+        assert!(super::sucio(&editor));
+        let _ = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+
+        let tarea = super::update(&mut editor, MensajeEditor::GuardarYConfirmar);
+        assert_eq!(tarea, Tarea::CerrarApp, "guarda y ejecuta el cierre");
+        let contenido = std::fs::read_to_string(&ruta).expect("el .cdp quedó escrito");
+        assert!(
+            contenido.contains("editado"),
+            "el archivo trae el cambio: {contenido}"
+        );
+        assert!(editor.confirmacion_pendiente.is_none());
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn guardar_y_confirmar_sin_ruta_pide_dialogo_y_cierra_al_guardar() {
+        let mut editor = editor_con_caption();
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::EditarEnVivo("c1".into(), "editado".into()),
+        );
+        let _ = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+        assert!(matches!(
+            editor
+                .confirmacion_pendiente
+                .as_ref()
+                .expect("pendiente")
+                .accion,
+            super::AccionConfirmable::CerrarApp
+        ));
+
+        // Sin .cdp: primero el diálogo de guardar-como; la acción sigue pendiente.
+        let tarea = super::update(&mut editor, MensajeEditor::GuardarYConfirmar);
+        assert_eq!(tarea, Tarea::DialogoGuardar);
+        assert!(
+            editor.confirmacion_pendiente.is_some(),
+            "el cierre espera al guardado"
+        );
+        assert!(editor.confirmar_tras_guardar);
+
+        let ruta = std::env::temp_dir().join("rod-guardar-cerrar-dialogo.cdp");
+        let tarea = super::update(
+            &mut editor,
+            MensajeEditor::DialogoGuardarProyecto(Some(ruta.clone())),
+        );
+        assert_eq!(tarea, Tarea::CerrarApp, "guardado el diálogo, se cierra");
+        assert!(ruta.is_file());
+        assert!(editor.confirmacion_pendiente.is_none());
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn cancelar_guardar_como_aborta_el_cierre() {
+        let mut editor = editor_con_caption();
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::EditarEnVivo("c1".into(), "editado".into()),
+        );
+        let _ = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+        let _ = super::update(&mut editor, MensajeEditor::GuardarYConfirmar);
+        assert!(editor.confirmar_tras_guardar);
+
+        let _ = super::update(&mut editor, MensajeEditor::DialogoGuardarProyecto(None));
+        assert!(
+            editor.confirmacion_pendiente.is_none(),
+            "cancelar guardar-como aborta también el cierre"
+        );
+        assert!(!editor.confirmar_tras_guardar);
+        assert!(super::sucio(&editor), "sigue abierto y con cambios");
     }
 
     #[test]

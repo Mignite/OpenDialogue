@@ -67,6 +67,23 @@ fn decision_cierre(solicitado: bool, confirmado: bool) -> DecisionCierre {
     }
 }
 
+/// Alt+F4 que llega como tecla en vez de `close_requested` (algunos
+/// compositores lo entregan así): debe pasar por la misma confirmación que
+/// la X, no cerrar a quemarropa ni ignorarse.
+fn alt_f4_pulsado(eventos: &[egui::Event]) -> bool {
+    eventos.iter().any(|evento| {
+        matches!(
+            evento,
+            egui::Event::Key {
+                key: egui::Key::F4,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.alt
+        )
+    })
+}
+
 fn nuevo() -> Pantalla {
     nuevo_con(&recientes::ruta_indice(), &recovery_io::ruta())
 }
@@ -280,7 +297,8 @@ impl RustyDialogue {
                 Pantalla::Editor(editor) => {
                     Some(editor_app::update(editor, MensajeEditor::PedirCerrarApp))
                 }
-                Pantalla::Inicio(_) => None,
+                // En el inicio no hay nada que confirmar: la X cierra.
+                Pantalla::Inicio(_) => Some(Tarea::CerrarApp),
             };
             if let Some(tarea) = tarea {
                 self.ejecutar_tarea(tarea);
@@ -366,6 +384,14 @@ impl eframe::App for RustyDialogue {
                 }
             }
             DecisionCierre::Seguir => {}
+        }
+        // Alt+F4 como tecla: mismo camino que la X. Si el SO ya lo entregó
+        // como close_requested, la rama de arriba lo acaba de interceptar.
+        let alt_f4 = ctx.input(|entrada| {
+            !entrada.viewport().close_requested() && alt_f4_pulsado(&entrada.events)
+        });
+        if alt_f4 {
+            self.aplicar_comando(Comando::CerrarApp);
         }
         // Al minimizar, wgpu recibe una superficie de 0x0 y el renderizador
         // puede fallar. No pintamos ni pedimos frames mientras no haya área.
@@ -649,6 +675,30 @@ mod tests {
         assert_eq!(decision_cierre(false, true), DecisionCierre::Cerrar);
         assert_eq!(decision_cierre(true, false), DecisionCierre::Interceptar);
         assert_eq!(decision_cierre(false, false), DecisionCierre::Seguir);
+    }
+
+    #[test]
+    fn alt_f4_como_tecla_se_detecta() {
+        let evento = |alt: bool, pressed: bool| egui::Event::Key {
+            key: egui::Key::F4,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                alt,
+                ..Default::default()
+            },
+        };
+        assert!(super::alt_f4_pulsado(&[evento(true, true)]));
+        assert!(
+            !super::alt_f4_pulsado(&[evento(false, true)]),
+            "F4 sin Alt no cierra"
+        );
+        assert!(
+            !super::alt_f4_pulsado(&[evento(true, false)]),
+            "soltar no cuenta"
+        );
+        assert!(!super::alt_f4_pulsado(&[]));
     }
 
     #[test]

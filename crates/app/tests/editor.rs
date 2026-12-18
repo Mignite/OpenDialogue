@@ -46,6 +46,68 @@ fn el_editor_pinta_monitor_panel_y_timeline() {
     }
 }
 
+#[test]
+fn la_confirmacion_de_cierre_ofrece_guardar_y_cerrar() {
+    let mut editor = editor();
+    editor.editor_mut().agregar(rod_core::Caption {
+        id: "c1".into(),
+        inicio: 1.0,
+        fin: 2.0,
+        texto: "uno".into(),
+        hablante_id: None,
+    });
+    // Con ruta guardada y un cambio encima: la X pide confirmación…
+    let ruta = std::env::temp_dir().join("rod-modal-guardar-cerrar.cdp");
+    let _ = rod_app::editor_app::update(
+        &mut editor,
+        MensajeEditor::DialogoGuardarProyecto(Some(ruta.clone())),
+    );
+    let _ = rod_app::editor_app::update(
+        &mut editor,
+        MensajeEditor::EditarEnVivo("c1".into(), "editado".into()),
+    );
+
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_state(
+            |ctx, (editor, medidas): &mut Estado| {
+                // El harness corre un frame al construir: las fuentes con
+                // nombre tienen que estar instaladas antes de pintar.
+                rod_app::ui::tema::aplicar(ctx);
+                let mensajes = rod_app::ui::editor::show(
+                    ctx,
+                    editor,
+                    wgpu::TextureFormat::Bgra8Unorm,
+                    Arc::new(Mutex::new(None)),
+                    &ES,
+                    &MapaAtajos::por_defecto(),
+                    medidas,
+                );
+                for mensaje in mensajes {
+                    let _ = rod_app::editor_app::update(editor, mensaje);
+                }
+            },
+            (editor, MedidasEditor::default()),
+        );
+    h.run();
+    // La confirmación se pide ya con las fuentes aplicadas en un frame previo
+    // (la modal usa familias con nombre y el frame de construcción no las tiene).
+    let _ = rod_app::editor_app::update(&mut h.state_mut().0, MensajeEditor::PedirCerrarApp);
+    h.run_steps(2);
+    // …y la modal ofrece guardar antes de cerrar, además de descartar.
+    h.get_by_label("Guardar y cerrar").click();
+    h.run_steps(2);
+
+    let editor = &h.state().0;
+    assert!(
+        !rod_app::editor_app::sucio(editor),
+        "el proyecto quedó guardado"
+    );
+    let contenido = std::fs::read_to_string(&ruta).expect("el .cdp quedó escrito");
+    assert!(contenido.contains("editado"), "{contenido}");
+    let _ = std::fs::remove_file(&ruta);
+}
+
 /// El ancho del panel no debe crecer solo. Un `add_space(available - ancho)`
 /// en una fila desbordaba el `min_rect` un píxel por frame y el `SidePanel`
 /// lo guardaba como estado, hasta tocar el máximo.

@@ -251,6 +251,8 @@ pub struct Textos {
     pub cambios_cuerpo_cerrar: &'static str,
     pub descartar_y_abrir: &'static str,
     pub cerrar_sin_guardar: &'static str,
+    /// Botón de la confirmación de descarte: guardar el proyecto y cerrar.
+    pub guardar_y_cerrar: &'static str,
 }
 
 pub const ES: Textos = Textos {
@@ -459,6 +461,7 @@ pub const ES: Textos = Textos {
     cambios_cuerpo_cerrar: "Hay cambios sin guardar. Se guardará una copia de recuperación, pero el proyecto en disco seguirá como estaba. ¿Cerrar de todos modos?",
     descartar_y_abrir: "Abrir sin guardar",
     cerrar_sin_guardar: "Cerrar sin guardar",
+    guardar_y_cerrar: "Guardar y cerrar",
 };
 
 pub const EN: Textos = Textos {
@@ -667,6 +670,7 @@ pub const EN: Textos = Textos {
     cambios_cuerpo_cerrar: "There are unsaved changes. A recovery copy will be saved, but the project on disk will stay as it was. Close anyway?",
     descartar_y_abrir: "Open without saving",
     cerrar_sin_guardar: "Close without saving",
+    guardar_y_cerrar: "Save and close",
 };
 
 impl Textos {
@@ -963,6 +967,7 @@ mod tests {
             assert!(!tabla.tiempo.is_empty());
             assert!(!tabla.pista_audio.is_empty());
             assert!(!tabla.proyecto_sin_nombre.is_empty());
+            assert!(!tabla.guardar_y_cerrar.is_empty());
             assert!(tabla.solapes(1).starts_with('1'));
             assert!(tabla.fecha_recuperacion("hace 3 min", 2).contains("2"));
         }

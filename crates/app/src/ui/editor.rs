@@ -387,6 +387,16 @@ fn modal_confirmacion(
                 if kit::boton_secundario(ui, textos.cancelar, Icono::Cerrar).clicked() {
                     mensajes.push(MensajeEditor::CancelarAccion);
                 }
+                // En los descartes por cambios sin guardar, guardar antes de
+                // ejecutar es la salida que no pierde trabajo.
+                if matches!(
+                    pendiente.accion,
+                    crate::editor_app::AccionConfirmable::CerrarApp
+                        | crate::editor_app::AccionConfirmable::CargarProyectoDescartando(..)
+                ) && kit::boton_primario(ui, textos.guardar_y_cerrar, Icono::Guardar).clicked()
+                {
+                    mensajes.push(MensajeEditor::GuardarYConfirmar);
+                }
             });
         });
     if modal.should_close() {
