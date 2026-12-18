@@ -3948,7 +3948,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         );
                         let ids = arrastre.ids_de_marquesina(state.editor.proyecto(), marco);
                         // La marquesina ya exige Shift para empezar: al soltar
-                        // el rectángulo manda (reemplaza), no suma.
+                        // el rectángulo manda (reemplaza), no suma. Y es
+                        // selección dura: sin fijarla, el autoselector del
+                        // Tick la borraba al frame siguiente en modo suave.
+                        // Rectángulo vacío = soltar a suave, como un clic al
+                        // fondo.
+                        state.texto.manual = !ids.is_empty();
                         state.editor.reemplazar_seleccion(ids);
                         sincronizar_borrador(state);
                     }
@@ -5365,6 +5370,73 @@ mod tests {
         assert!(
             !std::sync::Arc::ptr_eq(&capas_tras_primero, &editor.layers),
             "el preview debe reconstruirse también en el segundo frame del arrastre"
+        );
+    }
+
+    #[test]
+    fn la_marquesina_en_suave_deja_seleccion_dura() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual, "arranca en suave");
+        editor.modificadores.shift = true;
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(0.5))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(3.5))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto(3.5))),
+        );
+
+        assert_eq!(
+            editor.editor.seleccion,
+            vec!["c1".to_owned(), "c2".to_owned()],
+            "la marquesina selecciona el rectángulo"
+        );
+        assert!(editor.texto.manual, "la marquesina es selección dura");
+        // El Tick no la pisa con el autoselector del playhead.
+        let _ = update(&mut editor, MensajeEditor::Tick);
+        assert_eq!(
+            editor.editor.seleccion,
+            vec!["c1".to_owned(), "c2".to_owned()]
+        );
+    }
+
+    #[test]
+    fn la_marquesina_vacia_suelta_a_suave() {
+        let mut editor = editor_dos_captions();
+        assert!(editor.texto.manual, "el fixture arranca en duro");
+        editor.modificadores.shift = true;
+
+        // Rectángulo sobre tiempo sin captions (c1/c2 ocupan 1–3 s).
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(6.0))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(7.5))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto(7.5))),
+        );
+
+        assert!(editor.editor.seleccion.is_empty());
+        assert!(
+            !editor.texto.manual,
+            "sin nada que seleccionar vuelve a suave"
         );
     }
 
