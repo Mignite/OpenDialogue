@@ -3892,6 +3892,11 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                             state.duration,
                             state.position,
                         );
+                        // Ctrl mantenido apaga el snap de tiempos en vivo
+                        // (bordes de vecinos y playhead). El cambio de carril
+                        // no pasa por el snap y sigue activo.
+                        arrastre.snap =
+                            state.snap && !state.modificadores.ctrl && !state.modificadores.command;
                         cambio = arrastre.aplicar(state.editor.proyecto_mut(), marco);
                         // Un arrastre es **uno** en el historial, no uno por
                         // frame: el respaldo es el proyecto de antes de pulsar.
@@ -5352,6 +5357,92 @@ mod tests {
         assert!(
             !std::sync::Arc::ptr_eq(&capas_tras_primero, &editor.layers),
             "el preview debe reconstruirse también en el segundo frame del arrastre"
+        );
+    }
+
+    #[test]
+    fn ctrl_durante_el_arrastre_quita_el_snap_de_tiempos_pero_no_el_de_fila() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        editor.snap = true;
+        editor.set_position(3.0);
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(1.5))),
+        );
+
+        // Sin Ctrl: el bloque se pega al vecino (2.1 -> 2.0) y no se mueve.
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(1.6))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!(
+            (inicio - 1.0).abs() < 0.02,
+            "sin Ctrl el snap lo devuelve: {inicio}"
+        );
+
+        // Con Ctrl pulsado a mitad del arrastre, el mismo punto ya no pega.
+        editor.modificadores.ctrl = true;
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(1.6))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!(
+            (inicio - 1.1).abs() < 0.02,
+            "con Ctrl no hay snap de tiempos: {inicio}"
+        );
+
+        // La fila sí cambia con Ctrl: el bloque va al carril del hablante.
+        let y2 = crate::timeline::y_de_carril(2) + crate::timeline::ALTO_CARRIL / 2.0;
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(
+                crate::timeline::Punto::new(vista.x_de(1.6), y2),
+            )),
+        );
+        let caption = &editor.editor.proyecto().captions[0];
+        assert_eq!(
+            caption.hablante_id.as_deref(),
+            Some("h1"),
+            "el cambio de carril sigue activo con Ctrl"
+        );
+        assert!((caption.inicio - 1.1).abs() < 0.02);
+    }
+
+    #[test]
+    fn ctrl_redimensionando_no_pega_al_playhead() {
+        let mut editor = editor_con_caption();
+        super::soltar_seleccion(&mut editor);
+        editor.snap = true;
+        editor.set_position(3.0);
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        // Presionar el borde derecho de c1 (1.0–2.0).
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(
+                crate::timeline::Punto::new(vista.x_de(2.0), y),
+            )),
+        );
+        editor.modificadores.ctrl = true;
+        // Pedir 3.1 con el playhead en 3.0 (a 0.1 s, dentro del umbral de snap).
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(
+                crate::timeline::Punto::new(vista.x_de(3.1), y),
+            )),
+        );
+        let fin = editor.editor.proyecto().captions[0].fin;
+        assert!(
+            (fin - 3.1).abs() < 0.02,
+            "con Ctrl el borde no pega al playhead: {fin}"
         );
     }
 
