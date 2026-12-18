@@ -105,20 +105,20 @@ fn clic_en_el_minimapa_reencuadra_la_vista() {
     };
     let antes = x_ventana(&h);
 
-    // La franja del minimapa va bajo las filas: en 700 px de alto, 676..692.
+    // La barra del minimapa va a ras del fondo: en 700 px de alto, 684..700.
     h.input_mut()
         .events
-        .push(egui::Event::PointerMoved(egui::pos2(900.0, 684.0)));
+        .push(egui::Event::PointerMoved(egui::pos2(900.0, 692.0)));
     h.step();
     h.input_mut().events.push(egui::Event::PointerButton {
-        pos: egui::pos2(900.0, 684.0),
+        pos: egui::pos2(900.0, 692.0),
         button: egui::PointerButton::Primary,
         pressed: true,
         modifiers: egui::Modifiers::default(),
     });
     h.step();
     h.input_mut().events.push(egui::Event::PointerButton {
-        pos: egui::pos2(900.0, 684.0),
+        pos: egui::pos2(900.0, 692.0),
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::default(),

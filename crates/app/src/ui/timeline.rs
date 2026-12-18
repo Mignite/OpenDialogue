@@ -686,8 +686,10 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     let y_scroll = y_audio + filas[0].alto;
     // El minimapa no flota sobre las filas: ocupa una franja propia bajo el
     // área de subtítulos, y el área se encoge ese alto cuando se muestra.
+    // Como una barra de desplazamiento normal: a ras del borde, sin márgenes
+    // de píldora flotante, y solo 16 px de alto.
     let reserva_minimapa = if state.duration > 0.0 {
-        tema::ESP_16 + tema::ESP_8 * 2.0
+        tema::ESP_16
     } else {
         0.0
     };
@@ -1200,18 +1202,18 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         }
     }
 
-    // Minimapa: la ventana visible sobre la duración completa, en su franja
-    // bajo el área de subtítulos (no flotando sobre los clips). Arrastrarlo
-    // (o hacer clic fuera de la ventana) recentra la vista en ese tiempo.
+    // Minimapa: la ventana visible sobre la duración completa, como una
+    // barra de desplazamiento a ras del borde inferior. Arrastrarlo (o hacer
+    // clic fuera de la ventana) recentra la vista en ese tiempo.
     if state.duration > 0.0 {
         let mini = egui::Rect::from_min_max(
-            egui::pos2(area.min.x, y_fin_pistas + tema::ESP_8),
-            egui::pos2(area.max.x, y_fin_pistas + tema::ESP_8 + tema::ESP_16),
+            egui::pos2(area.min.x, y_fin_pistas),
+            egui::pos2(area.max.x, rect.max.y),
         );
-        painter.rect_filled(mini, tema::radio_control(), tema::LATERAL);
+        painter.rect_filled(mini, egui::CornerRadius::ZERO, tema::LATERAL);
         painter.rect_stroke(
             mini,
-            tema::radio_control(),
+            egui::CornerRadius::ZERO,
             egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
             egui::StrokeKind::Inside,
         );
