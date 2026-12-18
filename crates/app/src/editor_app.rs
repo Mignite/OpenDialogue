@@ -290,6 +290,9 @@ pub struct EstadoTexto {
     pub borrador: String,
     pub original: String,
     pub foco: bool,
+    /// Pedido de dejar todo seleccionado al enfocar (tecla de editar): la
+    /// vista lo consume en el primer frame con foco. Teclear reemplaza.
+    pub seleccionar_todo: bool,
     pub ultimo_tipeo: Option<std::time::Instant>,
     pub nueva_linea: bool,
     /// Líneas visibles del campo (1–3).
@@ -322,6 +325,7 @@ impl EstadoTexto {
             borrador: String::new(),
             original: String::new(),
             foco: false,
+            seleccionar_todo: false,
             ultimo_tipeo: None,
             nueva_linea: false,
             lineas: 1,
@@ -351,6 +355,7 @@ impl EstadoTexto {
         let original = state.texto.original.clone();
         let objetivo = Self::objetivo(state);
         state.texto.foco = false;
+        state.texto.seleccionar_todo = false;
         state.texto.ultimo_tipeo = None;
         let mut texto_final = borrador.clone();
         if let Some(id) = objetivo {
@@ -407,6 +412,7 @@ impl EstadoTexto {
         }
         state.texto.borrador = original;
         state.texto.foco = false;
+        state.texto.seleccionar_todo = false;
         state.texto.ultimo_tipeo = None;
         state.texto.nueva_linea = false;
         state.texto.lineas = 1;
@@ -1720,6 +1726,8 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
                 // con el playhead. Se pausa y se reanuda al cerrar la sesión.
                 pausar_para_editar(state);
                 state.texto.foco = true;
+                // Como Ctrl+A: teclear reemplaza el texto entero.
+                state.texto.seleccionar_todo = true;
                 Tarea::Ninguna
             }
         }

@@ -1,3 +1,4 @@
+use rod_app::comandos::Comando;
 use rod_app::editor_app::{EditorApp, MensajeEditor};
 use rod_app::textos::ES;
 use rod_app::ui::tema;
@@ -148,6 +149,36 @@ fn punto_del_chip_usa_el_color_de_identidad_no_el_hex_del_proyecto() {
             egui::Shape::Circle(circulo) if circulo.fill == esperado
         )),
         "el punto del chip debe usar el color de la barra de identidad"
+    );
+}
+
+#[test]
+fn la_tecla_de_editar_deja_todo_el_texto_seleccionado() {
+    let mut app = editor();
+    rod_app::editor_app::update(&mut app, MensajeEditor::Seleccionar("cap-1".into()));
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let _ = rod_app::ui::texto::mostrar(ui, editor, &ES);
+            },
+            app,
+        );
+    h.run();
+    assert_eq!(h.state().texto.borrador, "uno");
+
+    // La tecla de editar pide el foco…
+    let _ =
+        rod_app::editor_app::update(h.state_mut(), MensajeEditor::Comando(Comando::EditarTexto));
+    // Con el foco, el campo pide repaints (cursor/sesión): pasos contados.
+    h.run_steps(3);
+    // …y teclear reemplaza TODO, como con Ctrl+A (no inserta al final).
+    h.input_mut().events.push(egui::Event::Text("x".into()));
+    h.run_steps(2);
+    assert_eq!(
+        h.state().texto.borrador,
+        "x",
+        "el texto estaba todo seleccionado"
     );
 }
 

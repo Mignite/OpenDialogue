@@ -151,6 +151,24 @@ fn cps(state: &EditorApp) -> f32 {
     cps_de(caption)
 }
 
+/// Deja todo el borrador seleccionado en el campo (como Ctrl+A): con la
+/// tecla de editar, teclear reemplaza el texto en vez de insertar al final.
+fn seleccionar_todo(ui: &egui::Ui, respuesta: &egui::Response, caracteres: usize) {
+    let mut estado = egui::TextEdit::load_state(ui.ctx(), respuesta.id).unwrap_or_default();
+    let inicio = egui::text::CCursor {
+        index: 0,
+        prefer_next_row: false,
+    };
+    let fin = egui::text::CCursor {
+        index: caracteres,
+        prefer_next_row: true,
+    };
+    estado
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(inicio, fin)));
+    egui::TextEdit::store_state(ui.ctx(), respuesta.id, estado);
+}
+
 /// Dibuja la barra. Devuelve mensajes para el bucle del editor.
 pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec<MensajeEditor> {
     let mut mensajes = Vec::new();
@@ -311,6 +329,10 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         if respuesta.has_focus() {
             // Editar pausa el video (y al terminar se reanuda si corría).
             crate::editor_app::pausar_para_editar(state);
+            if state.texto.seleccionar_todo {
+                state.texto.seleccionar_todo = false;
+                seleccionar_todo(ui, &respuesta, state.texto.borrador.chars().count());
+            }
             if objetivo.is_some() && state.texto.borrador != state.texto.original {
                 update_texto(state);
             }
