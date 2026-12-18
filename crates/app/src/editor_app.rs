@@ -1031,6 +1031,18 @@ pub fn guardado(state: &EditorApp) -> bool {
     state.ruta_proyecto.is_some() && !sucio(state)
 }
 
+/// Captions sin hablante asignado (los de la franja gris del final), para el
+/// contador de la cabecera.
+pub fn sin_asignar(state: &EditorApp) -> usize {
+    state
+        .editor
+        .proyecto()
+        .captions
+        .iter()
+        .filter(|caption| caption.hablante_id.is_none())
+        .count()
+}
+
 /// Estado de reproducción, para la política de repintado.
 pub fn pausado(state: &EditorApp) -> bool {
     state.paused
@@ -5614,8 +5626,9 @@ mod tests {
             "con Ctrl no hay snap de tiempos: {inicio}"
         );
 
-        // La fila sí cambia con Ctrl: el bloque va al carril del hablante.
-        let y2 = crate::timeline::y_de_carril(2) + crate::timeline::ALTO_CARRIL / 2.0;
+        // La fila sí cambia con Ctrl: el bloque va al carril del hablante h1
+        // (fila 0; la franja sin asignar es la última).
+        let y2 = crate::timeline::y_de_carril(0) + crate::timeline::ALTO_CARRIL / 2.0;
         let _ = update(
             &mut editor,
             MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(
@@ -5638,7 +5651,7 @@ mod tests {
         editor.snap = true;
         editor.set_position(3.0);
 
-        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let y = crate::timeline::y_de_carril(0) + crate::timeline::ALTO_CARRIL / 2.0;
         let vista = editor.vista;
         // Presionar el borde derecho de c1 (1.0–2.0).
         let _ = update(

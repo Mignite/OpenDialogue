@@ -434,14 +434,28 @@ fn paso_de_regla(escala: f64) -> f64 {
 }
 
 /// Un carril tal como se ve: el índice `modelo` es el que entiende `pulsar`.
+/// Id de la franja de captions sin asignar en la lista de filas.
+const ID_SIN_ASIGNAR: &str = "sin-asignar";
+
+/// Qué representa una fila del timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TipoFila {
+    /// Carril de un hablante: punto de color, chevron y altura de pista.
+    Hablante,
+    /// Franja fina al final para lo pendiente de asignar: sin punto ni
+    /// chevron, siempre de altura reducida. No es un hablante real.
+    SinAsignar,
+}
+
 struct Fila {
     id: String,
     nombre: String,
-    /// Keybind del hablante para el gutter; vacío en audio y sin asignar.
+    /// Keybind del hablante para el gutter; vacío en la franja sin asignar.
     tecla: String,
     color: Color32,
     alto: f32,
     modelo: usize,
+    tipo: TipoFila,
 }
 
 /// Carril contraído: lo justo para el nombre y el chevron.
@@ -457,45 +471,38 @@ fn rect_marquesina(
     actual: egui::Pos2,
     area_min_x: f32,
     filas: &[Fila],
-    y_audio: f32,
+    y_filas: f32,
     scroll: f32,
     rect: egui::Rect,
 ) -> egui::Rect {
+    if filas.is_empty() {
+        return egui::Rect::NOTHING;
+    }
     let fila_modelo =
         (((origen.y - ALTO_REGLA) / ALTO_CARRIL).floor() as usize).min(filas.len() - 1);
     let inicio = egui::pos2(
         area_min_x + origen.x,
-        y_de_fila(filas, fila_modelo, y_audio, scroll) + filas[fila_modelo].alto / 2.0,
+        y_de_fila(filas, fila_modelo, y_filas, scroll) + filas[fila_modelo].alto / 2.0,
     );
     egui::Rect::from_two_pos(inicio, actual).intersect(rect)
 }
 
-/// La fila 0 (audio) está fija bajo la regla; el scroll solo desplaza a las
-/// demás, que nacen en `inicio + alto de la fila 0`. Antes el scroll se
-/// restaba también a la fila 0: al desplazar, su nombre se pintaba sobre la
-/// barra de herramientas.
+/// y (en coordenadas de pantalla) del carril `indice` de la lista visible.
+/// Todas las filas se desplazan por igual: el audio dejó de ser una fila fija.
 fn y_de_fila(filas: &[Fila], indice: usize, inicio: f32, scroll: f32) -> f32 {
-    if indice == 0 {
-        return inicio;
-    }
-    let mut y = inicio + filas[0].alto - scroll;
-    for fila in filas.iter().skip(1).take(indice - 1) {
+    let mut y = inicio - scroll;
+    for fila in filas.iter().take(indice) {
         y += fila.alto;
     }
     y
 }
 
 /// Índice visible bajo una y de pantalla (relativa al rect del timeline);
-/// `None` sobre la regla. `inicio` es la altura de la regla.
+/// `None` fuera de las filas (bajo la última). `inicio` es el origen de las
+/// filas en pantalla y `scroll` su desplazamiento.
 fn fila_en_y(filas: &[Fila], inicio: f32, scroll: f32, y: f32) -> Option<usize> {
-    if y < inicio {
-        return None;
-    }
-    if y < inicio + filas[0].alto {
-        return Some(0);
-    }
-    let mut tope = inicio + filas[0].alto - scroll;
-    for (indice, fila) in filas.iter().enumerate().skip(1) {
+    let mut tope = inicio - scroll;
+    for (indice, fila) in filas.iter().enumerate() {
         tope += fila.alto;
         if y < tope {
             return Some(indice);
@@ -594,70 +601,43 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     let proyecto = state.editor.proyecto();
     let hablantes = &proyecto.hablantes;
 
-    // Fila 0 = audio: siempre bajo la regla, nunca se desplaza.
+    // Hablantes primero y la franja sin asignar al final (fina, sin punto de
+    // color): no es un hablante real. La onda de audio ya no es una fila:
+    // se pinta de fondo, tenue, detrás de los clips.
     let con_captiones: HashSet<&str> = proyecto
         .captions
         .iter()
         .filter_map(|caption| caption.hablante_id.as_deref())
         .collect();
-    let mut filas = Vec::with_capacity(hablantes.len() + 2);
-    let id_audio = "";
+    let hay_sin_asignar = proyecto
+        .captions
+        .iter()
+        .any(|caption| caption.hablante_id.is_none());
+    let mut filas = Vec::with_capacity(hablantes.len() + 1);
     let push_fila = |id: String,
                      nombre: String,
                      tecla: String,
                      color: Color32,
                      modelo: usize,
                      colapsada: bool,
+                     tipo: TipoFila,
                      filas: &mut Vec<Fila>| {
         filas.push(Fila {
             id,
             nombre,
             tecla,
             color,
-            alto: if colapsada {
-                alto_colapsado()
-            } else {
-                alto_pista
+            alto: match tipo {
+                // La franja sin asignar es siempre fina: no hay nada que
+                // colapsar y así no parece un carril de hablante.
+                TipoFila::SinAsignar => alto_colapsado(),
+                TipoFila::Hablante if colapsada => alto_colapsado(),
+                TipoFila::Hablante => alto_pista,
             },
             modelo,
+            tipo,
         });
     };
-    push_fila(
-        id_audio.to_owned(),
-        // Mientras el hilo analiza, la etiqueta avisa: la onda aparece de
-        // golpe al terminar y sin el aviso parece que no carga.
-        if state.rx_picos.is_some() {
-            format!("{}…", textos.pista_audio)
-        } else {
-            textos.pista_audio.to_owned()
-        },
-        String::new(),
-        tema::TEXTO_3,
-        0,
-        config.pistas_colapsadas.iter().any(|id| id == id_audio),
-        &mut filas,
-    );
-    // Fila propia para los sin asignar: la de audio es solo la onda, y clicar
-    // ahí busca en vez de agarrar un caption que vive en otro carril.
-    let hay_sin_asignar = proyecto
-        .captions
-        .iter()
-        .any(|caption| caption.hablante_id.is_none());
-    if !(config.ocultar_vacios && !hay_sin_asignar) {
-        let id_sin_asignar = "sin-asignar";
-        push_fila(
-            id_sin_asignar.to_owned(),
-            textos.sin_asignar.to_owned(),
-            String::new(),
-            tema::TEXTO_3,
-            1,
-            config
-                .pistas_colapsadas
-                .iter()
-                .any(|id| id == id_sin_asignar),
-            &mut filas,
-        );
-    }
     for (indice, hablante) in hablantes.iter().enumerate() {
         if config.ocultar_vacios && !con_captiones.contains(hablante.id.as_str()) {
             continue;
@@ -676,14 +656,27 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 indice,
                 &proyecto.presets,
             )),
-            indice + 2,
+            indice,
             config.pistas_colapsadas.contains(&hablante.id),
+            TipoFila::Hablante,
+            &mut filas,
+        );
+    }
+    if !(config.ocultar_vacios && !hay_sin_asignar) {
+        push_fila(
+            ID_SIN_ASIGNAR.to_owned(),
+            textos.sin_asignar.to_owned(),
+            String::new(),
+            tema::COLOR_SIN_HABLANTE,
+            hablantes.len(),
+            false,
+            TipoFila::SinAsignar,
             &mut filas,
         );
     }
 
-    let y_audio = rect.min.y + ALTO_REGLA;
-    let y_scroll = y_audio + filas[0].alto;
+    let y_filas = rect.min.y + ALTO_REGLA;
+    let y_scroll = y_filas;
     // El minimapa no flota sobre las filas: ocupa una franja propia bajo el
     // área de subtítulos, y el área se encoge ese alto cuando se muestra.
     // Como una barra de desplazamiento normal: a ras del borde, sin márgenes
@@ -695,12 +688,13 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     };
     let y_fin_pistas = rect.max.y - reserva_minimapa;
     let alto_scroll = (y_fin_pistas - y_scroll).max(0.0);
-    let total_scroll: f32 = filas.iter().skip(1).map(|fila| fila.alto).sum();
+    // Todas las filas se desplazan: el audio dejó de ser una fila fija.
+    let total_scroll: f32 = filas.iter().map(|fila| fila.alto).sum();
     let max_scroll = (total_scroll - alto_scroll).max(0.0);
     let scroll = state.scroll_pistas.clamp(0.0, max_scroll);
-    // Todo lo que se desplaza se pinta recortado a la región bajo el audio:
-    // el `Painter` trae el clip de todo el panel, y sin esto una fila a medio
-    // desplazar se dibujaba sobre el audio fijo, la regla y la barra.
+    // Todo lo que se desplaza se pinta recortado a la región de pistas entre la
+    // regla y el minimapa: el `Painter` trae el clip de todo el panel, y sin
+    // esto una fila a medio desplazar se dibujaba sobre la regla o la barra.
     let region_scroll = egui::Rect::from_min_max(
         egui::pos2(rect.min.x, y_scroll),
         egui::pos2(rect.max.x, y_fin_pistas),
@@ -748,16 +742,12 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     let ancho_caracter = ui.fonts_mut(|f| f.glyph_width(&tema::fuente(Estilo::Pequeno), '0'));
     let mut clique_chevron = false;
     for indice in 0..filas.len() {
-        let y = y_de_fila(&filas, indice, y_audio, scroll);
+        let y = y_de_fila(&filas, indice, y_filas, scroll);
         let fila = &filas[indice];
-        if indice > 0 && (y + fila.alto <= y_scroll || y >= y_fin_pistas) {
+        if y + fila.alto <= y_scroll || y >= y_fin_pistas {
             continue;
         }
-        let pintor = if indice == 0 {
-            painter.clone()
-        } else {
-            painter_scroll.clone()
-        };
+        let pintor = &painter_scroll;
         pintor.rect_filled(
             egui::Rect::from_min_max(
                 egui::pos2(area.min.x, y),
@@ -783,14 +773,22 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         let chevron_izq = gutter.min.x + tema::ESP_4;
         let chevron_centro = egui::pos2(chevron_izq + chevron_ancho / 2.0, centro);
         let punto_x = chevron_izq + chevron_ancho + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR / 2.0;
-        pintor.circle_filled(
-            egui::pos2(punto_x, centro),
-            tema::TAMANO_PUNTO_COLOR / 2.0,
-            fila.color,
-        );
+        // El punto es de los hablantes; la franja sin asignar no es uno.
+        if fila.tipo == TipoFila::Hablante {
+            pintor.circle_filled(
+                egui::pos2(punto_x, centro),
+                tema::TAMANO_PUNTO_COLOR / 2.0,
+                fila.color,
+            );
+        }
 
-        let nombre_izq =
-            chevron_izq + chevron_ancho + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR + tema::ESP_4;
+        let nombre_izq = match fila.tipo {
+            // Sin chevron ni punto: la etiqueta usa el gutter desde la izquierda.
+            TipoFila::SinAsignar => gutter.min.x + tema::ESP_4,
+            TipoFila::Hablante => {
+                chevron_izq + chevron_ancho + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR + tema::ESP_4
+            }
+        };
         if nombre_izq + ancho_caracter <= gutter.max.x {
             let disponible = gutter.max.x - nombre_izq - tema::ESP_4;
             let max = (disponible / ancho_caracter).floor().max(3.0) as usize;
@@ -803,6 +801,11 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             );
         }
 
+        // Sin chevron en la franja sin asignar: es fina siempre, no hay nada
+        // que colapsar.
+        if fila.tipo == TipoFila::SinAsignar {
+            continue;
+        }
         let brazo = chevron_ancho / 4.0;
         let (punta, base) = if config.pistas_colapsadas.contains(&fila.id) {
             (
@@ -826,12 +829,8 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             tema::TEXTO_3,
             egui::Stroke::NONE,
         ));
-        let zona = egui::Rect::from_center_size(chevron_centro, egui::Vec2::splat(tema::ESP_16));
-        let zona = if indice == 0 {
-            zona
-        } else {
-            zona.intersect(region_scroll)
-        };
+        let zona = egui::Rect::from_center_size(chevron_centro, egui::Vec2::splat(tema::ESP_16))
+            .intersect(region_scroll);
         let colapsar = if zona.width() <= 0.0 || zona.height() <= 0.0 {
             false
         } else {
@@ -869,16 +868,21 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         );
     }
 
-    // Waveform del carril de audio: se pintan los picos ya decodificados,
-    // nunca se recalculan por frame.
+    // Waveform de fondo: la onda del audio, tenue, detrás de todos los clips
+    // (ya no tiene fila propia). Se pintan los picos ya decodificados, nunca
+    // se recalculan por frame.
     if let Some(picos) = &state.picos {
-        let altura = filas[0].alto - tema::ESP_8;
+        let alto_pistas = (y_fin_pistas - y_scroll).max(0.0);
+        let centro = y_scroll + alto_pistas / 2.0;
+        let altura = alto_pistas * 0.45;
         let pico = picos
             .max
             .iter()
             .copied()
             .fold(0.0_f32, |a, b| a.max(b))
             .max(0.001);
+        // Baja opacidad: es contexto, no contenido.
+        let color = tema::COLOR_WAVEFORM.gamma_multiply(0.4);
         for xpx in (0..area.width() as i32).step_by(3) {
             let segundo = vista.tiempo_de(xpx as f32);
             let indice = (segundo * picos.por_segundo as f64) as usize;
@@ -887,10 +891,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             };
             let alto = altura_pico(valor, pico, altura);
             let x = area.min.x + xpx as f32;
-            let centro = y_audio + filas[0].alto / 2.0;
-            painter.line_segment(
+            painter_scroll.line_segment(
                 [egui::pos2(x, centro - alto), egui::pos2(x, centro + alto)],
-                egui::Stroke::new(tema::GROSOR_SPLITTER / 2.0, tema::COLOR_WAVEFORM),
+                egui::Stroke::new(tema::GROSOR_SPLITTER / 2.0, color),
             );
         }
     }
@@ -901,7 +904,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         let x = area.min.x + vista.x_de(t);
         if (area.min.x..=area.max.x).contains(&x) {
             painter_scroll.line_segment(
-                [egui::pos2(x, y_audio), egui::pos2(x, rect.max.y)],
+                [egui::pos2(x, y_scroll), egui::pos2(x, y_fin_pistas)],
                 egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
             );
         }
@@ -916,12 +919,13 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // otra: dos captions solapados en el mismo carril comparten rect y sus
     // textos se dibujaban uno encima de otro. El rect del clip viaja con la
     // etiqueta para recortarla a él.
-    let mut etiquetas: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, bool, egui::Rect)> =
-        Vec::new();
+    let mut etiquetas: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, egui::Rect)> = Vec::new();
     for caption in proyecto.captions.iter() {
         let indice = match caption.hablante_id.as_deref() {
             Some(id) => filas.iter().position(|fila| fila.id == id),
-            None => filas.iter().position(|fila| fila.modelo == 1),
+            None => filas
+                .iter()
+                .position(|fila| fila.tipo == TipoFila::SinAsignar),
         };
         let Some(indice) = indice else {
             continue;
@@ -934,8 +938,8 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         if x1 <= area.min.x || x0 >= area.max.x {
             continue;
         }
-        let y = y_de_fila(&filas, indice, y_audio, scroll) + tema::ESP_8;
-        if indice > 0 && (y + alto_pista <= y_scroll || y >= y_fin_pistas) {
+        let y = y_de_fila(&filas, indice, y_filas, scroll) + tema::ESP_8;
+        if y + filas[indice].alto <= y_scroll || y >= y_fin_pistas {
             continue;
         }
         let clip = egui::Rect::from_min_max(
@@ -949,6 +953,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 .map(|indice| (indice, &hablantes[indice]))
         });
         let seleccionado = state.editor.seleccion.contains(&caption.id);
+        let es_sin_asignar = filas[indice].tipo == TipoFila::SinAsignar;
         let color = identidad.map_or(tema::DIM, |(indice, hablante)| {
             tema::color(&rod_core::color_identidad(
                 hablante,
@@ -956,19 +961,16 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 &proyecto.presets,
             ))
         });
-        let relleno = if identidad.is_some() {
-            tema::mezclar(color, tema::SUPERFICIE, 0.78)
-        } else {
+        let relleno = if es_sin_asignar {
+            // Gris neutro: «pendiente de asignar», no el color de un hablante.
             tema::mezclar(tema::COLOR_SIN_HABLANTE, tema::SUPERFICIE, 0.85)
-        };
-        let pintor = if indice == 0 {
-            painter.clone()
         } else {
-            painter_scroll.clone()
+            tema::mezclar(color, tema::SUPERFICIE, 0.78)
         };
+        let pintor = &painter_scroll;
         pintor.rect_filled(clip, egui::CornerRadius::same(tema::RADIO_CLIP), relleno);
-        if identidad.is_none() && !seleccionado && proyecto.captions.len() <= 120 {
-            pintar_borde_punteado(&pintor, clip, tema::COLOR_SIN_HABLANTE);
+        if es_sin_asignar && !seleccionado && proyecto.captions.len() <= 120 {
+            pintar_borde_punteado(pintor, clip, tema::COLOR_SIN_HABLANTE);
         } else {
             pintor.rect_stroke(
                 clip,
@@ -991,18 +993,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             );
             let galley = painter.layout_no_wrap(texto, tema::fuente(Estilo::Pequeno), tema::TEXTO);
             let pos = posicion_etiqueta(clip, galley.size());
-            etiquetas.push((
-                egui::Rect::from_min_size(pos, galley.size()),
-                galley,
-                indice == 0,
-                clip,
-            ));
+            etiquetas.push((egui::Rect::from_min_size(pos, galley.size()), galley, clip));
         }
-        let clip_visible = if indice == 0 {
-            clip
-        } else {
-            clip.intersect(region_scroll)
-        };
+        let clip_visible = clip.intersect(region_scroll);
         if puntero.is_some_and(|punto| clip_visible.contains(punto)) {
             id_bajo_puntero = Some(caption.id.clone());
             let nombre_hablante = identidad
@@ -1031,19 +1024,17 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
 
     // De la última a la primera: el clip pintado encima gana la etiqueta.
     let mut ocupadas: Vec<egui::Rect> = Vec::new();
-    let mut visibles: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, bool, egui::Rect)> =
-        Vec::new();
-    for (rect, galley, fija, clip) in etiquetas.into_iter().rev() {
+    let mut visibles: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, egui::Rect)> = Vec::new();
+    for (rect, galley, clip) in etiquetas.into_iter().rev() {
         if !ocupadas.iter().any(|otra| se_pisan(*otra, rect)) {
             ocupadas.push(rect);
-            visibles.push((rect, galley, fija, clip));
+            visibles.push((rect, galley, clip));
         }
     }
-    for (rect, galley, fija, clip) in visibles {
-        let pintor = if fija { painter } else { &painter_scroll };
+    for (rect, galley, clip) in visibles {
         // Recortada al clip: en pista pequeña el texto es más alto que el
         // clip y sin esto se derramaba sobre los bordes vecinos.
-        pintor
+        painter_scroll
             .with_clip_rect(clip)
             .galley(rect.min, galley, tema::TEXTO);
     }
@@ -1067,7 +1058,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             actual,
             area.min.x,
             &filas,
-            y_audio,
+            y_filas,
             scroll,
             rect,
         );
@@ -1266,8 +1257,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // `punto_en_fila` devuelve la y lógica de `ALTO_CARRIL` que espera `pulsar`.
     let punto_en = |pos: egui::Pos2| -> timeline::Punto {
         let rel = pos - rect.min;
-        let fila = fila_en_y(&filas, y_audio - rect.min.y, scroll, rel.y).unwrap_or(0);
-        punto_en_fila(rel.x - gutter_ancho, filas[fila].modelo)
+        let fila = fila_en_y(&filas, y_filas - rect.min.y, scroll, rel.y).unwrap_or(0);
+        let modelo = filas.get(fila).map_or(0, |fila| fila.modelo);
+        punto_en_fila(rel.x - gutter_ancho, modelo)
     };
     // La pulsación se mide en su origen, no en la posición actual: egui
     // declara el arrastre tras mover >6 px y a esas alturas el puntero ya
@@ -1445,6 +1437,7 @@ mod tests {
                 color: egui::Color32::WHITE,
                 alto: 40.0,
                 modelo: 0,
+                tipo: super::TipoFila::Hablante,
             },
             super::Fila {
                 id: "sp1".into(),
@@ -1453,6 +1446,7 @@ mod tests {
                 color: egui::Color32::WHITE,
                 alto: 36.0,
                 modelo: 1,
+                tipo: super::TipoFila::Hablante,
             },
         ];
         let origen = Point::new(
@@ -1482,6 +1476,7 @@ mod tests {
             color: egui::Color32::WHITE,
             alto: 40.0,
             modelo: 2,
+            tipo: super::TipoFila::Hablante,
         };
         // Con keybind: va al frente para sobrevivir al truncado del gutter.
         assert_eq!(super::etiqueta_fila(&fila("Shadow", "2")), "2 Shadow");
@@ -1542,8 +1537,9 @@ mod tests {
     #[test]
     fn arrastre_termina_en_el_tiempo_soltado_y_es_un_paso() {
         let mut editor = editor();
-        let y =
-            super::ALTO_REGLA + crate::timeline::ALTO_CARRIL + crate::timeline::ALTO_CARRIL / 2.0;
+        // La única fila es la franja sin asignar (el proyecto del fixture no
+        // tiene hablantes): fila 0.
+        let y = super::ALTO_REGLA + crate::timeline::ALTO_CARRIL / 2.0;
         let x_inicio = editor.vista.x_de(1.5);
         let x_fin = editor.vista.x_de(2.5);
 
@@ -1583,7 +1579,7 @@ mod tests {
     }
 
     #[test]
-    fn el_scroll_deja_el_audio_fijo_y_mueve_solo_las_demas_filas() {
+    fn el_scroll_desplaza_todas_las_filas_por_igual() {
         use super::Fila;
         let filas = |alto: f32| Fila {
             id: String::new(),
@@ -1592,25 +1588,26 @@ mod tests {
             color: egui::Color32::WHITE,
             alto,
             modelo: 0,
+            tipo: super::TipoFila::Hablante,
         };
         let filas = vec![filas(56.0), filas(56.0), filas(56.0), filas(32.0)];
         // Sin scroll las filas nacen bajo la regla, una tras otra.
         assert_eq!(y_de_fila(&filas, 0, 100.0, 0.0), 100.0);
         assert_eq!(y_de_fila(&filas, 1, 100.0, 0.0), 156.0);
         assert_eq!(y_de_fila(&filas, 2, 100.0, 0.0), 212.0);
-        // Con scroll el audio no se mueve; las demás suben.
-        assert_eq!(y_de_fila(&filas, 0, 100.0, 56.0), 100.0);
+        // Con scroll todo sube por igual: el audio ya no es una fila fija.
+        assert_eq!(y_de_fila(&filas, 0, 100.0, 56.0), 44.0);
         assert_eq!(y_de_fila(&filas, 1, 100.0, 56.0), 100.0);
         assert_eq!(y_de_fila(&filas, 2, 100.0, 56.0), 156.0);
-        // El hit-test inverso coincide con lo visible: sobre la regla no hay
-        // fila, la banda del audio sigue siendo la fila 0 y bajo ella la
-        // fila que se ve es la desplazada.
-        assert_eq!(fila_en_y(&filas, 26.0, 0.0, 10.0), None);
-        assert_eq!(fila_en_y(&filas, 26.0, 0.0, 26.0 + 28.0), Some(0));
-        assert_eq!(fila_en_y(&filas, 26.0, 0.0, 82.0 + 28.0), Some(1));
-        assert_eq!(fila_en_y(&filas, 26.0, 56.0, 26.0 + 28.0), Some(0));
-        assert_eq!(fila_en_y(&filas, 26.0, 56.0, 82.0 + 28.0), Some(2));
-        assert_eq!(fila_en_y(&filas, 26.0, 56.0, 138.0 + 16.0), Some(3));
+        // El hit-test inverso coincide con lo visible.
+        assert_eq!(fila_en_y(&filas, 100.0, 0.0, 120.0), Some(0));
+        assert_eq!(fila_en_y(&filas, 100.0, 0.0, 160.0), Some(1));
+        assert_eq!(fila_en_y(&filas, 100.0, 0.0, 290.0), Some(3));
+        assert_eq!(fila_en_y(&filas, 100.0, 0.0, 310.0), None);
+        assert_eq!(fila_en_y(&filas, 100.0, 56.0, 50.0), Some(0));
+        assert_eq!(fila_en_y(&filas, 100.0, 56.0, 120.0), Some(1));
+        assert_eq!(fila_en_y(&filas, 100.0, 56.0, 230.0), Some(3));
+        assert_eq!(fila_en_y(&filas, 100.0, 56.0, 250.0), None);
     }
 
     #[test]

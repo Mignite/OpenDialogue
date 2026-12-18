@@ -34,6 +34,7 @@ fn abrir_ajustes_desde_el_menu_no_cierra_la_capa() {
                         en_inicio: true,
                         proyecto: None,
                         sucio: false,
+                        sin_asignar: 0,
                     },
                 );
                 if elegido == Some(Comando::Ajustes) {

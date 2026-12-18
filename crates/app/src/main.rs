@@ -522,6 +522,10 @@ impl eframe::App for RustyDialogue {
             Pantalla::Editor(editor) => !editor_app::guardado(editor),
             Pantalla::Inicio(_) => false,
         };
+        let sin_asignar = match &self.pantalla {
+            Pantalla::Editor(editor) => editor_app::sin_asignar(editor),
+            Pantalla::Inicio(_) => 0,
+        };
         let comando_menu = ui::chrome::mostrar(
             ctx,
             textos,
@@ -530,6 +534,7 @@ impl eframe::App for RustyDialogue {
                 en_inicio: matches!(self.pantalla, Pantalla::Inicio(_)),
                 proyecto,
                 sucio,
+                sin_asignar,
             },
         );
         if let Some(comando) = comando_menu {

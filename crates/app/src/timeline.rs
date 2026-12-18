@@ -263,10 +263,10 @@ pub fn carril_en(y: f32) -> Option<usize> {
     Some(((y - ALTO_REGLA) / ALTO_CARRIL) as usize)
 }
 
-/// Fila bajo una `y`, acotada a los carriles que existen (0 = audio,
-/// 1 = sin asignar, 2.. = hablantes: el máximo es `hablantes + 1`).
+/// Fila bajo una `y`, acotada a los carriles que existen: 0.. son hablantes y
+/// la última (`hablantes`) es la franja sin asignar.
 pub fn fila_de_carril(y: f32, hablantes: usize) -> i32 {
-    carril_en(y).unwrap_or(0).min(hablantes + 1) as i32
+    carril_en(y).unwrap_or(0).min(hablantes) as i32
 }
 
 /// Clip bajo `x` en el carril dado. El de arriba (el más reciente en el vector)
@@ -386,9 +386,9 @@ mod tests {
         assert_eq!(carril_en(ALTO_REGLA - 1.0), None);
         assert_eq!(carril_en(ALTO_REGLA + 1.0), Some(0));
         assert_eq!(carril_en(ALTO_REGLA + ALTO_CARRIL + 1.0), Some(1));
-        // La fila se acota a los carriles que existen: no hay fila 9 con un
-        // solo hablante.
-        assert_eq!(fila_de_carril(ALTO_REGLA + 40.0 * ALTO_CARRIL, 1), 2);
+        // La fila se acota a los carriles que existen: con un solo hablante
+        // el máximo es 1 (la franja sin asignar), no 9.
+        assert_eq!(fila_de_carril(ALTO_REGLA + 40.0 * ALTO_CARRIL, 1), 1);
     }
 
     #[test]

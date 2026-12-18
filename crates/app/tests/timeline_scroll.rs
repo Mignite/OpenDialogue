@@ -41,17 +41,21 @@ fn caption(id: &str, inicio: f64, fin: f64, texto: &str, hablante: &str) -> rod_
     }
 }
 
-/// Textos dibujados en el último frame, con su rect en coordenadas del panel.
+/// Textos visibles en el último frame, con su rect de pantalla (recortado a
+/// lo que de verdad se ve: un texto fuera del clip de su región no cuenta).
 fn textos_de(h: &egui_kittest::Harness<'_, EditorApp>) -> Vec<(String, egui::Rect)> {
     h.output()
         .shapes
         .iter()
         .filter_map(|recorte| {
             if let egui::Shape::Text(texto) = &recorte.shape {
-                Some((
-                    texto.galley.job.text.clone(),
-                    texto.galley.rect.translate(texto.pos.to_vec2()),
-                ))
+                let rect = texto.galley.rect.translate(texto.pos.to_vec2());
+                let visible = rect.intersect(recorte.clip_rect);
+                if visible.is_negative() {
+                    None
+                } else {
+                    Some((texto.galley.job.text.clone(), visible))
+                }
             } else {
                 None
             }
@@ -110,7 +114,7 @@ fn harness_con_scroll(scroll: f32, editor: EditorApp) -> egui_kittest::Harness<'
 }
 
 #[test]
-fn al_desplazar_las_pistas_el_audio_no_se_sube_a_la_barra() {
+fn al_desplazar_las_pistas_nada_se_pinta_sobre_la_barra_ni_la_regla() {
     let captions = (0..24)
         .map(|i| {
             let inicio = i as f64 * 2.0;
@@ -123,26 +127,23 @@ fn al_desplazar_las_pistas_el_audio_no_se_sube_a_la_barra() {
             )
         })
         .collect();
-    // Una fila de pista (56 px): en el bug, el nombre del audio quedaba
-    // centrado sobre la barra de herramientas.
     let h = harness_con_scroll(56.0, editor(4, captions));
     let textos = textos_de(&h);
-    // Mientras el hilo analiza, la etiqueta es «Audio…»: vale el prefijo.
-    let audio = *textos
-        .iter()
-        .find(|(texto, _)| texto.starts_with(EN.pista_audio))
-        .map(|(_, rect)| rect)
-        .expect("la fila de audio se dibuja");
     let barra = *buscar(&textos, &EN.timeline.to_uppercase());
     let regla = *buscar(&textos, &EN.tiempo.to_uppercase());
-    assert!(
-        !pisan(audio, barra),
-        "el audio se pintó sobre la barra: {audio:?} vs {barra:?}"
-    );
-    assert!(
-        audio.min.y > regla.max.y,
-        "el audio quedó sobre la regla: {audio:?} vs {regla:?}"
-    );
+    for (texto, rect) in &textos {
+        if !texto.starts_with("Texto de la línea") {
+            continue;
+        }
+        assert!(
+            !pisan(*rect, barra),
+            "{texto} se pintó sobre la barra: {rect:?} vs {barra:?}"
+        );
+        assert!(
+            rect.min.y >= regla.max.y - 0.5,
+            "{texto} quedó sobre la regla: {rect:?} vs {regla:?}"
+        );
+    }
     assert_sin_solapes(&textos);
 }
 

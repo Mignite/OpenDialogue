@@ -189,19 +189,15 @@ pub fn pulsar(
     let Some(carril) = carril_en(punto.y) else {
         return Respuesta::Buscar(vista.tiempo_de(punto.x).max(0.0));
     };
-    // La fila 0 es la de audio: no lleva captions, así que clicar la onda
-    // busca siempre, aunque un sin asignar ocupe ese tiempo en su propia fila.
-    if carril == 0 {
-        return Respuesta::Buscar(vista.tiempo_de(punto.x).max(0.0));
-    }
 
     let agrupacion = rod_core::agrupar_captions_por_carril(&proyecto.captions, &proyecto.hablantes);
-    let captions = if carril == 1 {
+    // Filas del modelo: 0.. por hablante y la última es la franja sin asignar.
+    let captions = if carril == proyecto.hablantes.len() {
         agrupacion.sin_asignar
     } else {
         proyecto
             .hablantes
-            .get(carril - 2)
+            .get(carril)
             .and_then(|hablante| agrupacion.por_hablante.get(&hablante.id).cloned())
             .unwrap_or_default()
     };
@@ -382,13 +378,15 @@ fn aplicar_bloque(
         .iter()
         .map(|original| (original.id.clone(), original.fila))
         .collect();
-    let destinos = filas_destino_relativas(&filas, shift, proyecto.hablantes.len() as i32 + 1);
+    let destinos = filas_destino_relativas(&filas, shift, proyecto.hablantes.len() as i32);
     // Id por fila, resuelto antes de tocar los captions: mientras se muta
-    // `captions` no se puede leer `hablantes` del mismo proyecto. La fila 0
-    // (audio) y la 1 (sin asignar) no tienen hablante.
-    let hablante_por_fila: Vec<Option<String>> = std::iter::once(None)
+    // `captions` no se puede leer `hablantes` del mismo proyecto. La última
+    // fila (franja sin asignar) no tiene hablante.
+    let hablante_por_fila: Vec<Option<String>> = proyecto
+        .hablantes
+        .iter()
+        .map(|h| Some(h.id.clone()))
         .chain(std::iter::once(None))
-        .chain(proyecto.hablantes.iter().map(|h| Some(h.id.clone())))
         .collect();
 
     let mut cambio = false;
@@ -515,19 +513,18 @@ mod tests {
     }
 
     #[test]
-    fn pulsar_en_la_fila_de_audio_busca_aunque_haya_un_sin_asignar() {
-        // cap-1 (sin asignar) ya no vive en la fila de audio: clicar la onda
-        // sobre su tiempo busca, no lo selecciona ni lo arrastra.
-        match pulsar(&proyecto(), vista(), Punto::new(100.0, y_de(0)), &[], true) {
-            Respuesta::Buscar(t) => assert!((t - 2.0).abs() < 1e-9),
-            otro => panic!("se esperaba Buscar, llegó {otro:?}"),
-        }
+    fn pulsar_en_la_franja_sin_asignar_agarra_sus_captions() {
+        // La última fila del modelo es la franja sin asignar: cap-1 vive ahí
+        // y se agarra como cualquier clip.
+        let (arrastre, seleccion) = empezar(&proyecto(), Punto::new(100.0, y_de(2)), &[]);
+        assert!(matches!(arrastre.modo, Modo::Bloque { .. }));
+        assert_eq!(seleccion, vec!["cap-1".to_string()]);
     }
 
     #[test]
     fn pulsar_el_cuerpo_de_un_clip_prepara_un_bloque() {
         let proyecto = proyecto();
-        let (arrastre, seleccion) = empezar(&proyecto, Punto::new(100.0, y_de(1)), &[]);
+        let (arrastre, seleccion) = empezar(&proyecto, Punto::new(100.0, y_de(2)), &[]);
         assert!(matches!(arrastre.modo, Modo::Bloque { .. }));
         assert_eq!(seleccion, vec!["cap-1".to_string()]);
         assert!(
@@ -541,7 +538,7 @@ mod tests {
         let proyecto = proyecto();
         let (izquierdo, _) = empezar(
             &proyecto,
-            Punto::new(50.0 + AGARRE_BORDE - 1.0, y_de(1)),
+            Punto::new(50.0 + AGARRE_BORDE - 1.0, y_de(2)),
             &[],
         );
         match izquierdo.modo {
@@ -551,7 +548,7 @@ mod tests {
 
         let (derecho, _) = empezar(
             &proyecto,
-            Punto::new(150.0 - AGARRE_BORDE + 1.0, y_de(1)),
+            Punto::new(150.0 - AGARRE_BORDE + 1.0, y_de(2)),
             &[],
         );
         match derecho.modo {
@@ -564,7 +561,7 @@ mod tests {
     fn pulsar_un_clip_ya_seleccionado_mueve_toda_la_seleccion() {
         let proyecto = proyecto();
         let seleccion = vec!["cap-1".to_string(), "cap-2".to_string()];
-        let (arrastre, ids) = empezar(&proyecto, Punto::new(100.0, y_de(1)), &seleccion);
+        let (arrastre, ids) = empezar(&proyecto, Punto::new(100.0, y_de(2)), &seleccion);
         match arrastre.modo {
             Modo::Bloque { originales, .. } => assert_eq!(originales.len(), 2),
             otro => panic!("se esperaba un bloque, llegó {otro:?}"),
@@ -575,10 +572,10 @@ mod tests {
     #[test]
     fn arrastrar_el_borde_derecho_alarga_sin_tocar_el_inicio() {
         let mut proyecto = proyecto();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(150.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(150.0, y_de(2)), &[]);
 
         // Hasta x=250 -> 5 s.
-        assert!(arrastre.aplicar(&mut proyecto, marco(250.0, y_de(1))));
+        assert!(arrastre.aplicar(&mut proyecto, marco(250.0, y_de(2))));
         let editado = caption(&proyecto, "cap-1");
         assert!((editado.fin - 5.0).abs() < 1e-6, "fin = {}", editado.fin);
         assert!((editado.inicio - 1.0).abs() < 1e-6);
@@ -587,10 +584,10 @@ mod tests {
     #[test]
     fn el_borde_no_puede_cruzar_el_borde_contrario() {
         let mut proyecto = proyecto();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(50.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(50.0, y_de(2)), &[]);
 
         // Muy a la derecha: el inicio se queda a DURACION_MINIMA del fin.
-        assert!(arrastre.aplicar(&mut proyecto, marco(400.0, y_de(1))));
+        assert!(arrastre.aplicar(&mut proyecto, marco(400.0, y_de(2))));
         let editado = caption(&proyecto, "cap-1");
         assert!((editado.inicio - (editado.fin - 0.1)).abs() < 1e-6);
         assert!(editado.inicio <= editado.fin);
@@ -600,8 +597,8 @@ mod tests {
     fn soltar_donde_se_pulso_no_cambia_nada() {
         let mut proyecto = proyecto();
         let antes = proyecto.clone();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(1)), &[]);
-        assert!(!arrastre.aplicar(&mut proyecto, marco(100.0, y_de(1))));
+        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(2)), &[]);
+        assert!(!arrastre.aplicar(&mut proyecto, marco(100.0, y_de(2))));
         assert_eq!(proyecto.captions, antes.captions);
     }
 
@@ -609,10 +606,10 @@ mod tests {
     fn el_bloque_se_mueve_sin_deformarse() {
         let mut proyecto = proyecto();
         let seleccion = vec!["cap-1".to_string(), "cap-2".to_string()];
-        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(1)), &seleccion);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(2)), &seleccion);
 
         // +50 px = +1 s.
-        assert!(arrastre.aplicar(&mut proyecto, marco(150.0, y_de(1))));
+        assert!(arrastre.aplicar(&mut proyecto, marco(150.0, y_de(2))));
         let primero = caption(&proyecto, "cap-1");
         let segundo = caption(&proyecto, "cap-2");
         assert!((primero.inicio - 2.0).abs() < 1e-6);
@@ -627,9 +624,9 @@ mod tests {
     #[test]
     fn el_bloque_no_puede_irse_a_tiempo_negativo() {
         let mut proyecto = proyecto();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(2)), &[]);
 
-        assert!(arrastre.aplicar(&mut proyecto, marco(0.0, y_de(1))));
+        assert!(arrastre.aplicar(&mut proyecto, marco(0.0, y_de(2))));
         assert!(caption(&proyecto, "cap-1").inicio >= 0.0);
         assert!((caption(&proyecto, "cap-1").inicio - 0.0).abs() < 1e-6);
     }
@@ -641,7 +638,7 @@ mod tests {
         // con min > max entraba en pánico.
         proyecto.captions[0].inicio = 0.0;
         proyecto.captions[0].fin = 0.05;
-        let (arrastre, _) = empezar(&proyecto, Punto::new(1.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(1.0, y_de(2)), &[]);
         assert!(
             matches!(
                 arrastre.modo,
@@ -653,7 +650,7 @@ mod tests {
             "modo: {:?}",
             arrastre.modo
         );
-        let _ = arrastre.aplicar(&mut proyecto, marco(100.0, y_de(1)));
+        let _ = arrastre.aplicar(&mut proyecto, marco(100.0, y_de(2)));
         assert_eq!(caption(&proyecto, "cap-1").fin, 0.05);
     }
 
@@ -663,9 +660,9 @@ mod tests {
         proyecto.captions[0].inicio = 14.0;
         proyecto.captions[0].fin = 16.0;
         // x = 750 px -> 15 s, dentro del clip y más allá de los 15 s de video.
-        let (arrastre, _) = empezar(&proyecto, Punto::new(750.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(750.0, y_de(2)), &[]);
         assert!(
-            !arrastre.aplicar(&mut proyecto, marco(750.0, y_de(1))),
+            !arrastre.aplicar(&mut proyecto, marco(750.0, y_de(2))),
             "sin mover el ratón no puede cambiar nada"
         );
         let editado = caption(&proyecto, "cap-1");
@@ -676,10 +673,10 @@ mod tests {
     #[test]
     fn arrastrar_en_vertical_cambia_de_carril() {
         let mut proyecto = proyecto();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(2)), &[]);
 
-        // Del carril `—` al carril de Beto (fila 3).
-        assert!(arrastre.aplicar(&mut proyecto, marco(100.0, y_de(3))));
+        // Del carril sin asignar al carril de Beto (fila 1).
+        assert!(arrastre.aplicar(&mut proyecto, marco(100.0, y_de(1))));
         let editado = caption(&proyecto, "cap-1");
         assert_eq!(editado.hablante_id.as_deref(), Some("sp-2"));
         assert!(
@@ -692,28 +689,28 @@ mod tests {
     fn el_bloque_cede_en_el_borde_de_los_carriles() {
         let mut proyecto = proyecto();
         let seleccion = vec!["cap-1".to_string(), "cap-2".to_string()];
-        // Se agarra cap-2 (fila 2, de x=200 a 250) con los dos seleccionados.
-        let (arrastre, _) = empezar(&proyecto, Punto::new(225.0, y_de(2)), &seleccion);
+        // Se agarra cap-2 (fila 0, de x=200 a 250) con los dos seleccionados.
+        let (arrastre, _) = empezar(&proyecto, Punto::new(225.0, y_de(0)), &seleccion);
 
-        // Subir al carril `—`: cap-1 ya está en la fila 1, así que se queda y
-        // cap-2 baja a la 1; el desfase relativo se conserva.
-        assert!(arrastre.aplicar(&mut proyecto, marco(225.0, y_de(1))));
+        // Bajar a la franja sin asignar: cap-1 ya está en la fila 2, así que
+        // se queda y cap-2 baja a la 2; el desfase relativo se conserva.
+        assert!(arrastre.aplicar(&mut proyecto, marco(225.0, y_de(2))));
         assert!(caption(&proyecto, "cap-1").hablante_id.is_none());
         assert!(
             caption(&proyecto, "cap-2").hablante_id.is_none(),
-            "el bloque cedió en la fila 1, no se fue al audio"
+            "el bloque cedió en la franja sin asignar"
         );
     }
 
     #[test]
     fn el_snap_pega_el_bloque_al_vecino() {
         let mut proyecto = proyecto();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(100.0, y_de(2)), &[]);
 
         // cap-1 acaba en 2-4 s y cap-2 empieza en 4 s: el fin del bloque queda
         // a 0.03 s del vecino y el imán lo pega.
         let destino = 2.0 + 1.03;
-        assert!(arrastre.aplicar(&mut proyecto, marco(vista().x_de(destino), y_de(1))));
+        assert!(arrastre.aplicar(&mut proyecto, marco(vista().x_de(destino), y_de(2))));
         let editado = caption(&proyecto, "cap-1");
         assert!(
             (editado.fin - 4.0).abs() < 1e-6,
@@ -726,22 +723,22 @@ mod tests {
     #[test]
     fn la_marquesina_devuelve_los_captions_que_toca() {
         let proyecto = proyecto();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(40.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(40.0, y_de(2)), &[]);
         assert!(arrastre.es_marquesina());
 
         // De 0.8 s a 4.5 s cubre cap-1 (1-3) y el arranque de cap-2 (4-5), pero
         // cap-2 está en otra fila.
-        let ids = arrastre.ids_de_marquesina(&proyecto, marco(240.0, y_de(1)));
+        let ids = arrastre.ids_de_marquesina(&proyecto, marco(240.0, y_de(2)));
         assert_eq!(ids, vec!["cap-1".to_string()]);
 
-        let ids = arrastre.ids_de_marquesina(&proyecto, marco(240.0, y_de(2)));
+        let ids = arrastre.ids_de_marquesina(&proyecto, marco(240.0, y_de(0)));
         assert_eq!(ids, vec!["cap-1".to_string(), "cap-2".to_string()]);
     }
 
     #[test]
     fn un_clic_sin_moverse_no_es_una_marquesina() {
         let proyecto = proyecto();
-        let (arrastre, _) = empezar(&proyecto, Punto::new(40.0, y_de(1)), &[]);
+        let (arrastre, _) = empezar(&proyecto, Punto::new(40.0, y_de(2)), &[]);
         let origen = arrastre.origen().expect("la marquesina guarda su origen");
         assert!((origen.x - 40.0).abs() < 1e-6);
         // La app decide clic vs marquesina comparando el punto de soltar con

@@ -12,6 +12,13 @@ pub struct EstadoCabecera<'a> {
     pub en_inicio: bool,
     pub proyecto: Option<&'a str>,
     pub sucio: bool,
+    /// Captions sin hablante: se cuentan al lado del estado de guardado.
+    pub sin_asignar: usize,
+}
+
+/// Texto del contador de sin asignar; `None` con cero (sin ruido).
+pub fn contador_sin_asignar(n: usize, textos: &Textos) -> Option<String> {
+    (n > 0).then(|| format!("{n} {}", textos.sin_asignar))
 }
 
 /// Solo los menús, para pruebas de accesibilidad sin ventana.
@@ -181,6 +188,7 @@ pub fn mostrar(
                     } else {
                         format!("{} · {}", tema::acortar(proyecto, 40), textos.guardado)
                     };
+                    let contador = contador_sin_asignar(estado.sin_asignar, textos);
                     // Centro real de la ventana, no de la franja de arrastre:
                     // la franja empieza tras los menús y acababa desplazando
                     // el título hacia la derecha.
@@ -188,23 +196,47 @@ pub fn mostrar(
                     let fuente_titulo = tema::fuente(Estilo::Pequeno);
                     // `len() * size * 0,5` fallaba con títulos no ASCII: la
                     // galley da el ancho real de la cadena ya compuesta.
-                    let ancho_titulo = ui
-                        .painter()
-                        .layout_no_wrap(texto.clone(), fuente_titulo.clone(), tema::TEXTO_2)
-                        .size()
-                        .x;
+                    let medir = |texto: &str| {
+                        ui.painter()
+                            .layout_no_wrap(texto.to_owned(), fuente_titulo.clone(), tema::TEXTO_2)
+                            .size()
+                            .x
+                    };
+                    let ancho_titulo = medir(&texto);
+                    // Contador: hueco + punto de 8 px + hueco + texto.
+                    let ancho_contador = contador.as_deref().map_or(0.0, |contador| {
+                        tema::ESP_8 + tema::ESP_8 + tema::ESP_4 + medir(contador)
+                    });
+                    let x0 = centro.x - (ancho_titulo + ancho_contador) * 0.5;
                     ui.painter().circle_filled(
-                        egui::pos2(centro.x - ancho_titulo * 0.5 - tema::ESP_8, centro.y),
+                        egui::pos2(x0 - tema::ESP_8, centro.y),
                         tema::ESP_4,
                         color_punto_estado(estado.sucio),
                     );
                     ui.painter().text(
-                        centro,
-                        egui::Align2::CENTER_CENTER,
+                        egui::pos2(x0, centro.y),
+                        egui::Align2::LEFT_CENTER,
                         texto,
-                        fuente_titulo,
+                        fuente_titulo.clone(),
                         tema::TEXTO_2,
                     );
+                    if let Some(contador) = contador {
+                        // La bolita explica el contador: es el color de la
+                        // franja sin asignar del timeline.
+                        let x_punto = x0 + ancho_titulo + tema::ESP_8 + tema::ESP_4;
+                        ui.painter().circle_filled(
+                            egui::pos2(x_punto, centro.y),
+                            tema::ESP_4,
+                            tema::COLOR_SIN_HABLANTE,
+                        );
+                        ui.painter().text(
+                            egui::pos2(x_punto + tema::ESP_4 + tema::ESP_4, centro.y),
+                            egui::Align2::LEFT_CENTER,
+                            contador,
+                            fuente_titulo,
+                            tema::TEXTO_2,
+                        );
+                    }
                 }
 
                 ui.spacing_mut().item_spacing.x = 0.0;

@@ -440,6 +440,7 @@ pub fn construir_inicio(
                         en_inicio: true,
                         proyecto: None,
                         sucio: false,
+                        sin_asignar: 0,
                     },
                 );
                 egui::CentralPanel::default()
@@ -492,6 +493,7 @@ pub fn construir_editor(
                         en_inicio: false,
                         proyecto: Some(&nombre),
                         sucio: marco.sucio,
+                        sin_asignar: 0,
                     },
                 );
                 let formato = marco.formato;
@@ -518,6 +520,7 @@ pub fn construir_editor(
                 gpu: Arc::new(Mutex::new(None)),
                 formato: wgpu::TextureFormat::Rgba8Unorm,
                 sucio: true,
+                sin_asignar: 0,
                 ancho_eje: None,
             },
         );
@@ -585,6 +588,7 @@ pub fn capturar_ajustes(
                         en_inicio: true,
                         proyecto: None,
                         sucio: false,
+                        sin_asignar: 0,
                     },
                 );
                 egui::CentralPanel::default()
@@ -644,6 +648,7 @@ pub fn capturar_atajos(
                         en_inicio: true,
                         proyecto: None,
                         sucio: false,
+                        sin_asignar: 0,
                     },
                 );
                 egui::CentralPanel::default()
@@ -706,6 +711,7 @@ pub fn capturar_toast(
                         en_inicio: false,
                         proyecto: Some(&nombre_proyecto),
                         sucio: true,
+                        sin_asignar: 0,
                     },
                 );
                 let formato = marco.editor.formato;
@@ -734,6 +740,7 @@ pub fn capturar_toast(
                     gpu: Arc::new(Mutex::new(None)),
                     formato: wgpu::TextureFormat::Rgba8Unorm,
                     sucio: true,
+                    sin_asignar: 0,
                     ancho_eje: None,
                 },
                 toasts,

@@ -28,10 +28,9 @@ fn clic_en_un_clip_de_la_timeline_lo_selecciona() {
     let vista = rod_app::timeline::Vista::nueva(0.02);
     // Fila 1 = «sin asignar» (la 0 es el audio, que busca en vez de agarrar
     // captions); los tres captions del test no tienen hablante.
-    let punto = rod_app::timeline::Punto::new(
-        vista.x_de(1.2),
-        rod_app::timeline::ALTO_REGLA + rod_app::timeline::ALTO_CARRIL + 10.0,
-    );
+    // Sin hablantes, todo caption vive en la franja sin asignar: fila 0.
+    let punto =
+        rod_app::timeline::Punto::new(vista.x_de(1.2), rod_app::timeline::ALTO_REGLA + 10.0);
     let respuesta = rod_app::timeline::pulsar(app.proyecto(), vista, punto, &[], true);
     match respuesta {
         rod_app::timeline::Respuesta::Empezar { seleccion, .. } => {
