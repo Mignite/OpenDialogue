@@ -482,17 +482,23 @@ impl eframe::App for RustyDialogue {
             None => {}
         }
 
+        let textos = self.preferencias.idioma.textos();
         let proyecto = match &self.pantalla {
-            Pantalla::Editor(editor) => Some(editor_app::nombre_proyecto(editor)),
+            Pantalla::Editor(editor) => Some(editor_app::nombre_proyecto(
+                editor,
+                textos.proyecto_sin_nombre,
+            )),
             Pantalla::Inicio(_) => None,
         };
+        // Sin `.cdp` no hay nada guardado: la cabecera se pinta como sin
+        // guardar aunque el proyecto no tenga cambios.
         let sucio = match &self.pantalla {
-            Pantalla::Editor(editor) => editor_app::sucio(editor),
+            Pantalla::Editor(editor) => !editor_app::guardado(editor),
             Pantalla::Inicio(_) => false,
         };
         let comando_menu = ui::chrome::mostrar(
             ctx,
-            self.preferencias.idioma.textos(),
+            textos,
             &self.preferencias.atajos,
             ui::chrome::EstadoCabecera {
                 en_inicio: matches!(self.pantalla, Pantalla::Inicio(_)),

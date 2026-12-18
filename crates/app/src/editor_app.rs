@@ -1014,6 +1014,14 @@ pub fn sucio(state: &EditorApp) -> bool {
         || proyecto.presets != state.limpio.presets
 }
 
+/// ¿Hay un `.cdp` guardado y al día? Sin ruta no hay nada contra qué guardar:
+/// un video recién abierto no está «sucio», pero decir «Saved» mentiría. Lo
+/// usan la cabecera y la barra de estado; `sucio` a secas sigue gobernando
+/// las confirmaciones de cierre.
+pub fn guardado(state: &EditorApp) -> bool {
+    state.ruta_proyecto.is_some() && !sucio(state)
+}
+
 /// Estado de reproducción, para la política de repintado.
 pub fn pausado(state: &EditorApp) -> bool {
     state.paused
@@ -1024,12 +1032,16 @@ pub fn buscando(state: &EditorApp) -> bool {
     state.player.seeking()
 }
 
-/// Nombre visible en la cabecera: el del video abierto.
-pub fn nombre_proyecto(state: &EditorApp) -> &str {
-    std::path::Path::new(&state.video_path)
-        .file_name()
-        .and_then(|nombre| nombre.to_str())
-        .unwrap_or(&state.video_path)
+/// Nombre visible en la cabecera: el del proyecto (el `.cdp`), no
+/// el del video. Sin ruta guardada no hay nombre: `sin_nombre` («Unnamed»).
+pub fn nombre_proyecto<'a>(state: &'a EditorApp, sin_nombre: &'static str) -> &'a str {
+    state
+        .ruta_proyecto
+        .as_deref()
+        .and_then(|ruta| ruta.file_stem())
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(sin_nombre)
 }
 
 /// Seguro ante crash: cada 15 s, si hay cambios sin guardar, escribe una copia
@@ -5650,6 +5662,26 @@ mod tests {
         super::soltar_seleccion(&mut editor);
         assert!(!editor.texto.manual);
         assert!(!super::ModoSeleccion::de(&editor).es_duro());
+    }
+
+    #[test]
+    fn sin_proyecto_la_cabecera_dice_sin_nombre_y_no_guardado() {
+        let mut editor = editor_con_caption();
+        // Recién abierto desde un video: no hay cambios…
+        assert!(!super::sucio(&editor), "sin edición no está sucio");
+        // …pero tampoco hay nada guardado: «Saved» mentiría.
+        assert!(!super::guardado(&editor), "sin .cdp no hay guardado");
+        assert_eq!(super::nombre_proyecto(&editor, "Unnamed"), "Unnamed");
+
+        // Guardar a un .cdp: el título pasa a ser el del proyecto y sí hay guardado.
+        let ruta = std::env::temp_dir().join("rod-cabecera-proyecto.cdp");
+        super::guardar_en(&mut editor, ruta.clone());
+        assert!(super::guardado(&editor));
+        assert_eq!(
+            super::nombre_proyecto(&editor, "Unnamed"),
+            "rod-cabecera-proyecto"
+        );
+        let _ = std::fs::remove_file(&ruta);
     }
 
     #[test]

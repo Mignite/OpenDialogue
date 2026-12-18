@@ -3,7 +3,7 @@
 use egui::{RichText, Vec2};
 
 use crate::comandos::{Comando, MapaAtajos};
-use crate::editor_app::{EditorApp, MensajeEditor, VELOCIDADES, sucio};
+use crate::editor_app::{EditorApp, MensajeEditor, VELOCIDADES, guardado};
 use crate::textos::Textos;
 use crate::ui::kit::{self, Icono};
 use crate::ui::tema::{self, Estilo};
@@ -277,10 +277,10 @@ pub fn barra_estado(ui: &mut egui::Ui, state: &EditorApp, textos: &Textos) {
             .color(tema::TEXTO_3),
         );
         ui.label(
-            RichText::new(if sucio(state) {
-                textos.sin_guardar
-            } else {
+            RichText::new(if guardado(state) {
                 textos.guardado
+            } else {
+                textos.sin_guardar
             })
             .font(tema::fuente(Estilo::Pequeno))
             .color(tema::TEXTO_3),

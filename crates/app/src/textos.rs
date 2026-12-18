@@ -119,6 +119,8 @@ pub struct Textos {
     pub sin_asignar: &'static str,
     /// Filtro de la lista: solo líneas por encima de `CPS_MAXIMO`.
     pub cps_alto: &'static str,
+    /// Título de cabecera cuando el proyecto aún no tiene `.cdp` guardado.
+    pub proyecto_sin_nombre: &'static str,
     pub biblioteca: &'static str,
     pub sets_hablantes: &'static str,
     pub buscar_biblioteca: &'static str,
@@ -332,6 +334,7 @@ pub const ES: Textos = Textos {
     escuchar_solo: "Escuchar solo",
     sin_asignar: "Sin asignar",
     cps_alto: "CPS alto",
+    proyecto_sin_nombre: "Sin nombre",
     biblioteca: "Biblioteca",
     sets_hablantes: "Sets de hablantes",
     buscar_biblioteca: "Buscar por nombre o fuente…",
@@ -539,6 +542,7 @@ pub const EN: Textos = Textos {
     escuchar_solo: "Solo",
     sin_asignar: "Unassigned",
     cps_alto: "High CPS",
+    proyecto_sin_nombre: "Unnamed",
     biblioteca: "Library",
     sets_hablantes: "Speaker sets",
     buscar_biblioteca: "Search by name or font…",
@@ -958,6 +962,7 @@ mod tests {
             assert!(!tabla.sin_estilo.is_empty());
             assert!(!tabla.tiempo.is_empty());
             assert!(!tabla.pista_audio.is_empty());
+            assert!(!tabla.proyecto_sin_nombre.is_empty());
             assert!(tabla.solapes(1).starts_with('1'));
             assert!(tabla.fecha_recuperacion("hace 3 min", 2).contains("2"));
         }
