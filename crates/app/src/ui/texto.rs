@@ -174,9 +174,8 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
     let mut mensajes = Vec::new();
     sincronizar_objetivo(state);
     let objetivo = EstadoTexto::objetivo(state);
-    // El punto usa el mismo color de identidad que la barra de la lista: el
-    // campo `color` del hablante es solo para leer proyectos viejos y suele
-    // estar vacío (blanco), así que no representa la identidad en la UI.
+    // El punto usa el color de identidad del hablante (el de su preset): el
+    // campo `color` guardado es de proyectos viejos y ya no manda en la UI.
     let (nombre, color) = objetivo
         .as_ref()
         .and_then(|id| {
@@ -194,7 +193,11 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                 .map(|(indice, hablante)| {
                     (
                         hablante.nombre.clone(),
-                        tema::color(rod_core::color_identidad(hablante, indice)),
+                        tema::color(&rod_core::color_identidad(
+                            hablante,
+                            indice,
+                            &proyecto.presets,
+                        )),
                     )
                 })
         })

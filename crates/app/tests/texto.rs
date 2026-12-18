@@ -132,7 +132,11 @@ fn punto_del_chip_usa_el_color_de_identidad_no_el_hex_del_proyecto() {
     let mut app = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
         .expect("abre el clip de prueba");
     rod_app::editor_app::update(&mut app, MensajeEditor::Seleccionar("cap-1".into()));
-    let esperado = tema::color(rod_core::color_identidad(&app.proyecto().hablantes[0], 0));
+    let esperado = tema::color(&rod_core::color_identidad(
+        &app.proyecto().hablantes[0],
+        0,
+        &app.proyecto().presets,
+    ));
 
     let mut h = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))

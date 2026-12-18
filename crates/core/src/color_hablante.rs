@@ -1,14 +1,10 @@
-﻿//! Color efectivo de un hablante en la UI.
+//! Color efectivo de un hablante en la UI.
 
 use crate::{Hablante, PresetAss};
 
-/// Color efectivo de un hablante: el de su preset `.ass`, o blanco si no tiene.
-///
-/// `Hablante.color` existe solo para leer proyectos viejos: el formato `.ass`
-/// no tiene noción de color de hablante, así que usar ese campo haría que la UI
-/// mostrara un color que el archivo exportado no tiene.
-/// Colores de identidad de la UI (no del texto del subtítulo). Doce muestras
-/// accesibles sobre fondo oscuro; el azul de acento queda reservado.
+// La identidad visual sale del preset asignado (ver `color_identidad`); la
+// paleta de doce muestras accesibles sobre fondo oscuro es el respaldo para
+// proyectos viejos sin preset. El azul de acento queda reservado.
 pub fn paleta_identidad() -> &'static [&'static str] {
     &[
         "#FF6B4A", "#FFB020", "#C8E02B", "#34D36B", "#00C9A7", "#22D3EE", "#4FA8FF", "#6C7BFF",
@@ -23,19 +19,31 @@ pub fn es_color_de_paleta(hex: &str) -> bool {
         .any(|paleta| paleta.eq_ignore_ascii_case(hex.trim()))
 }
 
-/// Color de identidad: el elegido por el usuario si está en la paleta; si no,
-/// el que le toca por su posición en el proyecto. Determinista y sin campo
-/// nuevo en el `.cdp`.
-pub fn color_identidad(hablante: &Hablante, indice: usize) -> &'static str {
+/// Color de identidad en la UI: el color principal del preset asignado (el
+/// mismo con que se pinta su texto en el `.ass`), para que el hablante se
+/// reconozca por el color con el que habla; dos hablantes con el mismo
+/// estilo comparten color a propósito. Sin preset válido manda el color de
+/// paleta guardado en proyectos viejos; si tampoco hay, el de la paleta por
+/// posición. Determinista y sin campo nuevo en el `.cdp`.
+pub fn color_identidad(hablante: &Hablante, indice: usize, presets: &[PresetAss]) -> String {
+    if let Some(color) = hablante
+        .preset_id
+        .as_deref()
+        .and_then(|id| presets.iter().find(|preset| preset.id == id))
+        .map(|preset| preset.color.trim())
+        .filter(|color| !color.is_empty())
+    {
+        return color.to_string();
+    }
     if es_color_de_paleta(&hablante.color) {
-        paleta_identidad()
+        return paleta_identidad()
             .iter()
             .copied()
             .find(|paleta| paleta.eq_ignore_ascii_case(hablante.color.trim()))
             .unwrap_or(paleta_identidad()[0])
-    } else {
-        paleta_identidad()[indice % paleta_identidad().len()]
+            .to_string();
     }
+    paleta_identidad()[indice % paleta_identidad().len()].to_string()
 }
 
 pub fn color_hablante(hablante: &Hablante, presets: &[PresetAss]) -> String {
@@ -149,8 +157,8 @@ mod tests {
         use super::color_identidad;
 
         let h = hablante_color(Some("#FF4FA3"));
-        assert_eq!(color_identidad(&h, 0), "#FF4FA3");
-        assert_eq!(color_identidad(&h, 5), "#FF4FA3");
+        assert_eq!(color_identidad(&h, 0, &[]), "#FF4FA3");
+        assert_eq!(color_identidad(&h, 5, &[]), "#FF4FA3");
     }
 
     #[test]
@@ -158,13 +166,51 @@ mod tests {
         use super::{color_identidad, es_color_de_paleta};
 
         for i in 0..12 {
-            let color = color_identidad(&hablante_color(None), i);
-            assert!(es_color_de_paleta(color));
-            assert_ne!(color, color_identidad(&hablante_color(None), (i + 1) % 12));
+            let color = color_identidad(&hablante_color(None), i, &[]);
+            assert!(es_color_de_paleta(&color));
+            assert_ne!(
+                color,
+                color_identidad(&hablante_color(None), (i + 1) % 12, &[])
+            );
         }
         assert_eq!(
-            color_identidad(&hablante_color(None), 12),
-            color_identidad(&hablante_color(None), 0)
+            color_identidad(&hablante_color(None), 12, &[]),
+            color_identidad(&hablante_color(None), 0, &[])
         );
+    }
+
+    #[test]
+    fn el_color_del_preset_manda_sobre_la_paleta_guardada_y_el_indice() {
+        use super::color_identidad;
+
+        // Con preset azul, la identidad es su color principal aunque el
+        // campo viejo guarde otro de paleta.
+        let h = hablante(Some("p-azul"), "#FF4FA3");
+        assert_eq!(color_identidad(&h, 0, &[rojo(), azul()]), "#4EA8E8");
+    }
+
+    #[test]
+    fn sin_preset_o_con_un_id_que_no_existe_manda_la_paleta() {
+        use super::color_identidad;
+
+        let sin_preset = hablante(None, "#FF4FA3");
+        assert_eq!(color_identidad(&sin_preset, 2, &[rojo()]), "#FF4FA3");
+
+        let fantasma = hablante(Some("p-fantasma"), "#FF4FA3");
+        assert_eq!(color_identidad(&fantasma, 2, &[rojo()]), "#FF4FA3");
+    }
+
+    #[test]
+    fn un_preset_con_color_vacio_cae_a_la_paleta() {
+        use super::color_identidad;
+
+        let vacio = PresetAss {
+            id: "p-vacio".into(),
+            nombre: "Vacío".into(),
+            color: String::new(),
+            ..preset_por_defecto()
+        };
+        let h = hablante(Some("p-vacio"), "#FF4FA3");
+        assert_eq!(color_identidad(&h, 0, &[vacio]), "#FF4FA3");
     }
 }

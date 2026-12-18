@@ -144,7 +144,11 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                                 ui.painter().circle_filled(
                                     punto.center(),
                                     tema::TAMANO_PUNTO_ESTILO * 0.5,
-                                    tema::color(rod_core::color_identidad(hablante, indice)),
+                                    tema::color(&rod_core::color_identidad(
+                                        hablante,
+                                        indice,
+                                        &state.editor.proyecto().presets,
+                                    )),
                                 );
                                 respuesta.on_hover_text(&hablante.nombre);
                             }

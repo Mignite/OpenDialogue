@@ -413,12 +413,13 @@ fn pintar_borde_punteado(painter: &egui::Painter, rect: egui::Rect, color: Color
 pub fn color_borde_clip(
     hablante: Option<(usize, &rod_core::Hablante)>,
     seleccionado: bool,
+    presets: &[rod_core::PresetAss],
 ) -> egui::Color32 {
     if seleccionado {
         return tema::ACENTO;
     }
     hablante.map_or(tema::COLOR_SIN_HABLANTE, |(indice, hablante)| {
-        tema::color(rod_core::color_identidad(hablante, indice))
+        tema::color(&rod_core::color_identidad(hablante, indice, presets))
     })
 }
 
@@ -670,7 +671,11 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             hablante.id.clone(),
             nombre,
             hablante.tecla.clone(),
-            tema::color(rod_core::color_identidad(hablante, indice)),
+            tema::color(&rod_core::color_identidad(
+                hablante,
+                indice,
+                &proyecto.presets,
+            )),
             indice + 2,
             config.pistas_colapsadas.contains(&hablante.id),
             &mut filas,
@@ -932,7 +937,11 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         });
         let seleccionado = state.editor.seleccion.contains(&caption.id);
         let color = identidad.map_or(tema::DIM, |(indice, hablante)| {
-            tema::color(rod_core::color_identidad(hablante, indice))
+            tema::color(&rod_core::color_identidad(
+                hablante,
+                indice,
+                &proyecto.presets,
+            ))
         });
         let relleno = if identidad.is_some() {
             tema::mezclar(color, tema::SUPERFICIE, 0.78)
@@ -957,7 +966,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                     } else {
                         tema::GROSOR_BORDE
                     },
-                    color_borde_clip(identidad, seleccionado),
+                    color_borde_clip(identidad, seleccionado, &proyecto.presets),
                 ),
                 egui::StrokeKind::Inside,
             );

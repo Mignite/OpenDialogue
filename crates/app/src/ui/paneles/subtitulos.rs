@@ -283,7 +283,13 @@ fn dibujar_lista(
                         .hablante_id
                         .as_deref()
                         .and_then(|id| proyecto.hablantes.iter().position(|h| h.id == id))
-                        .map(|i| tema::color(rod_core::color_identidad(&proyecto.hablantes[i], i)))
+                        .map(|i| {
+                            tema::color(&rod_core::color_identidad(
+                                &proyecto.hablantes[i],
+                                i,
+                                &proyecto.presets,
+                            ))
+                        })
                         .unwrap_or(tema::TEXTO_3);
                     // `available_width` ya descuenta la scrollbar cuando egui
                     // la muestra: el ESP_12 restante es el padding derecho de
