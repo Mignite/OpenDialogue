@@ -64,6 +64,73 @@ fn el_gutter_muestra_el_keybind_junto_al_nombre_del_hablante() {
     );
 }
 
+#[test]
+fn clic_en_el_minimapa_reencuadra_la_vista() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        .build_ui_state(
+            |ui, app: &mut EditorApp| {
+                let msgs = rod_app::ui::timeline::mostrar(ui, app, &ES);
+                for m in msgs {
+                    rod_app::editor_app::update(app, m);
+                }
+            },
+            app(),
+        );
+    h.run();
+    // Zoom dentro: la ventana visible es media duración.
+    let _ =
+        rod_app::editor_app::update(h.state_mut(), rod_app::editor_app::MensajeEditor::Zoom(2.0));
+    h.run();
+
+    let x_ventana = |h: &egui_kittest::Harness<EditorApp>| {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|forma| match &forma.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill
+                        == rod_app::ui::tema::mezclar(
+                            rod_app::ui::tema::ACENTO,
+                            rod_app::ui::tema::FONDO,
+                            0.85,
+                        ) =>
+                {
+                    Some(rect.rect.min.x)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("la ventana del minimapa se pinta")
+    };
+    let antes = x_ventana(&h);
+
+    // La franja del minimapa va bajo las filas: en 700 px de alto, 676..692.
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(900.0, 684.0)));
+    h.step();
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: egui::pos2(900.0, 684.0),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.step();
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: egui::pos2(900.0, 684.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.run();
+
+    assert!(
+        x_ventana(&h) > antes + 100.0,
+        "clicar el minimapa reencuadra la ventana a la derecha"
+    );
+}
+
 fn clic_sin_arrastre(x: f32, y: f32) -> (f64, Vec<String>, bool) {
     let (tiempo, seleccion, pendiente, _, _) = clic_con(app(), x, y);
     (tiempo, seleccion, pendiente)

@@ -127,7 +127,12 @@ fn al_desplazar_las_pistas_el_audio_no_se_sube_a_la_barra() {
     // centrado sobre la barra de herramientas.
     let h = harness_con_scroll(56.0, editor(4, captions));
     let textos = textos_de(&h);
-    let audio = *buscar(&textos, EN.pista_audio);
+    // Mientras el hilo analiza, la etiqueta es «Audio…»: vale el prefijo.
+    let audio = *textos
+        .iter()
+        .find(|(texto, _)| texto.starts_with(EN.pista_audio))
+        .map(|(_, rect)| rect)
+        .expect("la fila de audio se dibuja");
     let barra = *buscar(&textos, &EN.timeline.to_uppercase());
     let regla = *buscar(&textos, &EN.tiempo.to_uppercase());
     assert!(

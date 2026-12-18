@@ -684,14 +684,25 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
 
     let y_audio = rect.min.y + ALTO_REGLA;
     let y_scroll = y_audio + filas[0].alto;
-    let alto_scroll = (rect.max.y - y_scroll).max(0.0);
+    // El minimapa no flota sobre las filas: ocupa una franja propia bajo el
+    // área de subtítulos, y el área se encoge ese alto cuando se muestra.
+    let reserva_minimapa = if state.duration > 0.0 {
+        tema::ESP_16 + tema::ESP_8 * 2.0
+    } else {
+        0.0
+    };
+    let y_fin_pistas = rect.max.y - reserva_minimapa;
+    let alto_scroll = (y_fin_pistas - y_scroll).max(0.0);
     let total_scroll: f32 = filas.iter().skip(1).map(|fila| fila.alto).sum();
     let max_scroll = (total_scroll - alto_scroll).max(0.0);
     let scroll = state.scroll_pistas.clamp(0.0, max_scroll);
     // Todo lo que se desplaza se pinta recortado a la región bajo el audio:
     // el `Painter` trae el clip de todo el panel, y sin esto una fila a medio
     // desplazar se dibujaba sobre el audio fijo, la regla y la barra.
-    let region_scroll = egui::Rect::from_min_max(egui::pos2(rect.min.x, y_scroll), rect.max);
+    let region_scroll = egui::Rect::from_min_max(
+        egui::pos2(rect.min.x, y_scroll),
+        egui::pos2(rect.max.x, y_fin_pistas),
+    );
     let painter_scroll = painter.with_clip_rect(region_scroll);
 
     // Regla: marcas redondas con etiqueta en mono.
@@ -737,7 +748,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     for indice in 0..filas.len() {
         let y = y_de_fila(&filas, indice, y_audio, scroll);
         let fila = &filas[indice];
-        if indice > 0 && (y + fila.alto <= y_scroll || y >= rect.max.y) {
+        if indice > 0 && (y + fila.alto <= y_scroll || y >= y_fin_pistas) {
             continue;
         }
         let pintor = if indice == 0 {
@@ -922,7 +933,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             continue;
         }
         let y = y_de_fila(&filas, indice, y_audio, scroll) + tema::ESP_8;
-        if indice > 0 && (y + alto_pista <= y_scroll || y >= rect.max.y) {
+        if indice > 0 && (y + alto_pista <= y_scroll || y >= y_fin_pistas) {
             continue;
         }
         let clip = egui::Rect::from_min_max(
@@ -1189,12 +1200,13 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         }
     }
 
-    // Minimapa: la ventana visible sobre la duración completa. Arrastrarlo
+    // Minimapa: la ventana visible sobre la duración completa, en su franja
+    // bajo el área de subtítulos (no flotando sobre los clips). Arrastrarlo
     // (o hacer clic fuera de la ventana) recentra la vista en ese tiempo.
     if state.duration > 0.0 {
         let mini = egui::Rect::from_min_max(
-            egui::pos2(area.min.x, rect.max.y - tema::ESP_16 - tema::ESP_8),
-            egui::pos2(area.max.x, rect.max.y - tema::ESP_8),
+            egui::pos2(area.min.x, y_fin_pistas + tema::ESP_8),
+            egui::pos2(area.max.x, y_fin_pistas + tema::ESP_8 + tema::ESP_16),
         );
         painter.rect_filled(mini, tema::radio_control(), tema::LATERAL);
         painter.rect_stroke(
