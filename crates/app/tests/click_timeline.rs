@@ -29,6 +29,41 @@ fn app() -> EditorApp {
     EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir()).unwrap()
 }
 
+#[test]
+fn el_gutter_muestra_el_keybind_junto_al_nombre_del_hablante() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        .build_ui_state(
+            |ui, app: &mut EditorApp| {
+                let msgs = rod_app::ui::timeline::mostrar(ui, app, &ES);
+                for m in msgs {
+                    rod_app::editor_app::update(app, m);
+                }
+            },
+            app(),
+        );
+    h.run();
+    let textos: Vec<String> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|forma| match &forma.shape {
+            egui::Shape::Text(texto) => Some(texto.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        textos.iter().any(|texto| texto == "1 H0"),
+        "el gutter debe anteponer la tecla: {textos:?}"
+    );
+    assert!(textos.iter().any(|texto| texto == "2 H1"), "{textos:?}");
+    // Audio no lleva número: no debe leerse como el hablante 0.
+    assert!(
+        textos.iter().any(|texto| texto.starts_with(ES.pista_audio)),
+        "{textos:?}"
+    );
+}
+
 fn clic_sin_arrastre(x: f32, y: f32) -> (f64, Vec<String>, bool) {
     let (tiempo, seleccion, pendiente, _, _) = clic_con(app(), x, y);
     (tiempo, seleccion, pendiente)

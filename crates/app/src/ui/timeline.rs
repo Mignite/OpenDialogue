@@ -436,6 +436,8 @@ fn paso_de_regla(escala: f64) -> f64 {
 struct Fila {
     id: String,
     nombre: String,
+    /// Keybind del hablante para el gutter; vacío en audio y sin asignar.
+    tecla: String,
     color: Color32,
     alto: f32,
     modelo: usize,
@@ -516,6 +518,17 @@ fn posicion_etiqueta(clip: egui::Rect, tamano: egui::Vec2) -> egui::Pos2 {
     egui::pos2(clip.min.x + tema::ESP_4, clip.center().y - tamano.y / 2.0)
 }
 
+/// Lo que se lee en el gutter de la fila. El keybind del hablante va al frente
+/// (`2 Shadow`): sin él, las filas de audio y sin asignar confunden qué
+/// número le toca a cada hablante, y al frente sobrevive al truncado.
+fn etiqueta_fila(fila: &Fila) -> String {
+    if fila.tecla.is_empty() || fila.nombre == fila.tecla {
+        fila.nombre.clone()
+    } else {
+        format!("{} {}", fila.tecla, fila.nombre)
+    }
+}
+
 pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<MensajeEditor> {
     let alto = ui.available_height();
     let mut config = crate::ui::editor::medidas_en_ctx(ui.ctx(), &MedidasEditor::default());
@@ -590,6 +603,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     let id_audio = "";
     let push_fila = |id: String,
                      nombre: String,
+                     tecla: String,
                      color: Color32,
                      modelo: usize,
                      colapsada: bool,
@@ -597,6 +611,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         filas.push(Fila {
             id,
             nombre,
+            tecla,
             color,
             alto: if colapsada {
                 alto_colapsado()
@@ -615,6 +630,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         } else {
             textos.pista_audio.to_owned()
         },
+        String::new(),
         tema::TEXTO_3,
         0,
         config.pistas_colapsadas.iter().any(|id| id == id_audio),
@@ -631,6 +647,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         push_fila(
             id_sin_asignar.to_owned(),
             textos.sin_asignar.to_owned(),
+            String::new(),
             tema::TEXTO_3,
             1,
             config
@@ -652,6 +669,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         push_fila(
             hablante.id.clone(),
             nombre,
+            hablante.tecla.clone(),
             tema::color(rod_core::color_identidad(hablante, indice)),
             indice + 2,
             config.pistas_colapsadas.contains(&hablante.id),
@@ -761,7 +779,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             pintor.text(
                 egui::pos2(nombre_izq, centro),
                 egui::Align2::LEFT_CENTER,
-                tema::acortar(&fila.nombre, max),
+                tema::acortar(&etiqueta_fila(fila), max),
                 tema::fuente(Estilo::Pequeno),
                 tema::TEXTO_2,
             );
@@ -1400,6 +1418,7 @@ mod tests {
             super::Fila {
                 id: "".into(),
                 nombre: "Audio".into(),
+                tecla: String::new(),
                 color: egui::Color32::WHITE,
                 alto: 40.0,
                 modelo: 0,
@@ -1407,6 +1426,7 @@ mod tests {
             super::Fila {
                 id: "sp1".into(),
                 nombre: "Ana".into(),
+                tecla: String::new(),
                 color: egui::Color32::WHITE,
                 alto: 36.0,
                 modelo: 1,
@@ -1428,6 +1448,28 @@ mod tests {
         // x: 128 + 100; y: fila 0 (40) + centro de la fila 1 (36/2) desde y_audio=26.
         assert_eq!(rect.min, egui::pos2(228.0, 26.0 + 40.0 + 18.0));
         assert_eq!(rect.max, egui::pos2(428.0, 146.0));
+    }
+
+    #[test]
+    fn la_etiqueta_del_gutter_antepone_el_keybind_del_hablante() {
+        let fila = |nombre: &str, tecla: &str| super::Fila {
+            id: "x".into(),
+            nombre: nombre.into(),
+            tecla: tecla.into(),
+            color: egui::Color32::WHITE,
+            alto: 40.0,
+            modelo: 2,
+        };
+        // Con keybind: va al frente para sobrevivir al truncado del gutter.
+        assert_eq!(super::etiqueta_fila(&fila("Shadow", "2")), "2 Shadow");
+        // Audio y sin asignar no tienen tecla: solo el nombre, sin número.
+        assert_eq!(super::etiqueta_fila(&fila("Audio", "")), "Audio");
+        assert_eq!(
+            super::etiqueta_fila(&fila("Sin asignar", "")),
+            "Sin asignar"
+        );
+        // Hablante sin nombre: la etiqueta ya es la tecla; no duplicar.
+        assert_eq!(super::etiqueta_fila(&fila("2", "2")), "2");
     }
 
     #[test]
@@ -1523,6 +1565,7 @@ mod tests {
         let filas = |alto: f32| Fila {
             id: String::new(),
             nombre: String::new(),
+            tecla: String::new(),
             color: egui::Color32::WHITE,
             alto,
             modelo: 0,
