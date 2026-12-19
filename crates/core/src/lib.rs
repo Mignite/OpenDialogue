@@ -29,7 +29,7 @@ pub use ass_presets::{
 };
 pub use autosubs::{
     TurnoAutosubs, asignar_hablantes_por_texto, hablantes_desde_nombres, normalizar_texto,
-    parse_autosubs_txt,
+    parse_autosubs_txt, separar_etiqueta_hablante,
 };
 pub use biblioteca::{
     BIBLIOTECA_VERSION, Biblioteca, PlantillaEstilo, PlantillaHablante, SetHablantes,

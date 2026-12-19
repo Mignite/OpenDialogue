@@ -10,6 +10,25 @@ pub struct TurnoAutosubs {
     pub texto: String,
 }
 
+/// Separa una etiqueta `[Speaker N]` del inicio de un texto diarizado:
+/// devuelve el número y lo que queda, ya sin espacio delante. Sin etiqueta
+/// válida devuelve el texto tal cual (también `[Speaker ]` o `[Otro]`).
+pub fn separar_etiqueta_hablante(texto: &str) -> (Option<&str>, &str) {
+    let recortado = texto.trim_start();
+    let Some(resto) = recortado.strip_prefix("[Speaker ") else {
+        return (None, texto);
+    };
+    let digitos = resto.bytes().take_while(u8::is_ascii_digit).count();
+    if digitos == 0 {
+        return (None, texto);
+    }
+    let numero = &resto[..digitos];
+    let Some(resto) = resto[digitos..].strip_prefix(']') else {
+        return (None, texto);
+    };
+    (Some(numero), resto.trim_start())
+}
+
 struct Encabezado {
     inicio: usize,
     longitud: usize,
@@ -186,11 +205,38 @@ pub fn hablantes_desde_nombres(numeros: &[String]) -> Vec<Hablante> {
 mod tests {
     use super::{
         TurnoAutosubs, asignar_hablantes_por_texto, hablantes_desde_nombres, normalizar_texto,
-        parse_autosubs_txt,
+        parse_autosubs_txt, separar_etiqueta_hablante,
     };
     use crate::Caption;
 
     // Casos portados de `__tests__/autosubs.test.ts`, uno por `it`.
+
+    #[test]
+    fn la_etiqueta_de_hablante_se_separa_del_texto() {
+        assert_eq!(
+            separar_etiqueta_hablante("[Speaker 1] Hola."),
+            (Some("1"), "Hola.")
+        );
+        // Dos dígitos y sin espacio tras el corchete.
+        assert_eq!(
+            separar_etiqueta_hablante("[Speaker 12]ya"),
+            (Some("12"), "ya")
+        );
+        // Sin etiqueta o con una que no es de Speaker: el texto queda igual.
+        assert_eq!(separar_etiqueta_hablante("Hola."), (None, "Hola."));
+        assert_eq!(
+            separar_etiqueta_hablante("[Otro] Hola."),
+            (None, "[Otro] Hola.")
+        );
+        assert_eq!(
+            separar_etiqueta_hablante("[Speaker ] Hola."),
+            (None, "[Speaker ] Hola.")
+        );
+        assert_eq!(
+            separar_etiqueta_hablante("[Speaker 1 Hola."),
+            (None, "[Speaker 1 Hola.")
+        );
+    }
 
     fn cue(inicio: f64, fin: f64, texto: &str) -> Caption {
         Caption {
