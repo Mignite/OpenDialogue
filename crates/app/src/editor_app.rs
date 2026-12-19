@@ -2187,29 +2187,12 @@ fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
 }
 
 fn ciclar_simultaneo(state: &mut EditorApp, paso: i32) -> Tarea {
-    let simultaneos: Vec<String> = state
-        .editor
-        .proyecto()
-        .captions
-        .iter()
-        .filter(|caption| caption.inicio <= state.position && caption.fin >= state.position)
-        .map(|caption| caption.id.clone())
-        .collect();
-    if simultaneos.is_empty() {
+    // Misma lógica que las flechas dentro del campo: en suave deja ancla para
+    // que el autoselector no revierta lo ciclado; en duro cambia la selección.
+    if estado_bajo_playhead(state).is_empty() {
         return ciclar_caption(state, paso);
     }
-    let actual = state
-        .editor
-        .seleccion
-        .first()
-        .and_then(|id| simultaneos.iter().position(|candidato| candidato == id));
-    let indice = match actual {
-        Some(actual) => {
-            (actual as isize + paso as isize).rem_euclid(simultaneos.len() as isize) as usize
-        }
-        None => 0,
-    };
-    state.editor.seleccionar_uno(&simultaneos[indice]);
+    ciclar_bajo_playhead(state, paso);
     Tarea::Ninguna
 }
 
@@ -5844,6 +5827,28 @@ mod tests {
         // El autoselector del Tick respeta la elegida mientras siga bajo el playhead.
         super::autoseleccionar_bajo_playhead(&mut editor);
         assert_eq!(editor.editor.seleccion[0], elegida);
+    }
+
+    #[test]
+    fn en_suave_ciclar_simultaneo_sobrevive_al_autoselector() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        // 2.0 s: c1 y c2 se tocan y ambas contienen el playhead.
+        editor.set_position(2.0);
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        let primero = editor.editor.seleccion[0].clone();
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::SimultaneoAbajo),
+        );
+        let elegido = editor.editor.seleccion[0].clone();
+        assert_ne!(elegido, primero, "la flecha pasa a la otra");
+
+        // El Tick no lo pisa: en suave se queda en la ciclada.
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.editor.seleccion[0], elegido);
+        assert!(!editor.texto.manual, "ciclar en suave no pasa a duro");
     }
 
     #[test]

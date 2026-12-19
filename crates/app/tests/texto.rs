@@ -232,6 +232,55 @@ fn clic_en_el_campo_no_hace_seleccion_dura() {
 }
 
 #[test]
+fn en_suave_las_flechas_del_campo_ciclan_entre_solapados() {
+    let mut app = editor();
+    // Un segundo caption que también contiene el playhead en 1.5 s.
+    app.editor_mut().agregar(rod_core::Caption {
+        id: "cap-solapa".into(),
+        inicio: 1.2,
+        fin: 1.8,
+        texto: "solapa".into(),
+        hablante_id: None,
+    });
+    app.set_position(1.5);
+    app.texto.manual = false;
+    app.editor_mut().seleccion.clear();
+    rod_app::editor_app::autoseleccionar_bajo_playhead(&mut app);
+    let primero = rod_app::editor_app::EstadoTexto::objetivo(&app).expect("hay objetivo");
+
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let mensajes = rod_app::ui::texto::mostrar(ui, editor, &ES);
+                for mensaje in mensajes {
+                    rod_app::editor_app::update(editor, mensaje);
+                }
+            },
+            app,
+        );
+    h.run();
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::ArrowDown,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.run_steps(2);
+
+    assert!(
+        !h.state().texto.manual,
+        "ciclar en suave no debe pasar a duro"
+    );
+    let segundo =
+        rod_app::editor_app::EstadoTexto::objetivo(h.state()).expect("sigue habiendo objetivo");
+    assert_ne!(segundo, primero, "la flecha debe pasar al otro solapado");
+}
+
+#[test]
 fn campo_crece_a_tres_lineas_y_empuja_timeline() {
     let mut app = editor();
     app.texto.lineas = 3;
