@@ -2510,8 +2510,9 @@ fn exportar_json_en(state: &mut EditorApp, ruta: PathBuf) {
 }
 
 /// Conteos para el resumen previo a exportar: (sin hablante, vacías, solapes
-/// entre líneas, con CPS > 17). Los solapes salen del reporte del núcleo.
-fn contar_avisos(proyecto: &Proyecto) -> (usize, usize, usize, usize) {
+/// entre líneas, con CPS alto). Los solapes salen del reporte del núcleo y el
+/// umbral de CPS es el de la preferencia (`None` = avisos de CPS apagados).
+fn contar_avisos(proyecto: &Proyecto, cps: Option<f32>) -> (usize, usize, usize, usize) {
     let sin_hablante = proyecto
         .captions
         .iter()
@@ -2523,22 +2524,23 @@ fn contar_avisos(proyecto: &Proyecto) -> (usize, usize, usize, usize) {
         .filter(|caption| caption.texto.trim().is_empty())
         .count();
     let solapes = rod_core::build_overlap_report(&proyecto.captions, &proyecto.hablantes).len();
-    let cps_alto = proyecto
-        .captions
-        .iter()
-        .filter(|caption| {
-            !caption.texto.trim().is_empty()
-                && (caption.texto.chars().count() as f64 / (caption.fin - caption.inicio).max(0.1))
-                    > 17.0
-        })
-        .count();
+    let cps_alto = cps.map_or(0, |limite| {
+        proyecto
+            .captions
+            .iter()
+            .filter(|caption| {
+                !caption.texto.trim().is_empty() && crate::ui::texto::cps_de(caption) > limite
+            })
+            .count()
+    });
     (sin_hablante, vacias, solapes, cps_alto)
 }
 
 /// Si hay avisos, deja la confirmación lista y devuelve `true` para que el
 /// handler no abra el diálogo de exportación todavía.
 fn avisos_exportacion(state: &mut EditorApp, kind: &str) -> bool {
-    let (sin_hablante, vacias, solapes, cps_alto) = contar_avisos(state.editor.proyecto());
+    let cps = state.cps_avisos.then_some(state.cps_limite);
+    let (sin_hablante, vacias, solapes, cps_alto) = contar_avisos(state.editor.proyecto(), cps);
     if sin_hablante + vacias + solapes + cps_alto == 0 {
         return false;
     }
@@ -2552,6 +2554,7 @@ fn avisos_exportacion(state: &mut EditorApp, kind: &str) -> bool {
                 ("vacias", vacias.to_string()),
                 ("solapes", solapes.to_string()),
                 ("cps", cps_alto.to_string()),
+                ("limite", state.cps_limite.to_string()),
             ],
         ),
         confirmar: textos.confirmar_exportar.to_owned(),
@@ -5952,6 +5955,20 @@ mod tests {
         super::autoseleccionar_bajo_playhead(&mut editor);
         assert_eq!(editor.editor.seleccion[0], elegido);
         assert!(!editor.texto.manual, "ciclar en suave no pasa a duro");
+    }
+
+    #[test]
+    fn los_avisos_de_exportacion_usan_el_limite_de_cps_configurado() {
+        let mut editor = editor_con_caption();
+        // 25 caracteres en 1 s: 25 CPS.
+        editor.editor.proyecto_mut().captions[0].texto = "abcdefghijklmnopqrstuvwxy".into();
+
+        let avisos = super::contar_avisos(editor.editor.proyecto(), Some(20.0));
+        assert_eq!(avisos.3, 1, "25 CPS pasa de 20");
+        let avisos = super::contar_avisos(editor.editor.proyecto(), Some(30.0));
+        assert_eq!(avisos.3, 0, "25 CPS no pasa de 30");
+        let avisos = super::contar_avisos(editor.editor.proyecto(), None);
+        assert_eq!(avisos.3, 0, "sin avisos de CPS no se cuenta");
     }
 
     #[test]
