@@ -995,7 +995,7 @@ mod tests {
             assert!(!tabla.error_sin_permisos.is_empty());
             assert!(!tabla.error_sin_lineas.is_empty());
         }
-        assert_eq!(VERSION, "2.1.0");
+        assert_eq!(VERSION, "2.2.0");
         assert_eq!(NOMBRE_PRODUCTO, "OpenDialogue");
     }
 }
