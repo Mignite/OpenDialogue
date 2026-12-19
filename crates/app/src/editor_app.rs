@@ -277,6 +277,8 @@ pub enum MensajeEditor {
     DialogoAssExportar(Option<PathBuf>),
     DialogoAutosubsSrt(Option<PathBuf>),
     DialogoAutosubsTxt(Option<PathBuf>),
+    /// SRT ya diarizado elegido en el diálogo.
+    DialogoDiarizado(Option<PathBuf>),
     /// El usuario acepta reemplazar los subtítulos con la importación pendiente.
     ConfirmarImportacion,
     /// El usuario descarta la importación pendiente.
@@ -1816,6 +1818,7 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             Tarea::Ninguna
         }
         C::ImportarAutosubs => importar_autosubs(state),
+        C::ImportarDiarizado => Tarea::ImportarDiarizado,
         C::CargarSrt | C::CargarAss => cargar_subtitulos(state, comando == C::CargarAss),
         C::NuevoProyecto | C::AbrirProyecto | C::AbrirVideo => {
             state.mensaje = Some(txt(state).msg_menu_inicio.to_owned());
@@ -1899,6 +1902,91 @@ fn importar_autosubs_txt(state: &mut EditorApp, ruta_txt: Option<PathBuf>) -> Ta
     );
     solicitar_importacion(state, documento, None, resumen);
     Tarea::Ninguna
+}
+
+/// Importa un SRT ya diarizado: cada cue trae `[Speaker N]` al inicio del
+/// texto. Crea un hablante por número distinto y quita la etiqueta.
+fn importar_diarizado_srt(state: &mut EditorApp, ruta: Option<PathBuf>) -> Tarea {
+    use rod_core::parse_srt;
+
+    let Some(ruta) = ruta else {
+        return Tarea::Ninguna;
+    };
+    let Ok(texto) = std::fs::read_to_string(&ruta) else {
+        state.mensaje = Some(txt(state).msg_srt_ilegible.to_owned());
+        return Tarea::Ninguna;
+    };
+    let captions = parse_srt(&texto);
+    if captions.is_empty() {
+        state.mensaje = Some(txt(state).msg_srt_vacio.to_owned());
+        return Tarea::Ninguna;
+    }
+    let (hablantes, captions) = captions_diarizados(captions);
+    let asignados = captions
+        .iter()
+        .filter(|caption| caption.hablante_id.is_some())
+        .count();
+
+    let mut proyecto = state.editor.proyecto().clone();
+    proyecto.hablantes = hablantes;
+    proyecto.captions = captions;
+    let documento = Documento {
+        proyecto,
+        formato: FormatoSubtitulo::Srt,
+        estilos_ass: Vec::new(),
+    };
+    let resumen = txt(state).plantilla(
+        txt(state).msg_diarizado_importado,
+        &[
+            ("lineas", documento.proyecto.captions.len().to_string()),
+            ("asignados", asignados.to_string()),
+        ],
+    );
+    solicitar_importacion(state, documento, None, resumen);
+    Tarea::Ninguna
+}
+
+/// Reparte los cues diarizados por hablante: un hablante por número de
+/// etiqueta (con su tecla de turno) y el texto sin `[Speaker N]`.
+fn captions_diarizados(
+    captions: Vec<rod_core::Caption>,
+) -> (Vec<rod_core::Hablante>, Vec<rod_core::Caption>) {
+    use rod_core::{hablantes_desde_nombres, separar_etiqueta_hablante};
+
+    let mut numeros: Vec<String> = Vec::new();
+    for caption in &captions {
+        if let (Some(numero), _) = separar_etiqueta_hablante(&caption.texto)
+            && !numeros.iter().any(|visto| visto == numero)
+        {
+            numeros.push(numero.to_owned());
+        }
+    }
+    let hablantes = hablantes_desde_nombres(&numeros);
+    let id_por_numero: std::collections::HashMap<String, String> = hablantes
+        .iter()
+        .map(|hablante| {
+            (
+                hablante
+                    .nombre
+                    .strip_prefix("Hablante ")
+                    .unwrap_or_default()
+                    .to_owned(),
+                hablante.id.clone(),
+            )
+        })
+        .collect();
+    let captions = captions
+        .into_iter()
+        .map(|caption| {
+            let (numero, texto) = separar_etiqueta_hablante(&caption.texto);
+            rod_core::Caption {
+                hablante_id: numero.and_then(|numero| id_por_numero.get(numero).cloned()),
+                texto: texto.to_owned(),
+                ..caption
+            }
+        })
+        .collect();
+    (hablantes, captions)
 }
 
 fn nudge_seleccion(state: &mut EditorApp, delta: f64) -> Tarea {
@@ -2831,6 +2919,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::DialogoAutosubsTxt(ruta) => {
             importar_autosubs_txt(state, ruta);
+        }
+        MensajeEditor::DialogoDiarizado(ruta) => {
+            importar_diarizado_srt(state, ruta);
         }
         MensajeEditor::PlayPause => {
             // El usuario tomó el control de la reproducción: no se le pisa al
@@ -4589,6 +4680,51 @@ mod tests {
         update(&mut app, MensajeEditor::Silenciar);
         assert!(!app.silenciado);
         assert!(!app.player.muted());
+    }
+
+    #[test]
+    fn importar_srt_diarizado_asigna_hablantes_por_etiqueta() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("video de prueba");
+        let carpeta = std::env::temp_dir().join(format!("rod-diarizado-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("carpeta temporal");
+        let srt = carpeta.join("diarized.srt");
+        std::fs::write(
+            &srt,
+            "1\n00:00:01,000 --> 00:00:02,000\n[Speaker 1] Hola.\n\n\
+             2\n00:00:03,000 --> 00:00:04,000\n[Speaker 2] Adiós.\n\n\
+             3\n00:00:05,000 --> 00:00:06,000\n[Speaker 1] Otra vez.\n",
+        )
+        .expect("escribe SRT");
+
+        update(
+            &mut editor,
+            MensajeEditor::DialogoDiarizado(Some(srt.clone())),
+        );
+
+        let proyecto = editor.proyecto();
+        assert_eq!(proyecto.captions.len(), 3, "se cargaron los cues");
+        assert_eq!(proyecto.hablantes.len(), 2, "un hablante por etiqueta");
+        assert_eq!(proyecto.captions[0].texto, "Hola.", "sin la etiqueta");
+        assert_eq!(
+            proyecto.captions[0].hablante_id, proyecto.captions[2].hablante_id,
+            "el mismo Speaker 1 es el mismo hablante"
+        );
+        assert_ne!(
+            proyecto.captions[0].hablante_id,
+            proyecto.captions[1].hablante_id
+        );
+        std::fs::remove_file(&srt).expect("limpia SRT");
+        std::fs::remove_dir(&carpeta).expect("limpia carpeta");
     }
 
     #[test]

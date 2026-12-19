@@ -30,6 +30,7 @@ const TODOS: &[Comando] = &[
     Comando::CargarSrt,
     Comando::CargarAss,
     Comando::ImportarAutosubs,
+    Comando::ImportarDiarizado,
     Comando::Deshacer,
     Comando::Rehacer,
     Comando::Dividir,
@@ -227,14 +228,15 @@ mod tests {
     }
 
     #[test]
-    fn el_menu_importar_ofrece_srt_ass_y_autosubs() {
+    fn el_menu_importar_ofrece_srt_ass_autosubs_y_diarizado() {
         let comandos = comandos_de(Seccion::Importar);
         assert_eq!(
             comandos,
             vec![
                 Comando::CargarSrt,
                 Comando::CargarAss,
-                Comando::ImportarAutosubs
+                Comando::ImportarAutosubs,
+                Comando::ImportarDiarizado
             ]
         );
     }

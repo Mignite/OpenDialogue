@@ -18,6 +18,8 @@ pub enum Comando {
     CargarSrt,
     CargarAss,
     ImportarAutosubs,
+    /// SRT ya diarizado (`[Speaker N]` al inicio de cada texto).
+    ImportarDiarizado,
     ExportarSrt,
     ExportarJson,
     ExportarAss,
@@ -79,6 +81,7 @@ impl Comando {
             Comando::CargarSrt,
             Comando::CargarAss,
             Comando::ImportarAutosubs,
+            Comando::ImportarDiarizado,
             Comando::ExportarSrt,
             Comando::ExportarJson,
             Comando::ExportarAss,
@@ -143,7 +146,10 @@ pub enum Seccion {
 
 pub fn seccion(comando: Comando) -> Seccion {
     match comando {
-        Comando::CargarSrt | Comando::CargarAss | Comando::ImportarAutosubs => Seccion::Importar,
+        Comando::CargarSrt
+        | Comando::CargarAss
+        | Comando::ImportarAutosubs
+        | Comando::ImportarDiarizado => Seccion::Importar,
         Comando::NuevoProyecto
         | Comando::VolverAlInicio
         | Comando::CerrarApp
@@ -535,6 +541,7 @@ mod tests {
             Comando::CargarSrt,
             Comando::CargarAss,
             Comando::ImportarAutosubs,
+            Comando::ImportarDiarizado,
         ] {
             assert_eq!(seccion(comando), Seccion::Importar, "{comando:?}");
         }

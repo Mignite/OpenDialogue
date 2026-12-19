@@ -22,6 +22,8 @@ pub enum Tarea {
     GuardarBibliotecaJson,
     ImportarSrt,
     ImportarTxt,
+    /// SRT ya diarizado: un solo archivo con `[Speaker N]` en cada cue.
+    ImportarDiarizado,
     /// Cerrar la ventana (confirmado en el editor si había cambios).
     CerrarApp,
 }

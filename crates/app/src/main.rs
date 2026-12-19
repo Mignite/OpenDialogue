@@ -173,6 +173,7 @@ impl RustyDialogue {
             Tarea::AbrirBibliotecaJson => dialogos::pedir_biblioteca_json(tx.clone()),
             Tarea::GuardarBibliotecaJson => dialogos::pedir_biblioteca_guardar(tx.clone()),
             Tarea::ImportarSrt => dialogos::pedir_autosubs_srt(tx.clone()),
+            Tarea::ImportarDiarizado => dialogos::pedir_diarizado(tx.clone()),
             Tarea::ImportarTxt => dialogos::pedir_autosubs_txt(tx.clone()),
             Tarea::CerrarApp => {
                 self.cerrar_pendiente = true;
@@ -290,6 +291,7 @@ impl RustyDialogue {
                     RespuestaDialogo::Json(ruta) => E::DialogoJson(ruta),
                     RespuestaDialogo::BibliotecaJson(ruta) => E::DialogoBibliotecaImportar(ruta),
                     RespuestaDialogo::BibliotecaGuardar(ruta) => E::DialogoBibliotecaExportar(ruta),
+                    RespuestaDialogo::Diarizado(ruta) => E::DialogoDiarizado(ruta),
                     RespuestaDialogo::AutosubsSrt(ruta) => E::DialogoAutosubsSrt(ruta),
                     RespuestaDialogo::AutosubsTxt(ruta) => E::DialogoAutosubsTxt(ruta),
                     RespuestaDialogo::Video(_) => return,

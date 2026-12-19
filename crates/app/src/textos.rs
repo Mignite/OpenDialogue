@@ -202,6 +202,8 @@ pub struct Textos {
     pub msg_ayuda_atajos: &'static str,
     pub msg_menu_inicio: &'static str,
     pub msg_srt_ilegible: &'static str,
+    /// Resumen al importar un SRT diarizado: {lineas} y {asignados}.
+    pub msg_diarizado_importado: &'static str,
     pub msg_srt_vacio: &'static str,
     pub msg_txt_ilegible: &'static str,
     pub msg_subtitulos_ilegible: &'static str,
@@ -415,6 +417,7 @@ pub const ES: Textos = Textos {
     msg_ayuda_atajos: "Atajos: Space, ←/→, Alt+←/→, Shift+←/→, Ctrl+Shift+←/→, E, A, C, Delete, Ctrl+Z/Y/C/V, ?, +/−",
     msg_menu_inicio: "Usa el menú de inicio para abrir un proyecto",
     msg_srt_ilegible: "No se pudo leer el SRT",
+    msg_diarizado_importado: "SRT diarizado importado: {lineas} subtítulos, {asignados} con hablante",
     msg_srt_vacio: "El SRT no tiene subtítulos",
     msg_txt_ilegible: "No se pudo leer el TXT de turnos",
     msg_subtitulos_ilegible: "No se pudo leer el archivo de subtítulos",
@@ -627,6 +630,7 @@ pub const EN: Textos = Textos {
     msg_ayuda_atajos: "Shortcuts: Space, ←/→, Alt+←/→, Shift+←/→, Ctrl+Shift+←/→, E, A, C, Delete, Ctrl+Z/Y/C/V, ?, +/−",
     msg_menu_inicio: "Use the start screen to open a project",
     msg_srt_ilegible: "Could not read the SRT",
+    msg_diarizado_importado: "Diarized SRT imported: {lineas} subtitles, {asignados} with speaker",
     msg_srt_vacio: "The SRT has no subtitles",
     msg_txt_ilegible: "Could not read the turns TXT",
     msg_subtitulos_ilegible: "Could not read the subtitle file",
@@ -715,6 +719,7 @@ impl Textos {
             Comando::CargarSrt => "Importar SRT…",
             Comando::CargarAss => "Importar ASS…",
             Comando::ImportarAutosubs => "Importar auto-subs…",
+            Comando::ImportarDiarizado => "Importar SRT diarizado…",
             Comando::ExportarSrt => "Exportar SRT",
             Comando::ExportarJson => "Exportar JSON",
             Comando::ExportarAss => "Exportar ASS",
@@ -919,6 +924,7 @@ impl Textos {
             Comando::CargarSrt => "Import SRT…",
             Comando::CargarAss => "Import ASS…",
             Comando::ImportarAutosubs => "Import auto-subs…",
+            Comando::ImportarDiarizado => "Import diarized SRT…",
             Comando::ExportarSrt => "Export SRT",
             Comando::ExportarJson => "Export JSON",
             Comando::ExportarAss => "Export ASS",
@@ -995,7 +1001,7 @@ mod tests {
             assert!(!tabla.error_sin_permisos.is_empty());
             assert!(!tabla.error_sin_lineas.is_empty());
         }
-        assert_eq!(VERSION, "2.2.0");
+        assert_eq!(VERSION, "2.2.1");
         assert_eq!(NOMBRE_PRODUCTO, "OpenDialogue");
     }
 }

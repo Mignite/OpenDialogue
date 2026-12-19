@@ -21,6 +21,7 @@ pub enum RespuestaDialogo {
     Json(Option<PathBuf>),
     AutosubsSrt(Option<PathBuf>),
     AutosubsTxt(Option<PathBuf>),
+    Diarizado(Option<PathBuf>),
     BibliotecaJson(Option<PathBuf>),
     BibliotecaGuardar(Option<PathBuf>),
 }
@@ -147,6 +148,17 @@ pub fn pedir_autosubs_srt(tx: Sender<RespuestaDialogo>) {
         None,
         tx,
         RespuestaDialogo::AutosubsSrt,
+    );
+}
+
+pub fn pedir_diarizado(tx: Sender<RespuestaDialogo>) {
+    abrir(
+        "SRT diarizado",
+        &["srt"],
+        false,
+        None,
+        tx,
+        RespuestaDialogo::Diarizado,
     );
 }
 
