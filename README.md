@@ -5,8 +5,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey)
 ![License MIT](https://img.shields.io/badge/License-MIT-green)
 
-Editor visual de subtítulos multihablante y compañero de
-[auto-subs](https://github.com/tmoroney/auto-subs). Importa su SRT + TXT, asigna
+Editor visual de subtítulos multihablante\. Importa su SRT + TXT, asigna
 a cada hablante un color en su carril de la timeline y exporta SRT limpio, ASS
 estilizado o JSON.
 
