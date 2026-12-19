@@ -1971,6 +1971,10 @@ pub fn estado_bajo_playhead(state: &EditorApp) -> Vec<String> {
 }
 
 /// Flechas verticales dentro del campo: alterna entre líneas solapadas.
+/// Flechas verticales dentro del campo: alterna entre las líneas solapadas
+/// bajo el playhead. En duro cambia la selección manual; en suave deja un
+/// ancla (`salto`) en la elegida para que el autoselector la respete mientras
+/// el playhead siga dentro, sin salir del modo suave.
 pub fn ciclar_bajo_playhead(state: &mut EditorApp, paso: i32) {
     let ids = estado_bajo_playhead(state);
     if ids.is_empty() {
@@ -1984,7 +1988,11 @@ pub fn ciclar_bajo_playhead(state: &mut EditorApp, paso: i32) {
         .unwrap_or(0);
     let siguiente = (actual as i32 + paso).rem_euclid(ids.len() as i32) as usize;
     state.editor.seleccionar_uno(&ids[siguiente]);
-    state.texto.manual = true;
+    if state.texto.manual {
+        state.texto.salto = None;
+    } else {
+        state.texto.salto = Some(ids[siguiente].clone());
+    }
     sincronizar_borrador(state);
 }
 
@@ -5817,6 +5825,25 @@ mod tests {
             "rod-cabecera-proyecto"
         );
         let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn las_flechas_verticales_en_suave_ciclan_sin_hacerse_duro() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        // 2.0 s es el borde en que c1 y c2 se tocan: ambas están bajo el playhead.
+        editor.set_position(2.0);
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        let primero = editor.editor.seleccion[0].clone();
+
+        super::ciclar_bajo_playhead(&mut editor, 1);
+        assert!(!editor.texto.manual, "en suave se queda en suave");
+        assert_ne!(editor.editor.seleccion[0], primero, "cambió a la otra");
+        let elegida = editor.editor.seleccion[0].clone();
+
+        // El autoselector del Tick respeta la elegida mientras siga bajo el playhead.
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.editor.seleccion[0], elegida);
     }
 
     #[test]
