@@ -137,6 +137,20 @@ fn clic_en_el_minimapa_reencuadra_la_vista() {
     );
 }
 
+#[test]
+fn clic_en_la_regla_busca_aunque_haya_un_clip_debajo() {
+    // Con zoom, c0 (fila 0) ocupa buena parte del eje. Un clic en la regla
+    // debe buscar tiempo, no agarrar el clip que hay debajo.
+    let mut app = app();
+    let _ = rod_app::editor_app::update(&mut app, rod_app::editor_app::MensajeEditor::Zoom(10.0));
+    let (tiempo, seleccion, _, _, _) = clic_con(app, 120.0, 13.0);
+    assert!(
+        seleccion.is_empty(),
+        "la regla no agarra clips: {seleccion:?}"
+    );
+    assert!(tiempo > 0.0, "busca bajo el cursor: {tiempo}");
+}
+
 fn clic_sin_arrastre(x: f32, y: f32) -> (f64, Vec<String>, bool) {
     let (tiempo, seleccion, pendiente, _, _) = clic_con(app(), x, y);
     (tiempo, seleccion, pendiente)

@@ -501,6 +501,10 @@ fn y_de_fila(filas: &[Fila], indice: usize, inicio: f32, scroll: f32) -> f32 {
 /// `None` fuera de las filas (bajo la última). `inicio` es el origen de las
 /// filas en pantalla y `scroll` su desplazamiento.
 fn fila_en_y(filas: &[Fila], inicio: f32, scroll: f32, y: f32) -> Option<usize> {
+    // Sobre la regla no hay fila: el clic ahí busca tiempo.
+    if y < inicio {
+        return None;
+    }
     let mut tope = inicio - scroll;
     for (indice, fila) in filas.iter().enumerate() {
         tope += fila.alto;
@@ -619,7 +623,6 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                      tecla: String,
                      color: Color32,
                      modelo: usize,
-                     colapsada: bool,
                      tipo: TipoFila,
                      filas: &mut Vec<Fila>| {
         filas.push(Fila {
@@ -628,10 +631,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             tecla,
             color,
             alto: match tipo {
-                // La franja sin asignar es siempre fina: no hay nada que
-                // colapsar y así no parece un carril de hablante.
+                // La franja sin asignar es siempre fina: así no parece un
+                // carril de hablante.
                 TipoFila::SinAsignar => alto_colapsado(),
-                TipoFila::Hablante if colapsada => alto_colapsado(),
                 TipoFila::Hablante => alto_pista,
             },
             modelo,
@@ -657,7 +659,6 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 &proyecto.presets,
             )),
             indice,
-            config.pistas_colapsadas.contains(&hablante.id),
             TipoFila::Hablante,
             &mut filas,
         );
@@ -669,7 +670,6 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             String::new(),
             tema::COLOR_SIN_HABLANTE,
             hablantes.len(),
-            false,
             TipoFila::SinAsignar,
             &mut filas,
         );
@@ -719,19 +719,29 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 ],
                 egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
             );
-            painter.text(
-                egui::pos2(x + tema::ESP_4, rect.min.y + tema::ESP_8),
-                egui::Align2::LEFT_CENTER,
+            // La última marca puede caer al borde: si su etiqueta no cabe
+            // entera, se omite (la línea de la marca se queda).
+            let galley = painter.layout_no_wrap(
                 etiqueta_regla(t, paso),
                 tema::fuente(Estilo::Timecode),
                 tema::TEXTO_3,
             );
+            if x + tema::ESP_4 + galley.size().x <= area.max.x {
+                painter.galley(
+                    egui::pos2(
+                        x + tema::ESP_4,
+                        rect.min.y + tema::ESP_8 - galley.size().y / 2.0,
+                    ),
+                    galley,
+                    tema::TEXTO_3,
+                );
+            }
         }
         t += paso;
     }
     painter.text(
-        gutter.min + egui::vec2(tema::ESP_12, tema::ESP_8),
-        egui::Align2::LEFT_CENTER,
+        egui::pos2(gutter.center().x, rect.min.y + tema::ESP_8),
+        egui::Align2::CENTER_CENTER,
         textos.tiempo.to_uppercase(),
         tema::fuente(Estilo::Pequeno),
         tema::TEXTO_3,
@@ -740,7 +750,6 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // Carriles: fondo alterno, nombre y chevron de colapso. El ancho de una
     // cifra fija el cupo de caracteres del nombre con ellipsis.
     let ancho_caracter = ui.fonts_mut(|f| f.glyph_width(&tema::fuente(Estilo::Pequeno), '0'));
-    let mut clique_chevron = false;
     for indice in 0..filas.len() {
         let y = y_de_fila(&filas, indice, y_filas, scroll);
         let fila = &filas[indice];
@@ -768,11 +777,8 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
         );
         let centro = y + fila.alto / 2.0;
-        // Chevron de 12 px, 4 px de hueco y punto de 10 px: ya no se tocan.
-        let chevron_ancho = tema::TAMANO_ICONO - tema::ESP_4;
-        let chevron_izq = gutter.min.x + tema::ESP_4;
-        let chevron_centro = egui::pos2(chevron_izq + chevron_ancho / 2.0, centro);
-        let punto_x = chevron_izq + chevron_ancho + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR / 2.0;
+        // Punto de 10 px a 4 px del borde izquierdo.
+        let punto_x = gutter.min.x + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR / 2.0;
         // El punto es de los hablantes; la franja sin asignar no es uno.
         if fila.tipo == TipoFila::Hablante {
             pintor.circle_filled(
@@ -782,79 +788,31 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             );
         }
 
-        let nombre_izq = match fila.tipo {
-            // Sin chevron ni punto: la etiqueta usa el gutter desde la izquierda.
-            TipoFila::SinAsignar => gutter.min.x + tema::ESP_4,
-            TipoFila::Hablante => {
-                chevron_izq + chevron_ancho + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR + tema::ESP_4
-            }
+        let (pos, alineacion, disponible) = match fila.tipo {
+            // Centrada en el gutter: es una franja, no una fila de hablante.
+            TipoFila::SinAsignar => (
+                egui::pos2(gutter.center().x, centro),
+                egui::Align2::CENTER_CENTER,
+                gutter.width() - tema::ESP_8,
+            ),
+            TipoFila::Hablante => (
+                egui::pos2(
+                    punto_x + tema::TAMANO_PUNTO_COLOR / 2.0 + tema::ESP_4,
+                    centro,
+                ),
+                egui::Align2::LEFT_CENTER,
+                gutter.max.x - punto_x - tema::TAMANO_PUNTO_COLOR / 2.0 - tema::ESP_4 - tema::ESP_4,
+            ),
         };
-        if nombre_izq + ancho_caracter <= gutter.max.x {
-            let disponible = gutter.max.x - nombre_izq - tema::ESP_4;
+        if disponible >= ancho_caracter {
             let max = (disponible / ancho_caracter).floor().max(3.0) as usize;
             pintor.text(
-                egui::pos2(nombre_izq, centro),
-                egui::Align2::LEFT_CENTER,
+                pos,
+                alineacion,
                 tema::acortar(&etiqueta_fila(fila), max),
                 tema::fuente(Estilo::Pequeno),
                 tema::TEXTO_2,
             );
-        }
-
-        // Sin chevron en la franja sin asignar: es fina siempre, no hay nada
-        // que colapsar.
-        if fila.tipo == TipoFila::SinAsignar {
-            continue;
-        }
-        let brazo = chevron_ancho / 4.0;
-        let (punta, base) = if config.pistas_colapsadas.contains(&fila.id) {
-            (
-                egui::pos2(chevron_centro.x + brazo, centro),
-                [
-                    egui::pos2(chevron_centro.x - brazo, centro - brazo),
-                    egui::pos2(chevron_centro.x - brazo, centro + brazo),
-                ],
-            )
-        } else {
-            (
-                egui::pos2(chevron_centro.x, centro + brazo),
-                [
-                    egui::pos2(chevron_centro.x - brazo, centro - brazo),
-                    egui::pos2(chevron_centro.x + brazo, centro - brazo),
-                ],
-            )
-        };
-        pintor.add(egui::Shape::convex_polygon(
-            vec![punta, base[0], base[1]],
-            tema::TEXTO_3,
-            egui::Stroke::NONE,
-        ));
-        let zona = egui::Rect::from_center_size(chevron_centro, egui::Vec2::splat(tema::ESP_16))
-            .intersect(region_scroll);
-        let colapsar = if zona.width() <= 0.0 || zona.height() <= 0.0 {
-            false
-        } else {
-            let chevron = ui.interact(
-                zona,
-                egui::Id::new(("chevron-pista", fila.id.clone())),
-                egui::Sense::click(),
-            );
-            let clic = chevron.clicked();
-            let _ = chevron.on_hover_text(textos.collapse_track);
-            clic
-        };
-        if colapsar {
-            clique_chevron = true;
-            if let Some(pos) = config
-                .pistas_colapsadas
-                .iter()
-                .position(|id| id.as_str() == fila.id)
-            {
-                config.pistas_colapsadas.remove(pos);
-            } else {
-                config.pistas_colapsadas.push(fila.id.clone());
-            }
-            crate::ui::editor::guardar_medidas(ui.ctx(), &config);
         }
     }
 
@@ -1257,9 +1215,12 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // `punto_en_fila` devuelve la y lógica de `ALTO_CARRIL` que espera `pulsar`.
     let punto_en = |pos: egui::Pos2| -> timeline::Punto {
         let rel = pos - rect.min;
-        let fila = fila_en_y(&filas, y_filas - rect.min.y, scroll, rel.y).unwrap_or(0);
-        let modelo = filas.get(fila).map_or(0, |fila| fila.modelo);
-        punto_en_fila(rel.x - gutter_ancho, modelo)
+        match fila_en_y(&filas, y_filas - rect.min.y, scroll, rel.y) {
+            Some(fila) => punto_en_fila(rel.x - gutter_ancho, filas[fila].modelo),
+            // Regla, o vacío bajo las filas: buscar tiempo, nunca agarrar un
+            // clip de la primera fila.
+            None => timeline::Punto::new(rel.x - gutter_ancho, 0.0),
+        }
     };
     // La pulsación se mide en su origen, no en la posición actual: egui
     // declara el arrastre tras mover >6 px y a esas alturas el puntero ya
@@ -1270,7 +1231,6 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         .filter(|pos| rect.contains(*pos))
         .or_else(|| respuesta.interact_pointer_pos());
     if respuesta.clicked()
-        && !clique_chevron
         && let Some(pos) = pos_origen
     {
         let punto = punto_en(pos);
@@ -1604,7 +1564,16 @@ mod tests {
         assert_eq!(fila_en_y(&filas, 100.0, 0.0, 160.0), Some(1));
         assert_eq!(fila_en_y(&filas, 100.0, 0.0, 290.0), Some(3));
         assert_eq!(fila_en_y(&filas, 100.0, 0.0, 310.0), None);
-        assert_eq!(fila_en_y(&filas, 100.0, 56.0, 50.0), Some(0));
+        assert_eq!(
+            fila_en_y(&filas, 100.0, 56.0, 60.0),
+            None,
+            "con ese scroll la fila 0 ya quedó fuera de la región"
+        );
+        assert_eq!(
+            fila_en_y(&filas, 100.0, 56.0, 50.0),
+            None,
+            "por encima del origen ya es la regla"
+        );
         assert_eq!(fila_en_y(&filas, 100.0, 56.0, 120.0), Some(1));
         assert_eq!(fila_en_y(&filas, 100.0, 56.0, 230.0), Some(3));
         assert_eq!(fila_en_y(&filas, 100.0, 56.0, 250.0), None);
