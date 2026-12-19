@@ -486,6 +486,7 @@ impl eframe::App for RustyDialogue {
                 (comandos, hablantes)
             })
         };
+        let hubo_pulsaciones = !pulsaciones.is_empty();
         for comando in pulsaciones {
             self.aplicar_comando(comando);
         }
@@ -497,6 +498,11 @@ impl eframe::App for RustyDialogue {
                 Pantalla::Inicio(_) => Tarea::Ninguna,
             };
             self.ejecutar_tarea(tarea);
+        }
+        if hubo_pulsaciones {
+            // Igual que los mensajes de la UI: el comando cambió el estado
+            // después de pintar y hace falta un frame más para verlo.
+            ctx.request_repaint();
         }
 
         let soltados: Vec<PathBuf> = ctx.input(|entrada| {
@@ -653,11 +659,18 @@ impl eframe::App for RustyDialogue {
         let borro_preset = mensajes_editor
             .iter()
             .any(|mensaje| matches!(mensaje, MensajeEditor::BorrarPreset(_)));
+        let hubo_mensajes = !mensajes_editor.is_empty();
         for mensaje in mensajes_editor {
             if let Pantalla::Editor(editor) = &mut self.pantalla {
                 let tarea = editor_app::update(editor, mensaje);
                 self.ejecutar_tarea(tarea);
             }
+        }
+        if hubo_mensajes {
+            // Los mensajes cambian el estado DESPUÉS de pintar: sin pedir otro
+            // frame el cambio no se vería hasta la próxima entrada (el chip de
+            // la tecla quedaba vacío hasta mover el ratón).
+            ctx.request_repaint();
         }
         if borro {
             self.toasts.push(textos.linea_eliminada.to_owned(), true);
