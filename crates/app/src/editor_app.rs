@@ -201,9 +201,6 @@ pub enum MensajeEditor {
     Panel(Panel),
     /// Preset abierto en el panel de estilos.
     SeleccionarPreset(String),
-    /// Selecciona sin llevar el playhead al inicio: al enfocar el campo de
-    /// texto queremos resaltar la línea, no saltar al frame anterior.
-    SeleccionarSinSeek(String),
     /// Duplica el preset seleccionado (parte del actual, como el oráculo).
     NuevoPreset,
     BorrarPreset(String),
@@ -445,6 +442,10 @@ pub struct EditorApp {
     /// La edición de texto pausó el video: al cerrar la sesión se reanuda.
     /// Un play/pausa manual mientras se edita lo limpia (manda el usuario).
     pub(crate) reanudar_al_terminar_edicion: bool,
+    /// Umbral de CPS alto (preferencia): por encima se marca en ámbar.
+    pub cps_limite: f32,
+    /// Si se marcan/avisan las líneas de CPS alto (preferencia).
+    pub cps_avisos: bool,
     /// Un seek en pausa necesita otro frame para que mpv entregue la imagen.
     pub frame_pendiente: bool,
     pub(crate) video_path: String,
@@ -801,6 +802,8 @@ impl EditorApp {
             arrastrando: false,
             paused,
             reanudar_al_terminar_edicion: false,
+            cps_limite: crate::ui::tema::CPS_MAXIMO,
+            cps_avisos: true,
             frame_pendiente: false,
             video_path,
             audio_tracks,
@@ -2864,11 +2867,6 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         .collect(),
                 );
             }
-            sincronizar_borrador(state);
-        }
-        MensajeEditor::SeleccionarSinSeek(id) => {
-            state.texto.manual = true;
-            state.editor.seleccionar_uno(&id);
             sincronizar_borrador(state);
         }
         MensajeEditor::Seleccionar(id) => {

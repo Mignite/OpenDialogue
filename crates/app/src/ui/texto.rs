@@ -97,11 +97,6 @@ pub fn color_borde_campo(hay_linea: bool, foco: bool) -> egui::Color32 {
     }
 }
 
-/// Al enfocar el campo, la línea que se edita pasa a estar seleccionada arriba.
-pub fn mensaje_al_enfocar(state: &EditorApp) -> Option<MensajeEditor> {
-    EstadoTexto::objetivo(state).map(MensajeEditor::SeleccionarSinSeek)
-}
-
 fn pintar_borde_rayado(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     /// Paso y longitud de trazo del borde del campo sin línea activa.
     const PASO: f32 = tema::ANCHO_SCROLLBAR;
@@ -153,7 +148,7 @@ fn cps(state: &EditorApp) -> f32 {
 
 /// Deja todo el borrador seleccionado en el campo (como Ctrl+A): con la
 /// tecla de editar, teclear reemplaza el texto en vez de insertar al final.
-fn seleccionar_todo(ui: &egui::Ui, respuesta: &egui::Response, caracteres: usize) {
+pub(crate) fn seleccionar_todo(ui: &egui::Ui, respuesta: &egui::Response, caracteres: usize) {
     let mut estado = egui::TextEdit::load_state(ui.ctx(), respuesta.id).unwrap_or_default();
     let inicio = egui::text::CCursor {
         index: 0,
@@ -319,11 +314,6 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                 color_borde,
             );
         }
-        if respuesta.clicked()
-            && let Some(mensaje) = mensaje_al_enfocar(state)
-        {
-            mensajes.push(mensaje);
-        }
         let solicitar_foco = state.texto.foco && !respuesta.has_focus();
         if solicitar_foco {
             respuesta.request_focus();
@@ -382,7 +372,7 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         state.texto.nueva_linea = objetivo.is_none();
 
         if mostrar_cps {
-            let color = if valor_cps > tema::CPS_MAXIMO {
+            let color = if state.cps_avisos && valor_cps > state.cps_limite {
                 tema::AMBAR
             } else {
                 tema::TEXTO_2

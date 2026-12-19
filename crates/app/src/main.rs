@@ -177,6 +177,8 @@ impl RustyDialogue {
                 editor.idioma = self.preferencias.idioma;
                 editor.snap = self.preferencias.snap;
                 editor.seguir = self.preferencias.seguir;
+                editor.cps_limite = self.preferencias.cps_limite;
+                editor.cps_avisos = self.preferencias.cps_avisos;
                 editor.preset_seleccionado = self.preferencias.preset_abierto.clone();
                 self.pantalla = Pantalla::Editor(Box::new(editor));
                 true
@@ -415,6 +417,8 @@ impl eframe::App for RustyDialogue {
 
         if let Pantalla::Editor(editor) = &mut self.pantalla {
             editor.idioma = self.preferencias.idioma;
+            editor.cps_limite = self.preferencias.cps_limite;
+            editor.cps_avisos = self.preferencias.cps_avisos;
         }
 
         // Respuestas de los diálogos que se abrieron en otro hilo.

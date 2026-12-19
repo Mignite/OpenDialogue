@@ -130,7 +130,9 @@ fn al_desplazar_las_pistas_nada_se_pinta_sobre_la_barra_ni_la_regla() {
     let h = harness_con_scroll(56.0, editor(4, captions));
     let textos = textos_de(&h);
     let barra = *buscar(&textos, &EN.timeline.to_uppercase());
-    let regla = *buscar(&textos, &EN.tiempo.to_uppercase());
+    // La regla de tiempos ya no lleva etiqueta: su base se calcula con los
+    // mismos tokens (barra de herramientas + alto de la regla).
+    let fin_regla = rod_app::ui::tema::ALTO_TOOLBAR_TIMELINE + rod_app::timeline::ALTO_REGLA;
     for (texto, rect) in &textos {
         if !texto.starts_with("Texto de la línea") {
             continue;
@@ -140,8 +142,8 @@ fn al_desplazar_las_pistas_nada_se_pinta_sobre_la_barra_ni_la_regla() {
             "{texto} se pintó sobre la barra: {rect:?} vs {barra:?}"
         );
         assert!(
-            rect.min.y >= regla.max.y - 0.5,
-            "{texto} quedó sobre la regla: {rect:?} vs {regla:?}"
+            rect.min.y >= fin_regla - 0.5,
+            "{texto} quedó sobre la regla: {rect:?} vs {fin_regla}"
         );
     }
     assert_sin_solapes(&textos);

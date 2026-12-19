@@ -14,6 +14,7 @@ pub enum Pestana {
     Atajos,
     #[default]
     Idioma,
+    Editor,
 }
 
 #[derive(Debug, Default)]
@@ -156,6 +157,7 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
                 for (pestana, etiqueta) in [
                     (Pestana::Atajos, textos.pestana_atajos),
                     (Pestana::Idioma, textos.pestana_idioma),
+                    (Pestana::Editor, textos.pestana_editor),
                 ] {
                     let activo = estado.pestana == pestana;
                     let r = ui.add(
@@ -209,6 +211,30 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
                     if prefs.idioma != idioma_inicial {
                         cambiado = true;
                     }
+                }
+                Pestana::Editor => {
+                    let avisos = ui.add(egui::Checkbox::new(
+                        &mut prefs.cps_avisos,
+                        RichText::new(textos.cps_avisar).font(tema::fuente(Estilo::Base)),
+                    ));
+                    if avisos.has_focus() {
+                        kit::anillo_foco(ui, &avisos);
+                    }
+                    if avisos.changed() {
+                        cambiado = true;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(textos.cps_limite).font(tema::fuente(Estilo::Base)));
+                        let limite = ui.add(
+                            egui::Slider::new(&mut prefs.cps_limite, 5.0..=60.0).suffix(" CPS"),
+                        );
+                        if limite.has_focus() {
+                            kit::anillo_foco(ui, &limite);
+                        }
+                        if limite.changed() {
+                            cambiado = true;
+                        }
+                    });
                 }
                 Pestana::Atajos => {
                     ui.horizontal(|ui| {

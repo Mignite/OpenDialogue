@@ -1,3 +1,4 @@
+use egui_kittest::kittest::Queryable;
 use rod_app::comandos::Comando;
 use rod_app::editor_app::{EditorApp, MensajeEditor};
 use rod_app::textos::ES;
@@ -183,6 +184,50 @@ fn la_tecla_de_editar_deja_todo_el_texto_seleccionado() {
         h.state().texto.borrador,
         "x",
         "el texto estaba todo seleccionado"
+    );
+}
+
+#[test]
+fn clic_en_el_campo_no_hace_seleccion_dura() {
+    let mut app = editor();
+    // Suave con el playhead sobre cap-1: el campo muestra «uno».
+    let _ = rod_app::editor_app::update(&mut app, MensajeEditor::Step(1.5));
+    assert!(!app.texto.manual);
+    let playhead = app.tiempo_ui();
+
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let _ = rod_app::ui::texto::mostrar(ui, editor, &ES);
+            },
+            app,
+        );
+    h.run();
+    let rect = h.get_by_role(egui::accesskit::Role::TextInput).rect();
+    // En el borde izquierdo del campo, no sobre el texto: ahí el clic no lo
+    // consume la selección de texto y el `Response` sí lo reporta.
+    let centro = egui::pos2(rect.min.x + 2.0, rect.center().y);
+    h.input_mut().events.push(egui::Event::PointerMoved(centro));
+    h.step();
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: centro,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+        h.step();
+    }
+    // Con el foco el campo pide repaints (cursor/sesión): pasos contados.
+    h.run_steps(2);
+    assert!(
+        !h.state().texto.manual,
+        "clicar el campo no debe fijar la selección (sigue en suave)"
+    );
+    assert!(
+        (h.state().tiempo_ui() - playhead).abs() < 0.01,
+        "el playhead no se mueve al enfocar el texto"
     );
 }
 

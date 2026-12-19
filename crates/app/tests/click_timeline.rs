@@ -1,3 +1,4 @@
+use egui_kittest::kittest::Queryable;
 use rod_app::editor_app::EditorApp;
 use rod_app::textos::ES;
 
@@ -53,19 +54,21 @@ fn el_gutter_muestra_el_keybind_junto_al_nombre_del_hablante() {
         })
         .collect();
     assert!(
-        textos.iter().any(|texto| texto == "1 H0"),
-        "el gutter debe anteponer la tecla: {textos:?}"
+        textos.iter().any(|texto| texto == "H0"),
+        "el gutter muestra el nombre: {textos:?}"
     );
-    assert!(textos.iter().any(|texto| texto == "2 H1"), "{textos:?}");
-    // La franja sin asignar no es un hablante: sin número delante y va al
-    // final de la lista.
+    assert!(textos.iter().any(|texto| texto == "H1"), "{textos:?}");
+    // El keybind va en su propia cajita, como texto aparte del nombre.
+    assert!(textos.iter().any(|texto| texto == "1"), "{textos:?}");
+    assert!(textos.iter().any(|texto| texto == "2"), "{textos:?}");
+    // La franja sin asignar no es un hablante: va al final y sin número.
     let sin_asignar = textos
         .iter()
         .position(|texto| texto == ES.sin_asignar)
         .expect("la franja sin asignar se pinta");
     let ultimo_hablante = textos
         .iter()
-        .position(|texto| texto == "2 H1")
+        .position(|texto| texto == "H1")
         .expect("los hablantes se pintan");
     assert!(sin_asignar > ultimo_hablante, "{textos:?}");
 }
@@ -149,6 +152,138 @@ fn clic_en_la_regla_busca_aunque_haya_un_clip_debajo() {
         "la regla no agarra clips: {seleccion:?}"
     );
     assert!(tiempo > 0.0, "busca bajo el cursor: {tiempo}");
+}
+
+#[test]
+fn las_etiquetas_de_tiempo_van_centradas_en_su_marca_y_sin_time() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        .build_ui_state(
+            |ui, app: &mut EditorApp| {
+                let msgs = rod_app::ui::timeline::mostrar(ui, app, &ES);
+                for m in msgs {
+                    rod_app::editor_app::update(app, m);
+                }
+            },
+            app(),
+        );
+    h.run();
+    let mut marcas = Vec::new();
+    let mut etiquetas = Vec::new();
+    let mut origen = f32::INFINITY;
+    for forma in &h.output().shapes {
+        match &forma.shape {
+            egui::Shape::LineSegment { points, .. }
+                if points[0].x == points[1].x && points[0].y < rod_app::timeline::ALTO_REGLA =>
+            {
+                marcas.push(points[0].x);
+            }
+            egui::Shape::LineSegment { points, .. } if points[0].y == points[1].y => {
+                origen = origen.min(points[0].x.min(points[1].x));
+            }
+            egui::Shape::Text(texto) if texto.pos.y < rod_app::timeline::ALTO_REGLA => {
+                etiquetas.push((
+                    texto.galley.text().to_owned(),
+                    texto.pos.x,
+                    texto.galley.size().x,
+                ));
+            }
+            _ => {}
+        }
+    }
+    assert!(!etiquetas.is_empty(), "la regla pinta segundos");
+    // El eje arranca tras el gutter; el margen del panel se toma del separador
+    // de fila (empieza en el origen del timeline), no de un literal.
+    let area_min = origen + rod_app::ui::tema::ANCHO_GUTTER;
+    for (texto, izquierda, ancho) in &etiquetas {
+        assert!(
+            !texto.eq_ignore_ascii_case(ES.tiempo),
+            "TIME no aporta: {texto}"
+        );
+        // La marca más cercana al centro de la etiqueta.
+        let centro = izquierda + ancho / 2.0;
+        let marca = marcas
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - centro).abs().total_cmp(&(b - centro).abs()))
+            .expect("hay marcas");
+        // Centrada sobre su línea; en el borde izquierdo se pega a la orilla.
+        let esperado = (marca - ancho / 2.0).max(area_min);
+        assert!(
+            (izquierda - esperado).abs() < 1.0,
+            "«{texto}» no está centrada en su marca: izquierda {izquierda}, esperado {esperado}"
+        );
+    }
+}
+
+#[test]
+fn el_separador_de_fila_cruza_el_gutter() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        .build_ui_state(
+            |ui, app: &mut EditorApp| {
+                let msgs = rod_app::ui::timeline::mostrar(ui, app, &ES);
+                for m in msgs {
+                    rod_app::editor_app::update(app, m);
+                }
+            },
+            app(),
+        );
+    h.run();
+    let ancho_gutter = rod_app::ui::tema::ANCHO_GUTTER;
+    let horizontales: Vec<(f32, f32, f32)> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|forma| match &forma.shape {
+            egui::Shape::LineSegment { points, .. } if points[0].y == points[1].y => Some((
+                points[0].x.min(points[1].x),
+                points[0].x.max(points[1].x),
+                points[0].y,
+            )),
+            _ => None,
+        })
+        .collect();
+    let cruza = horizontales
+        .iter()
+        .any(|&(izquierda, derecha, _)| izquierda < ancho_gutter && derecha > ancho_gutter);
+    assert!(
+        cruza,
+        "el separador de fila debe empezar en el gutter: {horizontales:?}"
+    );
+}
+
+#[test]
+fn la_tecla_del_hablante_se_edita_desde_su_cajita() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        .build_ui_state(
+            |ui, app: &mut EditorApp| {
+                let msgs = rod_app::ui::timeline::mostrar(ui, app, &ES);
+                for m in msgs {
+                    rod_app::editor_app::update(app, m);
+                }
+            },
+            app(),
+        );
+    h.run();
+    // La tecla de h0 es «1» y vive en una cajita pulsable del gutter.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "1")
+        .click();
+    h.run_steps(2);
+    // Editar ahí: el campo aparece en el mismo sitio.
+    h.get_by_role(egui::accesskit::Role::TextInput);
+    h.input_mut().events.push(egui::Event::Text("7".into()));
+    h.step();
+    h.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.run_steps(2);
+    assert_eq!(h.state().proyecto().hablantes[0].tecla, "7");
 }
 
 fn clic_sin_arrastre(x: f32, y: f32) -> (f64, Vec<String>, bool) {

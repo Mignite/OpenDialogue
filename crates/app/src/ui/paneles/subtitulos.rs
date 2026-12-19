@@ -17,6 +17,7 @@ struct CacheFiltro {
     filtro: String,
     sin_asignar: bool,
     cps_alto: bool,
+    cps: Option<f32>,
     indices: Vec<usize>,
 }
 
@@ -55,6 +56,7 @@ fn indices_filtrados(
     filtro: &str,
     sin_asignar: bool,
     cps_alto: bool,
+    cps: Option<f32>,
 ) -> Vec<usize> {
     let id = egui::Id::new("filtro-lista-subtitulos");
     let firma_actual = firma(proyecto);
@@ -63,13 +65,14 @@ fn indices_filtrados(
         && cache.filtro == filtro
         && cache.sin_asignar == sin_asignar
         && cache.cps_alto == cps_alto
+        && cache.cps == cps
     {
         return cache.indices;
     }
 
     let pasa = |caption: &rod_core::Caption| {
         (!sin_asignar || caption.hablante_id.is_none())
-            && (!cps_alto || texto::cps_de(caption) > tema::CPS_MAXIMO)
+            && (cps.is_none() || !cps_alto || texto::cps_de(caption) > cps.unwrap_or_default())
     };
     let indices: Vec<usize> = if filtro.is_empty() {
         (0..proyecto.captions.len())
@@ -104,6 +107,7 @@ fn indices_filtrados(
                 filtro: filtro.to_owned(),
                 sin_asignar,
                 cps_alto,
+                cps,
                 indices: indices.clone(),
             },
         );
@@ -177,7 +181,10 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
 
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.filtro_sin_asignar, textos.sin_asignar);
-        ui.checkbox(&mut state.filtro_cps_alto, textos.cps_alto);
+        // Sin avisos de CPS no se ofrece el filtro: el número sigue en cada fila.
+        if state.cps_avisos {
+            ui.checkbox(&mut state.filtro_cps_alto, textos.cps_alto);
+        }
     });
 
     // ── Lista a todo el alto restante ──────────────────────────────────────
@@ -205,12 +212,16 @@ fn dibujar_lista(
     // Préstamo por referencia: ni las captions ni los hablantes se clonan.
     let proyecto = state.editor.proyecto();
     let filtro = state.busqueda_subtitulos.trim().to_lowercase();
+    // El límite entra solo con los avisos encendidos: apagados, el filtro no
+    // aplica aunque hubiera quedado marcado.
+    let cps = state.cps_avisos.then_some(state.cps_limite);
     let indices = indices_filtrados(
         ui,
         proyecto,
         &filtro,
         state.filtro_sin_asignar,
         state.filtro_cps_alto,
+        cps,
     );
     let seleccion = &state.editor.seleccion;
 
@@ -404,10 +415,12 @@ fn dibujar_lista(
                                 // que resalta la barra de texto, para cazar
                                 // líneas ilegibles desde la lista.
                                 let valor = texto::cps_de(caption);
+                                let avisos = state.cps_avisos;
+                                let limite = state.cps_limite;
                                 ui.label(
                                     RichText::new(format!("{valor:.1} CPS"))
                                         .font(tema::fuente(Estilo::Mono))
-                                        .color(if valor > tema::CPS_MAXIMO {
+                                        .color(if avisos && valor > limite {
                                             tema::AMBAR
                                         } else {
                                             tema::TEXTO_3

@@ -154,19 +154,42 @@ fn el_cps_se_ve_en_cada_fila_y_el_filtro_de_cps_alto_esconde_lo_legible() {
             },
             app,
         );
+    // El límite es configurable: con 10 la de 20 CPS ya es alta.
+    h.state_mut().cps_limite = 10.0;
     h.run();
 
     // El CPS va junto a los segundos de duración, con un decimal.
     h.get_by_label("5.0 CPS");
     h.get_by_label("20.0 CPS");
 
-    // El filtro de CPS alto (> 17) deja solo la línea rápida.
+    // El filtro de CPS alto deja solo la línea rápida.
     h.get_by_label("CPS alto").click();
     h.run();
     h.get_by_label("20.0 CPS");
     assert!(
         h.query_all_by_label("5.0 CPS").next().is_none(),
         "la línea legible no debe pasar el filtro"
+    );
+}
+
+#[test]
+fn con_los_avisos_de_cps_apagados_no_hay_marca_ni_filtro() {
+    let mut app = editor();
+    app.cps_avisos = false;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(320.0, 700.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let _ = rod_app::ui::paneles::subtitulos::mostrar(ui, editor, &ES);
+            },
+            app,
+        );
+    h.run();
+    // El número sigue informando, pero sin el filtro que atrae la atención.
+    h.get_by_label("14.0 CPS");
+    assert!(
+        h.query_all_by_label("CPS alto").next().is_none(),
+        "sin avisos no se ofrece el filtro"
     );
 }
 

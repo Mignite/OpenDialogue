@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use egui::{Color32, FontId, RichText, Ui, Vec2};
 
 use crate::comandos::{Comando, MapaAtajos};
-use crate::editor_app::{EditorApp, MensajeEditor};
+use crate::editor_app::{CampoHablante, EditorApp, MensajeEditor};
 use crate::textos::Textos;
 use crate::timeline::{self, ALTO_CARRIL, ALTO_REGLA, Mensaje, Vista};
 use crate::ui::editor::{AlturaPista, MedidasEditor};
@@ -530,17 +530,6 @@ fn posicion_etiqueta(clip: egui::Rect, tamano: egui::Vec2) -> egui::Pos2 {
     egui::pos2(clip.min.x + tema::ESP_4, clip.center().y - tamano.y / 2.0)
 }
 
-/// Lo que se lee en el gutter de la fila. El keybind del hablante va al frente
-/// (`2 Shadow`): sin él, las filas de audio y sin asignar confunden qué
-/// número le toca a cada hablante, y al frente sobrevive al truncado.
-fn etiqueta_fila(fila: &Fila) -> String {
-    if fila.tecla.is_empty() || fila.nombre == fila.tecla {
-        fila.nombre.clone()
-    } else {
-        format!("{} {}", fila.tecla, fila.nombre)
-    }
-}
-
 pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<MensajeEditor> {
     let alto = ui.available_height();
     let mut config = crate::ui::editor::medidas_en_ctx(ui.ctx(), &MedidasEditor::default());
@@ -557,7 +546,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         Vec2::new(tema::ANCHO_SCROLLBAR, alto),
         egui::Sense::click_and_drag(),
     );
-    let painter = ui.painter();
+    // Copia del painter: el campo de la tecla (paso 5) necesita `&mut Ui` y
+    // una referencia viva al painter lo impediría. Clonarlo es barato.
+    let painter = ui.painter().clone();
     painter.rect_filled(rect, egui::CornerRadius::ZERO, tema::SUPERFICIE);
 
     let gutter =
@@ -644,11 +635,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         if config.ocultar_vacios && !con_captiones.contains(hablante.id.as_str()) {
             continue;
         }
-        let nombre = if hablante.nombre.is_empty() {
-            hablante.tecla.clone()
-        } else {
-            hablante.nombre.clone()
-        };
+        let nombre = hablante.nombre.clone();
         push_fila(
             hablante.id.clone(),
             nombre,
@@ -719,19 +706,18 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 ],
                 egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
             );
-            // La última marca puede caer al borde: si su etiqueta no cabe
-            // entera, se omite (la línea de la marca se queda).
+            // Centrada sobre su marca: el segundo se lee con la línea que lo
+            // representa, no a su lado. En el borde izquierdo se pega a la
+            // orilla y si no cabe entera a la derecha, se omite.
             let galley = painter.layout_no_wrap(
                 etiqueta_regla(t, paso),
                 tema::fuente(Estilo::Timecode),
                 tema::TEXTO_3,
             );
-            if x + tema::ESP_4 + galley.size().x <= area.max.x {
+            let izquierda = (x - galley.size().x / 2.0).max(area.min.x);
+            if izquierda + galley.size().x <= area.max.x {
                 painter.galley(
-                    egui::pos2(
-                        x + tema::ESP_4,
-                        rect.min.y + tema::ESP_8 - galley.size().y / 2.0,
-                    ),
+                    egui::pos2(izquierda, rect.min.y + tema::ESP_8 - galley.size().y / 2.0),
                     galley,
                     tema::TEXTO_3,
                 );
@@ -739,17 +725,12 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         }
         t += paso;
     }
-    painter.text(
-        egui::pos2(gutter.center().x, rect.min.y + tema::ESP_8),
-        egui::Align2::CENTER_CENTER,
-        textos.tiempo.to_uppercase(),
-        tema::fuente(Estilo::Pequeno),
-        tema::TEXTO_3,
-    );
 
     // Carriles: fondo alterno, nombre y chevron de colapso. El ancho de una
     // cifra fija el cupo de caracteres del nombre con ellipsis.
     let ancho_caracter = ui.fonts_mut(|f| f.glyph_width(&tema::fuente(Estilo::Pequeno), '0'));
+    // Un clic en la cajita de la tecla no debe además arrastrar el clip.
+    let mut clique_control = false;
     for indice in 0..filas.len() {
         let y = y_de_fila(&filas, indice, y_filas, scroll);
         let fila = &filas[indice];
@@ -770,22 +751,97 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             },
         );
         pintor.line_segment(
+            // Separador de fila a todo lo ancho, gutter incluido: así se sigue
+            // de un vistazo qué nombre va con qué carril.
             [
-                egui::pos2(area.min.x, y + fila.alto - tema::GROSOR_BORDE),
+                egui::pos2(rect.min.x, y + fila.alto - tema::GROSOR_BORDE),
                 egui::pos2(area.max.x, y + fila.alto - tema::GROSOR_BORDE),
             ],
             egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE),
         );
         let centro = y + fila.alto / 2.0;
+        let fuente_chica = tema::fuente(Estilo::Pequeno);
         // Punto de 10 px a 4 px del borde izquierdo.
         let punto_x = gutter.min.x + tema::ESP_4 + tema::TAMANO_PUNTO_COLOR / 2.0;
         // El punto es de los hablantes; la franja sin asignar no es uno.
+        let mut nombre_izq = punto_x + tema::TAMANO_PUNTO_COLOR / 2.0 + tema::ESP_4;
         if fila.tipo == TipoFila::Hablante {
             pintor.circle_filled(
                 egui::pos2(punto_x, centro),
                 tema::TAMANO_PUNTO_COLOR / 2.0,
                 fila.color,
             );
+
+            // Keybind en una cajita: pulsarla abre la edición en el sitio.
+            let ancho_tecla = pintor
+                .layout_no_wrap(fila.tecla.clone(), fuente_chica.clone(), tema::TEXTO)
+                .size()
+                .x;
+            let chip = egui::Rect::from_min_size(
+                egui::pos2(nombre_izq, centro - tema::ALTO_PILL / 2.0),
+                egui::vec2(
+                    (ancho_tecla + tema::ESP_4 * 2.0).max(tema::ALTO_PILL),
+                    tema::ALTO_PILL,
+                ),
+            );
+            let editando = state
+                .editando_hablante
+                .as_ref()
+                .is_some_and(|(id, campo)| id == &fila.id && *campo == CampoHablante::Tecla);
+            if editando {
+                let borrador = state
+                    .borradores_tecla
+                    .entry(fila.id.clone())
+                    .or_insert_with(|| fila.tecla.clone());
+                let campo = kit::campo_linea(ui, borrador, textos.tecla, tema::ANCHO_BOTON_28);
+                if ui.input(|entrada| entrada.key_pressed(egui::Key::Escape)) {
+                    state.editando_hablante = None;
+                } else if campo.lost_focus() {
+                    // Enter o clic fuera: se confirma con el valor tecleado.
+                    let tecla = borrador.clone();
+                    mensajes.push(MensajeEditor::EditarHablante(
+                        fila.id.clone(),
+                        CampoHablante::Tecla,
+                        tecla,
+                    ));
+                    state.editando_hablante = None;
+                } else if !campo.has_focus() {
+                    campo.request_focus();
+                    // Abre con todo seleccionado: teclear reemplaza la tecla.
+                    crate::ui::texto::seleccionar_todo(ui, &campo, borrador.chars().count());
+                }
+            } else {
+                pintor.rect_filled(chip, tema::radio_control(), tema::CONTROL);
+                pintor.rect_stroke(
+                    chip,
+                    tema::radio_control(),
+                    egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
+                    egui::StrokeKind::Inside,
+                );
+                pintor.text(
+                    chip.center(),
+                    egui::Align2::CENTER_CENTER,
+                    fila.tecla.clone(),
+                    fuente_chica.clone(),
+                    tema::TEXTO_2,
+                );
+                let respuesta = ui.interact(
+                    chip,
+                    egui::Id::new(("tecla-pista", fila.id.clone())),
+                    egui::Sense::click(),
+                );
+                respuesta.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, fila.tecla.clone())
+                });
+                if respuesta.clicked() {
+                    clique_control = true;
+                    state.editando_hablante = Some((fila.id.clone(), CampoHablante::Tecla));
+                    state
+                        .borradores_tecla
+                        .insert(fila.id.clone(), fila.tecla.clone());
+                }
+            }
+            nombre_izq = chip.max.x + tema::ESP_4;
         }
 
         let (pos, alineacion, disponible) = match fila.tipo {
@@ -796,12 +852,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 gutter.width() - tema::ESP_8,
             ),
             TipoFila::Hablante => (
-                egui::pos2(
-                    punto_x + tema::TAMANO_PUNTO_COLOR / 2.0 + tema::ESP_4,
-                    centro,
-                ),
+                egui::pos2(nombre_izq, centro),
                 egui::Align2::LEFT_CENTER,
-                gutter.max.x - punto_x - tema::TAMANO_PUNTO_COLOR / 2.0 - tema::ESP_4 - tema::ESP_4,
+                gutter.max.x - nombre_izq - tema::ESP_4,
             ),
         };
         if disponible >= ancho_caracter {
@@ -809,8 +862,8 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             pintor.text(
                 pos,
                 alineacion,
-                tema::acortar(&etiqueta_fila(fila), max),
-                tema::fuente(Estilo::Pequeno),
+                tema::acortar(&fila.nombre, max),
+                fuente_chica,
                 tema::TEXTO_2,
             );
         }
@@ -1231,6 +1284,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         .filter(|pos| rect.contains(*pos))
         .or_else(|| respuesta.interact_pointer_pos());
     if respuesta.clicked()
+        && !clique_control
         && let Some(pos) = pos_origen
     {
         let punto = punto_en(pos);
@@ -1425,29 +1479,6 @@ mod tests {
         // x: 128 + 100; y: fila 0 (40) + centro de la fila 1 (36/2) desde y_audio=26.
         assert_eq!(rect.min, egui::pos2(228.0, 26.0 + 40.0 + 18.0));
         assert_eq!(rect.max, egui::pos2(428.0, 146.0));
-    }
-
-    #[test]
-    fn la_etiqueta_del_gutter_antepone_el_keybind_del_hablante() {
-        let fila = |nombre: &str, tecla: &str| super::Fila {
-            id: "x".into(),
-            nombre: nombre.into(),
-            tecla: tecla.into(),
-            color: egui::Color32::WHITE,
-            alto: 40.0,
-            modelo: 2,
-            tipo: super::TipoFila::Hablante,
-        };
-        // Con keybind: va al frente para sobrevivir al truncado del gutter.
-        assert_eq!(super::etiqueta_fila(&fila("Shadow", "2")), "2 Shadow");
-        // Audio y sin asignar no tienen tecla: solo el nombre, sin número.
-        assert_eq!(super::etiqueta_fila(&fila("Audio", "")), "Audio");
-        assert_eq!(
-            super::etiqueta_fila(&fila("Sin asignar", "")),
-            "Sin asignar"
-        );
-        // Hablante sin nombre: la etiqueta ya es la tecla; no duplicar.
-        assert_eq!(super::etiqueta_fila(&fila("2", "2")), "2");
     }
 
     #[test]

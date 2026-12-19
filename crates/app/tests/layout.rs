@@ -488,41 +488,6 @@ fn ensanchar_y_encoger_el_panel_lateral_no_vuelve_al_inicial() {
 }
 
 #[test]
-fn enfocar_el_texto_no_mueve_el_playhead() {
-    use rod_app::editor_app::{EditorApp, MensajeEditor, update};
-
-    let video = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../testdata/clip-15s-2audio.mp4"
-    );
-    let mut editor = EditorApp::desde_proyecto_en(
-        rod_core::Proyecto::nuevo(video),
-        None,
-        0.0,
-        &std::env::temp_dir(),
-    )
-    .expect("abre el clip de prueba");
-    editor.editor_mut().agregar(rod_core::Caption {
-        id: "cap-texto".into(),
-        inicio: 1.0,
-        fin: 2.0,
-        texto: "hola".into(),
-        hablante_id: None,
-    });
-    assert!((editor.tiempo_ui() - 0.0).abs() < 0.5);
-    let _ = update(
-        &mut editor,
-        MensajeEditor::SeleccionarSinSeek("cap-texto".into()),
-    );
-    assert_eq!(editor.seleccion(), &["cap-texto".to_owned()]);
-    assert!(
-        (editor.tiempo_ui() - 0.0).abs() < 0.5,
-        "el playhead se movió a {}",
-        editor.tiempo_ui()
-    );
-}
-
-#[test]
 fn degradado_solo_cuando_hay_pistas_fuera_de_vista() {
     use rod_app::ui::timeline::pistas_ocultas_en_bordes;
 
