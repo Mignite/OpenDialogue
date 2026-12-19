@@ -116,6 +116,11 @@ pub(crate) enum AccionConfirmable {
     EliminarPlantillaHablante(String),
     /// Exportar pese a los avisos: el payload es el formato («ASS»/«SRT»/«JSON»).
     ExportarConAvisos(String),
+    /// Abrir otro proyecto descartando los cambios sin guardar (con copia de
+    /// recuperación previa). El payload ya viene leído del disco.
+    CargarProyectoDescartando(Box<Proyecto>, PathBuf),
+    /// Cerrar la app con cambios sin guardar (con copia de recuperación).
+    CerrarApp,
 }
 
 /// Confirmación modal pendiente: sobrescribir una plantilla de la biblioteca
@@ -192,15 +197,10 @@ pub enum MensajeEditor {
     AsignarHablante(Option<String>),
     /// Cambia el preset `.ass` de un hablante (`None` = sin preset).
     AsignarPreset(String, Option<String>),
-    /// Aplica un preset a los hablantes de los captions seleccionados.
-    AplicarPresetSeleccion(String),
     /// Pestaña de la columna derecha.
     Panel(Panel),
     /// Preset abierto en el panel de estilos.
     SeleccionarPreset(String),
-    /// Selecciona sin llevar el playhead al inicio: al enfocar el campo de
-    /// texto queremos resaltar la línea, no saltar al frame anterior.
-    SeleccionarSinSeek(String),
     /// Duplica el preset seleccionado (parte del actual, como el oráculo).
     NuevoPreset,
     BorrarPreset(String),
@@ -217,6 +217,13 @@ pub enum MensajeEditor {
     GuardarHablanteBiblioteca(String),
     /// Confirma o descarta la acción destructiva pendiente.
     ConfirmarAccion,
+    /// Como `ConfirmarAccion`, pero guardando el proyecto antes: solo para
+    /// los descartes (cerrar la app o abrir otro proyecto). Sin ruta pide el
+    /// diálogo de guardar-como y ejecuta al guardar.
+    GuardarYConfirmar,
+    /// La X de la cabecera o el cierre del SO: con cambios sin guardar pide
+    /// confirmación; sin ellos devuelve la tarea de cerrar.
+    PedirCerrarApp,
     CancelarAccion,
     AbrirBiblioteca(ContextoBiblioteca),
     CerrarBiblioteca,
@@ -284,12 +291,23 @@ pub struct EstadoTexto {
     pub borrador: String,
     pub original: String,
     pub foco: bool,
+    /// Pedido de dejar todo seleccionado al enfocar (tecla de editar): la
+    /// vista lo consume en el primer frame con foco. Teclear reemplaza.
+    pub seleccionar_todo: bool,
     pub ultimo_tipeo: Option<std::time::Instant>,
     pub nueva_linea: bool,
     /// Líneas visibles del campo (1–3).
     pub lineas: u8,
-    /// El usuario eligió una línea a mano; el playhead no la sobrescribe.
+    /// Modo de selección de la app (ver `ModoSeleccion` en este módulo): en
+    /// suave el playhead elige la línea que se edita; en duro la selección a
+    /// mano manda hasta soltarla. `manual=true` es el duro.
     pub manual: bool,
+    /// Ciclo alcanzado con Alt+←/→ en suave: con diálogos solapados, el
+    /// autoselector elegiría siempre el primero que contiene el playhead y
+    /// la navegación oscilaría entre dos. Esta ancla manda mientras el
+    /// playhead siga dentro de ese diálogo; al soltar la selección, al
+    /// hacer scrub o al dar un paso se limpia.
+    pub salto: Option<String>,
 }
 
 impl Default for EstadoTexto {
@@ -308,10 +326,12 @@ impl EstadoTexto {
             borrador: String::new(),
             original: String::new(),
             foco: false,
+            seleccionar_todo: false,
             ultimo_tipeo: None,
             nueva_linea: false,
             lineas: 1,
             manual: false,
+            salto: None,
         }
     }
 
@@ -336,6 +356,7 @@ impl EstadoTexto {
         let original = state.texto.original.clone();
         let objetivo = Self::objetivo(state);
         state.texto.foco = false;
+        state.texto.seleccionar_todo = false;
         state.texto.ultimo_tipeo = None;
         let mut texto_final = borrador.clone();
         if let Some(id) = objetivo {
@@ -371,6 +392,8 @@ impl EstadoTexto {
         state.texto.original = texto_final;
         state.texto.nueva_linea = false;
         state.texto.lineas = 1;
+        // Terminó la edición: si la pausamos nosotros, el video sigue.
+        reanudar_tras_editar(state);
     }
 
     /// Marquesina con Shift: añade sin quitar lo ya seleccionado.
@@ -390,24 +413,39 @@ impl EstadoTexto {
         }
         state.texto.borrador = original;
         state.texto.foco = false;
+        state.texto.seleccionar_todo = false;
         state.texto.ultimo_tipeo = None;
         state.texto.nueva_linea = false;
         state.texto.lineas = 1;
+        // Esc cancela la edición, no la reproducción previa.
+        reanudar_tras_editar(state);
     }
 }
 
 pub struct EditorApp {
     pub(crate) editor: EstadoEditor,
     pub texto: EstadoTexto,
+    /// Idioma de los avisos que `update` compone (la tabla vive en `main`).
+    pub idioma: crate::textos::Idioma,
     pub(crate) player: rod_player::Player,
     pub(crate) subtitles: rod_subs::Subtitulos,
     pub(crate) pixels: Vec<u8>,
     pub(crate) layers: Arc<Vec<Capa>>,
     pub(crate) duration: f64,
+    /// Cuadros por segundo del video (25 si mpv no lo reporta): el scrub
+    /// redondea a esta rejilla, no a una fija.
+    pub(crate) fps: f64,
     pub(crate) position: f64,
     /// El usuario tiene el slider tomado: `time-pos` no debe pisar el thumb.
     pub(crate) arrastrando: bool,
     pub(crate) paused: bool,
+    /// La edición de texto pausó el video: al cerrar la sesión se reanuda.
+    /// Un play/pausa manual mientras se edita lo limpia (manda el usuario).
+    pub(crate) reanudar_al_terminar_edicion: bool,
+    /// Umbral de CPS alto (preferencia): por encima se marca en ámbar.
+    pub cps_limite: f32,
+    /// Si se marcan/avisan las líneas de CPS alto (preferencia).
+    pub cps_avisos: bool,
     /// Un seek en pausa necesita otro frame para que mpv entregue la imagen.
     pub frame_pendiente: bool,
     pub(crate) video_path: String,
@@ -426,6 +464,8 @@ pub struct EditorApp {
     pub scrub_ui_time: Option<f64>,
     /// Texto buscado en la pestaña de subtítulos.
     pub busqueda_subtitulos: String,
+    /// Ctrl+F pide el foco del buscador de la lista al pintarlo (un solo uso).
+    pub buscar_foco: bool,
     /// Sesión de edición en vivo del inspector (para un solo paso de deshacer).
     pub editando_texto: Option<String>,
     /// Hablantes silenciados / en solo, estado de UI.
@@ -435,9 +475,15 @@ pub struct EditorApp {
     pub picos: Option<rod_player::waveform::Picos>,
     pub rx_picos: Option<
         std::sync::mpsc::Receiver<
-            Result<rod_player::waveform::Picos, rod_player::waveform::ErrorWaveform>,
+            Result<rod_player::waveform::ProgresoWaveform, rod_player::waveform::ErrorWaveform>,
         >,
     >,
+    /// Si este editor puede usar la caché de la onda en disco (la app sí; el
+    /// arnés de tests, no, para no escribir en la configuración real).
+    pub(crate) cache_waveform: bool,
+    /// Resultado del registro en recientes tras guardar (hilo aparte: la
+    /// miniatura PNG no debe dar el lagazo en el guardado).
+    pub rx_registro: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     /// Borradores de entrada y salida del caption seleccionado.
     pub(crate) borrador_inicio: String,
     pub(crate) borrador_fin: String,
@@ -524,6 +570,10 @@ pub struct EditorApp {
     pub(crate) importacion_pendiente: Option<ImportacionPendiente>,
     /// Acción destructiva esperando confirmación en el modal genérico.
     pub(crate) confirmacion_pendiente: Option<ConfirmacionPendiente>,
+    /// Tras «Guardar y cerrar» sin ruta: al guardar en el diálogo se ejecuta
+    /// la acción pendiente; si se cancela el diálogo, se aborta (la modal se
+    /// cierra sin cerrar la app).
+    pub(crate) confirmar_tras_guardar: bool,
     /// Selector de biblioteca: abierto, pestaña activa y contexto de aplicación.
     pub(crate) biblioteca_abierta: bool,
     pub(crate) bib_tipo: TipoBiblioteca,
@@ -537,6 +587,8 @@ pub struct EditorApp {
     /// Filtro «sin asignar» de la lista de subtítulos (compartido con el
     /// avance tras asignar con teclas).
     pub(crate) filtro_sin_asignar: bool,
+    /// Filtro «CPS alto» de la lista: solo líneas que se leen demasiado rápido.
+    pub(crate) filtro_cps_alto: bool,
     /// Última fila a la que el panel de subtítulos hizo scroll_to_me: evita
     /// pelear con el scroll manual en cada frame.
     pub(crate) ultima_fila_scroll: Option<String>,
@@ -633,6 +685,7 @@ impl EditorApp {
             posicion,
             &thumbnail::carpeta_cache(),
             rod_player::SalidaAudio::Sistema,
+            true,
         )
     }
 
@@ -651,6 +704,8 @@ impl EditorApp {
             posicion,
             base_thumbs,
             rod_player::SalidaAudio::Nula,
+            // El arnés no escribe en la configuración real del usuario.
+            false,
         )
     }
 
@@ -660,6 +715,7 @@ impl EditorApp {
         posicion: f64,
         base_thumbs: &Path,
         salida: rod_player::SalidaAudio,
+        persistir_semilla: bool,
     ) -> Result<Self, String> {
         let video_path = proyecto.ruta_video.clone();
         let player = rod_player::Player::open_con_salida(&video_path, salida)
@@ -671,6 +727,7 @@ impl EditorApp {
         };
         let mut editor = EstadoEditor::nuevo(documento);
         let duration = player.duration();
+        let fps = player.fps().unwrap_or(25.0);
         let paused = player.paused();
         let audio_tracks = player.audio_tracks();
         let selected_audio = audio_tracks.first().cloned();
@@ -702,7 +759,9 @@ impl EditorApp {
                     ultimo_uso: 0.0,
                 })
                 .collect();
-            let _ = biblioteca_io::escribir(&ruta_biblioteca, &biblioteca);
+            if persistir_semilla {
+                let _ = biblioteca_io::escribir(&ruta_biblioteca, &biblioteca);
+            }
         }
         materializar_presets(&mut editor, &biblioteca, &legados);
         if editor.proyecto().presets.is_empty() {
@@ -715,6 +774,7 @@ impl EditorApp {
             ),
             None => (AlturaPista::default(), false),
         };
+        let vista_inicial = vista_restaurada(editor.proyecto().vista.as_ref()).unwrap_or_default();
         let preset_seleccionado = editor
             .proyecto()
             .presets
@@ -731,14 +791,19 @@ impl EditorApp {
         let mut estado = Self {
             editor,
             texto: EstadoTexto::default(),
+            idioma: crate::textos::Idioma::default(),
             player,
             subtitles,
             pixels: vec![0; WIDTH * HEIGHT * 4],
             layers: Arc::new(Vec::new()),
             duration,
+            fps,
             position: posicion,
             arrastrando: false,
             paused,
+            reanudar_al_terminar_edicion: false,
+            cps_limite: crate::ui::tema::CPS_MAXIMO,
+            cps_avisos: true,
             frame_pendiente: false,
             video_path,
             audio_tracks,
@@ -754,7 +819,7 @@ impl EditorApp {
             editando_hablante: None,
             arrastre: None,
             // 15 s caben en ~750 px: el clip de prueba entra completo.
-            vista: Vista::default(),
+            vista: vista_inicial,
             // Ancho 0 = el canvas todavía no se midió. Con 0 el pan no tiene
             // sentido y el seguimiento espera; el primer `Ancho` lo arregla y,
             // de paso, ajusta la ventana al video.
@@ -788,11 +853,13 @@ impl EditorApp {
             borradores_hablante: HashMap::new(),
             borradores_tecla: HashMap::new(),
             filtro_sin_asignar: false,
+            filtro_cps_alto: false,
             ultima_fila_scroll: None,
             scroll_lista_y: 0.0,
             altura_pista: altura_inicial,
             ocultar_vacios: ocultar_inicial,
             confirmacion_pendiente: None,
+            confirmar_tras_guardar: false,
             biblioteca_abierta: false,
             bib_tipo: TipoBiblioteca::Estilo,
             bib_contexto: ContextoBiblioteca::Proyecto,
@@ -802,17 +869,20 @@ impl EditorApp {
             bib_borrador: String::new(),
             scrub_ui_time: None,
             busqueda_subtitulos: String::new(),
+            buscar_foco: false,
             editando_texto: None,
             mute_hablantes: std::collections::HashSet::new(),
             solo_hablantes: std::collections::HashSet::new(),
             picos: None,
-            rx_picos: Some(rod_player::waveform::analizar_en_hilo(ruta_audio)),
+            rx_picos: Some(rod_player::waveform::analizar_en_hilo(
+                ruta_audio,
+                persistir_semilla.then(thumbnail::carpeta_cache),
+            )),
+            rx_registro: None,
+            cache_waveform: persistir_semilla,
         };
         if estado.biblioteca_bloqueada {
-            estado.mensaje = Some(
-                "Biblioteca de otra versión: no se sobrescribirá. Haz una copia del archivo antes de reemplazarla."
-                    .into(),
-            );
+            estado.mensaje = Some(txt(&estado).msg_biblioteca_bloqueada.to_owned());
         }
         // El playhead del `.cdp` no se copia solo al estado: mpv sigue en 0.
         // Sin este seek, el primer `Tick` sobreescribe `position` con 0 y la
@@ -836,6 +906,7 @@ impl EditorApp {
         self.paused = true;
         self.pixels = pixels;
         self.rx_picos = None;
+        self.rx_registro = None;
         refrescar_preview(self);
     }
 
@@ -869,6 +940,7 @@ fn reemplazar_player(
     position: f64,
 ) {
     state.duration = player.duration();
+    state.fps = player.fps().unwrap_or(25.0);
     state.position = position.clamp(0.0, state.duration.max(0.0));
     state.paused = player.paused();
     state.video_path = ruta_video.to_owned();
@@ -887,6 +959,7 @@ fn reemplazar_player(
     state.picos = None;
     state.rx_picos = Some(rod_player::waveform::analizar_en_hilo(
         std::path::PathBuf::from(ruta_video),
+        state.cache_waveform.then(thumbnail::carpeta_cache),
     ));
     // Otro video, otra escala: se encaja entero en la ventana.
     state.vista = state.vista.encajar(state.duration, state.ancho_timeline);
@@ -898,15 +971,48 @@ fn reemplazar_player(
     }
 }
 
+/// Pausa el video al empezar a editar texto y recuerda que lo pausamos
+/// nosotros: al cerrar la sesión se reanuda. Idempotente, porque el campo
+/// conserva el foco muchos frames y esto se llama en cada uno.
+pub(crate) fn pausar_para_editar(state: &mut EditorApp) {
+    if !state.player.paused() {
+        state.reanudar_al_terminar_edicion = true;
+        if let Err(error) = state.player.set_paused(true) {
+            eprintln!("no se pudo pausar al editar texto: {error}");
+        }
+    }
+    state.paused = state.player.paused();
+}
+
+/// Cierra la pausa de edición: si la pusimos nosotros y el video sigue en
+/// pausa, vuelve a correr. Si el usuario tocó play/pausa mientras editaba, la
+/// bandera ya está limpia y no se le pisa la decisión.
+pub(crate) fn reanudar_tras_editar(state: &mut EditorApp) {
+    if std::mem::take(&mut state.reanudar_al_terminar_edicion)
+        && state.player.paused()
+        && let Err(error) = state.player.set_paused(false)
+    {
+        eprintln!("no se pudo reanudar tras editar texto: {error}");
+    }
+    state.paused = state.player.paused();
+}
+
 /// Prepara el editor para volver al inicio: aplica el texto que se estaba
 /// tecleando y fuerza la copia de recuperación si hay cambios sin guardar.
 /// El intervalo de autosave no puede dejar fuera los últimos segundos de
 /// trabajo solo porque el usuario haya cerrado la pantalla.
 pub fn cerrar(state: &mut EditorApp) {
+    // Salir no reanuda lo que la edición pausó: el editor se descarta.
+    state.reanudar_al_terminar_edicion = false;
     EstadoTexto::cerrar_sesion(state);
     state.ultimo_chequeo = 0.0;
     state.ultima_escritura = None;
     autosave(state);
+}
+
+/// Tabla de textos del idioma activo, para los avisos que compone `update`.
+fn txt(state: &EditorApp) -> &'static crate::textos::Textos {
+    state.idioma.textos()
 }
 
 /// ¿El proyecto en memoria difiere del que está en disco? Cuentan captions,
@@ -920,6 +1026,39 @@ pub fn sucio(state: &EditorApp) -> bool {
         || proyecto.presets != state.limpio.presets
 }
 
+/// ¿Hay un `.cdp` guardado y al día? Sin ruta no hay nada contra qué guardar:
+/// un video recién abierto no está «sucio», pero decir «Saved» mentiría. Lo
+/// usan la cabecera y la barra de estado; `sucio` a secas sigue gobernando
+/// las confirmaciones de cierre.
+pub fn guardado(state: &EditorApp) -> bool {
+    state.ruta_proyecto.is_some() && !sucio(state)
+}
+
+/// Captions sin hablante asignado (los de la franja gris del final), para el
+/// contador de la cabecera.
+pub fn sin_asignar(state: &EditorApp) -> usize {
+    state
+        .editor
+        .proyecto()
+        .captions
+        .iter()
+        .filter(|caption| caption.hablante_id.is_none())
+        .count()
+}
+
+/// Pares `(tecla, id)` de los hablantes abiertos, para resolver sus keybinds
+/// (que son datos del proyecto, no atajos fijos de la app).
+pub fn teclas_de_hablante(state: &EditorApp) -> Vec<(String, String)> {
+    state
+        .editor
+        .proyecto()
+        .hablantes
+        .iter()
+        .filter(|hablante| !hablante.tecla.is_empty())
+        .map(|hablante| (hablante.tecla.clone(), hablante.id.clone()))
+        .collect()
+}
+
 /// Estado de reproducción, para la política de repintado.
 pub fn pausado(state: &EditorApp) -> bool {
     state.paused
@@ -930,12 +1069,30 @@ pub fn buscando(state: &EditorApp) -> bool {
     state.player.seeking()
 }
 
-/// Nombre visible en la cabecera: el del video abierto.
-pub fn nombre_proyecto(state: &EditorApp) -> &str {
-    std::path::Path::new(&state.video_path)
-        .file_name()
-        .and_then(|nombre| nombre.to_str())
-        .unwrap_or(&state.video_path)
+/// Nombre base para los diálogos de exportar: el del proyecto (`mi.cdp` →
+/// «mi») o, si aún no se guardó, el del video abierto. Sin ambos, genérico.
+pub fn nombre_export(state: &EditorApp) -> String {
+    state
+        .ruta_proyecto
+        .as_deref()
+        .and_then(|ruta| ruta.file_stem())
+        .or_else(|| std::path::Path::new(&state.video_path).file_stem())
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("subtitulos")
+        .to_owned()
+}
+
+/// Nombre visible en la cabecera: el del proyecto (el `.cdp`), no
+/// el del video. Sin ruta guardada no hay nombre: `sin_nombre` («Unnamed»).
+pub fn nombre_proyecto<'a>(state: &'a EditorApp, sin_nombre: &'static str) -> &'a str {
+    state
+        .ruta_proyecto
+        .as_deref()
+        .and_then(|ruta| ruta.file_stem())
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(sin_nombre)
 }
 
 /// Seguro ante crash: cada 15 s, si hay cambios sin guardar, escribe una copia
@@ -954,6 +1111,7 @@ fn autosave(state: &mut EditorApp) {
     if !rod_core::debe_guardar_recovery(sucio(state), n_captions, state.ultima_escritura, ahora) {
         return;
     }
+    sincronizar_vista_en_proyecto(state);
     let mut proyecto = state.editor.proyecto().clone();
     proyecto.playhead = state.position;
     let ruta_proyecto = state
@@ -962,17 +1120,21 @@ fn autosave(state: &mut EditorApp) {
         .map(|ruta| ruta.to_string_lossy().into_owned())
         .unwrap_or_default();
     let copia = rod_core::construir_recovery(proyecto, ruta_proyecto, ahora);
-    let texto = match rod_core::recovery::a_json(&copia) {
-        Ok(texto) => texto,
-        Err(error) => {
-            eprintln!("no se pudo serializar la copia automática: {error}");
-            return;
+    state.ultima_escritura = Some(ahora);
+    // Serializar y escribir fuera del hilo de la UI: en síncrono era el
+    // lagazo periódico al guardar la copia automática.
+    std::thread::spawn(move || {
+        let texto = match rod_core::recovery::a_json(&copia) {
+            Ok(texto) => texto,
+            Err(error) => {
+                eprintln!("no se pudo serializar la copia automática: {error}");
+                return;
+            }
+        };
+        if let Err(error) = recovery_io::escribir(&recovery_io::ruta(), Some(&texto)) {
+            eprintln!("no se pudo escribir la copia automática: {error}");
         }
-    };
-    match recovery_io::escribir(&recovery_io::ruta(), Some(&texto)) {
-        Ok(()) => state.ultima_escritura = Some(ahora),
-        Err(error) => eprintln!("no se pudo escribir la copia automática: {error}"),
-    }
+    });
 }
 
 /// Carga la copia automática ofrecida al arrancar. Es un proyecto completo con
@@ -1018,21 +1180,25 @@ fn borrar_recovery(state: &mut EditorApp) {
 
 /// Resumen de «Exportar SRT por hablante» para la barra de estado. Dice lo que
 /// el usuario no ve: cuántos captions quedaron sin hablante y si hubo solapes.
-fn resumen_srt(exportacion: &ExportacionSrt, escritos: usize) -> String {
+fn resumen_srt(
+    exportacion: &ExportacionSrt,
+    escritos: usize,
+    textos: &crate::textos::Textos,
+) -> String {
     if escritos == 0 {
-        return "No se exportó ningún SRT: ningún caption tiene hablante.".into();
+        return textos.msg_exportados_srt_cero.to_owned();
     }
-    let mut texto = format!("Exportados {escritos} SRT");
+    let mut texto = textos.plantilla(textos.msg_exportados_srt, &[("n", escritos.to_string())]);
     if exportacion.sin_asignar > 0 {
-        texto.push_str(&format!(
-            "; {} caption(s) sin hablante",
-            exportacion.sin_asignar
+        texto.push_str(&textos.plantilla(
+            textos.msg_exportados_sin_hablante,
+            &[("n", exportacion.sin_asignar.to_string())],
         ));
     }
     if exportacion.solapes > 0 {
-        texto.push_str(&format!(
-            "; {} solape(s) en solapes.txt",
-            exportacion.solapes
+        texto.push_str(&textos.plantilla(
+            textos.msg_exportados_solapes,
+            &[("n", exportacion.solapes.to_string())],
         ));
     }
     texto
@@ -1077,11 +1243,13 @@ fn cargar_proyecto(
             .presets
             .push(preset_por_defecto());
     }
-    aplicar_vista_del_proyecto(state);
     state.editando_hablante = None;
     state.arrastre = None;
     state.borrador = String::new();
     reemplazar_player(state, &ruta_video, player, playhead);
+    // Después del reproductor: la ubicación restaurada se acota contra la
+    // duración del video nuevo, no la del anterior.
+    aplicar_vista_del_proyecto(state);
     state.ruta_proyecto = ruta;
     refrescar_preview(state);
     sincronizar_borrador(state);
@@ -1090,9 +1258,15 @@ fn cargar_proyecto(
 
 /// Mueve el reproductor al segundo pedido. Un clic en la regla o en un hueco
 /// del carril no es una edición: no toca el proyecto ni el historial.
-/// Redondea al cuadro (25 fps por defecto) y acota a la duración.
-fn snap_a_frame(tiempo: f64, duracion: f64) -> f64 {
-    let cuadro = 1.0 / 25.0;
+/// Redondea al cuadro del video (`fps`; 25 si se desconoce) y acota a la
+/// duración.
+fn snap_a_frame(tiempo: f64, duracion: f64, fps: f64) -> f64 {
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        25.0
+    };
+    let cuadro = 1.0 / fps;
     ((tiempo / cuadro).round() * cuadro).clamp(0.0, duracion.max(0.0))
 }
 
@@ -1102,6 +1276,65 @@ fn buscar(state: &mut EditorApp, tiempo: f64) {
     if let Err(error) = state.player.seek(state.position) {
         eprintln!("no se pudo hacer seek desde el timeline: {error}");
     }
+}
+
+/// Modo de selección de la app. Es el comportamiento central del editor:
+///
+/// - **Suave** (`texto.manual == false`): manda el playhead. La línea que se
+///   edita es la que contiene al playhead, y cambia sola al reproducir o
+///   hacer scrub. No hay selección «puesta» por el usuario (la lista de
+///   `editor.seleccion` está vacía o es residual).
+/// - **Duro** (`texto.manual == true`): el usuario fijó la selección a mano
+///   (clic en lista o clip, Ctrl/Shift, atajos de hablante) y esa manda hasta
+///   soltarla, aunque el playhead pase por encima de otras líneas.
+///
+/// Se suelta a suave con clic en el fondo o la regla, scrub, paso de cuadro
+/// (`Step`) o Escape en la timeline. Arrastrar un clip (bordes o bloque) NO
+/// cambia de modo: en suave no crea selección dura, porque el arrastre lleva
+/// sus propios ids; en duro conserva la selección que ya había. Un clic sin
+/// arrastre sobre un clip sí lo fija al soltar (en suave pasa a duro con ese
+/// clip), igual que hacer clic en la lista. En suave,
+/// Alt+←/→ navega diálogos sin salir de suave: el playhead entra un cuadro
+/// dentro del diálogo alcanzado y `texto.salto` lo retiene ahí aunque haya
+/// solapes.
+pub(crate) enum ModoSeleccion {
+    Suave,
+    Duro,
+}
+
+impl ModoSeleccion {
+    /// El modo actual según el booleano de `EstadoTexto`.
+    pub fn de(state: &EditorApp) -> Self {
+        if state.texto.manual {
+            Self::Duro
+        } else {
+            Self::Suave
+        }
+    }
+
+    /// `true` si el usuario fijó la selección a mano.
+    pub fn es_duro(&self) -> bool {
+        matches!(self, Self::Duro)
+    }
+}
+
+/// Clic en el fondo o en la regla: la selección manual se suelta para que el
+/// playhead vuelva a elegir la línea (el `Tick` autoselecciona mientras
+/// `texto.manual` sea falso).
+fn soltar_seleccion(state: &mut EditorApp) {
+    state.editor.seleccion.clear();
+    state.texto.manual = false;
+    state.texto.salto = None;
+    sincronizar_borrador(state);
+}
+
+/// Hay un arrastre de clip (borde o bloque) en curso: durante el gesto el
+/// scrub no debe mover el playhead.
+fn arrastre_de_clip(state: &EditorApp) -> bool {
+    matches!(
+        state.arrastre.as_ref().map(|arrastre| &arrastre.modo),
+        Some(timeline::Modo::Borde { .. } | timeline::Modo::Bloque { .. })
+    )
 }
 
 /// Cambia el zoom dejando quieto `ancla` (px) y deja la ventana dentro del
@@ -1207,15 +1440,16 @@ fn materializar_presets(editor: &mut EstadoEditor, biblioteca: &Biblioteca, lega
 /// Escribe la biblioteca global. `false` deja el error en `state.mensaje`.
 fn guardar_biblioteca(state: &mut EditorApp) -> bool {
     if state.biblioteca_bloqueada {
-        state.mensaje = Some(
-            "Biblioteca bloqueada por versión incompatible: no se escribió el archivo.".to_owned(),
-        );
+        state.mensaje = Some(txt(state).msg_biblioteca_bloqueada_escritura.to_owned());
         return false;
     }
     match biblioteca_io::escribir(&state.ruta_biblioteca, &state.biblioteca) {
         Ok(()) => true,
         Err(error) => {
-            state.mensaje = Some(format!("No se pudo guardar en la biblioteca: {error}"));
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_guardar_biblioteca_error,
+                &[("error", error.to_string())],
+            ));
             false
         }
     }
@@ -1266,6 +1500,17 @@ fn crear_speaker_desde_plantilla(state: &mut EditorApp, plantilla: &PlantillaHab
     nuevo_id
 }
 
+/// Zoom y ubicación guardados en el proyecto, si los hay. Sin escala
+/// guardada (proyecto viejo) devuelve `None`: manda el encaje por defecto.
+fn vista_restaurada(vista: Option<&rod_core::VistaProyecto>) -> Option<timeline::Vista> {
+    let vista = vista?;
+    let escala = vista.escala.filter(|escala| escala.is_finite())?;
+    Some(timeline::Vista {
+        escala: escala.max(timeline::Vista::ESCALA_MINIMA),
+        inicio: vista.inicio.unwrap_or(0.0).max(0.0),
+    })
+}
+
 /// Aplica al estado la vista del timeline guardada en el proyecto (o los
 /// defaults si el proyecto no trae ninguna: proyectos viejos).
 fn aplicar_vista_del_proyecto(state: &mut EditorApp) {
@@ -1278,6 +1523,40 @@ fn aplicar_vista_del_proyecto(state: &mut EditorApp) {
     };
     state.altura_pista = altura;
     state.ocultar_vacios = ocultar;
+    state.vista = match vista_restaurada(state.editor.proyecto().vista.as_ref()) {
+        Some(restaurada) => restaurada.acotar(state.duration, state.ancho_timeline),
+        None => timeline::Vista::default(),
+    };
+}
+
+/// Confirmación genérica de descarte por cambios sin guardar: el cuerpo y el
+/// botón varian si se va a abrir otro proyecto o a cerrar la app; el aviso de
+/// la copia de recuperación es el mismo y va en el cuerpo de cada caso.
+fn pedir_confirmacion_cambios(
+    state: &mut EditorApp,
+    cuerpo: &'static str,
+    confirmar: &'static str,
+    accion: AccionConfirmable,
+) {
+    let textos = txt(state);
+    state.confirmacion_pendiente = Some(ConfirmacionPendiente {
+        titulo: textos.cambios_sin_guardar_titulo.to_owned(),
+        cuerpo: cuerpo.to_owned(),
+        confirmar: confirmar.to_owned(),
+        accion,
+    });
+}
+
+/// Deja el zoom y la ubicación actuales escritos en la vista del proyecto.
+/// Se llama al guardar (y en la copia de recuperación): la vista no cuenta
+/// como cambio sin guardar (`sucio` no la compara).
+fn sincronizar_vista_en_proyecto(state: &mut EditorApp) {
+    state.editor.proyecto_mut().vista = Some(rod_core::VistaProyecto {
+        altura_pista: state.altura_pista.como_texto().to_owned(),
+        ocultar_vacios: state.ocultar_vacios,
+        escala: Some(state.vista.escala),
+        inicio: Some(state.vista.inicio),
+    });
 }
 
 /// Borra un hablante y sus referencias, refrescando el preview si cambió algo.
@@ -1303,14 +1582,18 @@ fn pedir_confirmacion_sobrescribir(state: &mut EditorApp, preset: &PresetAss) {
         return;
     };
     state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-        titulo: format!("¿Sobrescribir la plantilla «{}»?", entrada.preset.nombre),
-        cuerpo: format!(
-            "La rev {} de la biblioteca se reemplazará por la copia de este proyecto: «{}». \
-             Los proyectos que ya la aplicaron no cambian (tienen su copia); \
-             solo afecta a aplicaciones futuras.",
-            entrada.rev, preset.nombre
+        titulo: txt(state).plantilla(
+            txt(state).confirmar_sobrescribir_titulo,
+            &[("nombre", entrada.preset.nombre.clone())],
         ),
-        confirmar: "Sobrescribir plantilla".to_owned(),
+        cuerpo: txt(state).plantilla(
+            txt(state).confirmar_sobrescribir_cuerpo,
+            &[
+                ("rev", entrada.rev.to_string()),
+                ("nombre", preset.nombre.clone()),
+            ],
+        ),
+        confirmar: txt(state).confirmar_sobrescribir.to_owned(),
         accion: AccionConfirmable::SobrescribirPlantilla(preset.id.clone()),
     });
 }
@@ -1366,12 +1649,17 @@ fn sincronizar_borrador(state: &mut EditorApp) {
 }
 
 /// Identificador único para captions nuevos, sin depender de una crate más.
+/// Lleva un contador además del reloj: dos llamadas en el mismo tick de nanos
+/// no pueden colisionar.
 fn id_nuevo() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CONTADOR: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duracion| duracion.as_nanos())
         .unwrap_or(0);
-    format!("cap-{nanos}")
+    let n = CONTADOR.fetch_add(1, Ordering::Relaxed);
+    format!("cap-{nanos}-{n}")
 }
 
 /// Compone la lógica pura de `rod_core::autosubs`: turnos del TXT → números
@@ -1455,7 +1743,10 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
             match id {
                 Some(id) => update(state, MensajeEditor::AsignarHablante(Some(id))),
                 None => {
-                    state.mensaje = Some(format!("No hay hablante con la tecla {numero}"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_sin_hablante_tecla,
+                        &[("tecla", numero.to_string())],
+                    ));
                     Tarea::Ninguna
                 }
             }
@@ -1491,29 +1782,46 @@ fn ejecutar_comando(state: &mut EditorApp, comando: Comando) -> Tarea {
         }
         C::EditarTexto => {
             if state.editor.seleccion.len() > 1 {
-                state.mensaje = Some("Selecciona un solo subtítulo para editar su texto".into());
+                state.mensaje = Some(txt(state).msg_un_solo_subtitulo.to_owned());
                 Tarea::Ninguna
             } else {
+                // Editar con el video corriendo es imposible: el objetivo salta
+                // con el playhead. Se pausa y se reanuda al cerrar la sesión.
+                pausar_para_editar(state);
                 state.texto.foco = true;
+                // Como Ctrl+A: teclear reemplaza el texto entero.
+                state.texto.seleccionar_todo = true;
                 Tarea::Ninguna
             }
         }
         C::Buscar => {
-            state.mensaje = Some("Buscar: usa el panel de subtítulos para localizar texto".into());
+            state.panel = Panel::Subtitulos;
+            state.buscar_foco = true;
+            Tarea::Ninguna
+        }
+        C::SoltarSeleccion => {
+            // Esc: de selección manual a suave (el playhead vuelve a elegir).
+            // Con un modal abierto el Escape es del modal, no de esto.
+            if state.confirmacion_pendiente.is_none() && !state.biblioteca_abierta {
+                soltar_seleccion(state);
+            }
+            Tarea::Ninguna
+        }
+        C::RegenerarWaveform => {
+            regenerar_waveform(state);
             Tarea::Ninguna
         }
         C::Ayuda => {
-            state.mensaje = Some(
-                "Atajos: Space, ←/→, Alt+←/→, Shift+←/→, Ctrl+Shift+←/→, E, A, C, Delete, Ctrl+Z/Y/C/V, ?, +/−".into(),
-            );
+            state.mensaje = Some(txt(state).msg_ayuda_atajos.to_owned());
             Tarea::Ninguna
         }
         C::ImportarAutosubs => importar_autosubs(state),
         C::CargarSrt | C::CargarAss => cargar_subtitulos(state, comando == C::CargarAss),
         C::NuevoProyecto | C::AbrirProyecto | C::AbrirVideo => {
-            state.mensaje = Some("Usa el menú de inicio para abrir un proyecto".into());
+            state.mensaje = Some(txt(state).msg_menu_inicio.to_owned());
             Tarea::Ninguna
         }
+        C::CerrarApp => update(state, MensajeEditor::PedirCerrarApp),
         // El enrutador abre Ajustes, AcercaDe y vuelve al inicio antes de llegar aquí.
         C::Ajustes | C::VolverAlInicio | C::AcercaDe => Tarea::Ninguna,
     }
@@ -1534,12 +1842,12 @@ fn importar_autosubs_srt(state: &mut EditorApp, ruta_srt: Option<PathBuf>) -> Ta
         return Tarea::Ninguna;
     };
     let Ok(texto_srt) = std::fs::read_to_string(&ruta_srt) else {
-        state.mensaje = Some("No se pudo leer el SRT".into());
+        state.mensaje = Some(txt(state).msg_srt_ilegible.to_owned());
         return Tarea::Ninguna;
     };
     let captions = parse_srt(&texto_srt);
     if captions.is_empty() {
-        state.mensaje = Some("El SRT no tiene subtítulos".into());
+        state.mensaje = Some(txt(state).msg_srt_vacio.to_owned());
         return Tarea::Ninguna;
     }
 
@@ -1563,7 +1871,7 @@ fn importar_autosubs_txt(state: &mut EditorApp, ruta_txt: Option<PathBuf>) -> Ta
         return Tarea::Ninguna;
     };
     let Ok(texto_txt) = std::fs::read_to_string(&ruta_txt) else {
-        state.mensaje = Some("No se pudo leer el TXT de turnos".into());
+        state.mensaje = Some(txt(state).msg_txt_ilegible.to_owned());
         return Tarea::Ninguna;
     };
     let Some(texto_srt) = state.pendiente_srt.take() else {
@@ -1639,6 +1947,7 @@ fn agregar_fragmento(state: &mut EditorApp) -> Tarea {
     state.texto.borrador = String::new();
     state.texto.original = String::new();
     state.texto.manual = true;
+    pausar_para_editar(state);
     state.texto.foco = true;
     state.texto.lineas = 1;
     refrescar_preview(state);
@@ -1651,7 +1960,21 @@ pub fn autoseleccionar_bajo_playhead(state: &mut EditorApp) {
     if state.texto.manual {
         return;
     }
-    let id = estado_bajo_playhead(state).first().cloned();
+    // El ancla de Alt+flechas manda sobre el primero del solape mientras el
+    // playhead siga dentro del diálogo anclado.
+    let id = state
+        .texto
+        .salto
+        .as_ref()
+        .filter(|id| {
+            state.editor.proyecto().captions.iter().any(|caption| {
+                &caption.id == *id
+                    && state.position >= caption.inicio
+                    && state.position <= caption.fin
+            })
+        })
+        .cloned()
+        .or_else(|| estado_bajo_playhead(state).first().cloned());
     if let Some(id) = id {
         if state.editor.seleccion != [id.clone()] {
             state.editor.seleccionar_uno(&id);
@@ -1675,6 +1998,10 @@ pub fn estado_bajo_playhead(state: &EditorApp) -> Vec<String> {
 }
 
 /// Flechas verticales dentro del campo: alterna entre líneas solapadas.
+/// Flechas verticales dentro del campo: alterna entre las líneas solapadas
+/// bajo el playhead. En duro cambia la selección manual; en suave deja un
+/// ancla (`salto`) en la elegida para que el autoselector la respete mientras
+/// el playhead siga dentro, sin salir del modo suave.
 pub fn ciclar_bajo_playhead(state: &mut EditorApp, paso: i32) {
     let ids = estado_bajo_playhead(state);
     if ids.is_empty() {
@@ -1688,7 +2015,11 @@ pub fn ciclar_bajo_playhead(state: &mut EditorApp, paso: i32) {
         .unwrap_or(0);
     let siguiente = (actual as i32 + paso).rem_euclid(ids.len() as i32) as usize;
     state.editor.seleccionar_uno(&ids[siguiente]);
-    state.texto.manual = true;
+    if state.texto.manual {
+        state.texto.salto = None;
+    } else {
+        state.texto.salto = Some(ids[siguiente].clone());
+    }
     sincronizar_borrador(state);
 }
 
@@ -1810,76 +2141,117 @@ fn dividir_en_playhead(state: &mut EditorApp) -> Tarea {
     Tarea::Ninguna
 }
 
+/// Alt+←/→: ir al diálogo anterior/siguiente conservando el modo: si la
+/// selección era suave (la del playhead) sigue suave —el playhead entra en
+/// el diálogo y el autoselector lo elige— y si era manual sigue manual, con
+/// el playhead al inicio exacto. Sin el seek, el autoselector revertía el
+/// salto en el siguiente frame cuando la selección era suave.
 fn ciclar_caption(state: &mut EditorApp, paso: i32) -> Tarea {
     let captions = &state.editor.proyecto().captions;
     if captions.is_empty() {
         return Tarea::Ninguna;
     }
-    let seleccionada = state
-        .editor
-        .seleccion
-        .first()
-        .and_then(|id| captions.iter().position(|caption| &caption.id == id));
-    let indice = match seleccionada {
+    let manual_previo = state.texto.manual;
+    // En suave la base es el ancla del salto anterior, no la selección que el
+    // autoselector haya puesto en el solape (el primero que contiene el
+    // playhead): si no, cada Alt+→ vuelve al mismo par de diálogos.
+    let actual = if manual_previo {
+        EstadoTexto::objetivo(state).or_else(|| state.editor.seleccion.first().cloned())
+    } else {
+        state
+            .texto
+            .salto
+            .clone()
+            .filter(|id| captions.iter().any(|caption| &caption.id == id))
+            .or_else(|| EstadoTexto::objetivo(state))
+            .or_else(|| state.editor.seleccion.first().cloned())
+    }
+    .and_then(|id| captions.iter().position(|caption| caption.id == id));
+    let indice = match actual {
+        // Sin envolver: en el último diálogo, Alt+→ se queda en el último.
         Some(actual) => {
-            (actual as isize + paso as isize).rem_euclid(captions.len() as isize) as usize
+            (actual as isize + paso as isize).clamp(0, captions.len() as isize - 1) as usize
         }
         None => {
             if paso < 0 {
-                captions.len() - 1
+                captions
+                    .iter()
+                    .rposition(|caption| caption.inicio < state.position)
+                    .unwrap_or(0)
             } else {
-                0
+                captions
+                    .iter()
+                    .position(|caption| caption.fin > state.position)
+                    .unwrap_or(captions.len() - 1)
             }
         }
     };
-    let id = captions[indice].id.clone();
+    let (id, inicio, fin) = {
+        let caption = &captions[indice];
+        (caption.id.clone(), caption.inicio, caption.fin)
+    };
+    state.texto.salto = if manual_previo {
+        None
+    } else {
+        Some(id.clone())
+    };
     state.editor.seleccionar_uno(&id);
+    // Sin fijar `texto.objetivo` a mano: si quedara igual al nuevo objetivo,
+    // la sincronización de la barra saldría temprano y el campo seguiría
+    // mostrando el borrador del diálogo anterior.
+    state.texto.manual = manual_previo;
+    sincronizar_borrador(state);
+    let destino = if manual_previo {
+        inicio
+    } else {
+        // Suave: un cuadro dentro del diálogo. En el inicio exacto, si el
+        // anterior termina ahí mismo, el autoselector elegiría el anterior.
+        let cuadro = 1.0 / state.fps.max(1.0);
+        inicio + ((fin - inicio) / 2.0).min(cuadro).max(0.0)
+    };
+    buscar(state, destino);
     Tarea::Ninguna
 }
 
 fn ciclar_simultaneo(state: &mut EditorApp, paso: i32) -> Tarea {
-    let simultaneos: Vec<String> = state
-        .editor
-        .proyecto()
-        .captions
-        .iter()
-        .filter(|caption| caption.inicio <= state.position && caption.fin >= state.position)
-        .map(|caption| caption.id.clone())
-        .collect();
-    if simultaneos.is_empty() {
+    // Misma lógica que las flechas dentro del campo: en suave deja ancla para
+    // que el autoselector no revierta lo ciclado; en duro cambia la selección.
+    if estado_bajo_playhead(state).is_empty() {
         return ciclar_caption(state, paso);
     }
-    let actual = state
-        .editor
-        .seleccion
-        .first()
-        .and_then(|id| simultaneos.iter().position(|candidato| candidato == id));
-    let indice = match actual {
-        Some(actual) => {
-            (actual as isize + paso as isize).rem_euclid(simultaneos.len() as isize) as usize
-        }
-        None => 0,
-    };
-    state.editor.seleccionar_uno(&simultaneos[indice]);
+    ciclar_bajo_playhead(state, paso);
     Tarea::Ninguna
 }
 
 fn copiar(state: &mut EditorApp) -> Tarea {
-    if let Some(id) = state.editor.seleccion.first()
-        && let Some(caption) = state
-            .editor
-            .proyecto()
-            .captions
-            .iter()
-            .find(|c| &c.id == id)
-    {
-        state.portapapeles = format!(
-            "{} --> {}\n{}",
-            rod_core::format_srt_timestamp(caption.inicio),
-            rod_core::format_srt_timestamp(caption.fin),
-            caption.texto
-        );
+    // Todas las líneas seleccionadas (en duro puede ser más de una), en el
+    // orden del timeline y como SRT: `pegar` es el mismo camino para lo
+    // copiado aquí que para un SRT pegado de fuera.
+    let mut captions: Vec<&rod_core::Caption> = state
+        .editor
+        .proyecto()
+        .captions
+        .iter()
+        .filter(|caption| state.editor.seleccion.contains(&caption.id))
+        .collect();
+    captions.sort_by(|left, right| left.inicio.total_cmp(&right.inicio));
+    if captions.is_empty() {
+        return Tarea::Ninguna;
     }
+    state.portapapeles = captions
+        .iter()
+        .enumerate()
+        .map(|(indice, caption)| {
+            format!(
+                "{}\n{} --> {}\n{}\n",
+                indice + 1,
+                rod_core::format_srt_timestamp(caption.inicio),
+                rod_core::format_srt_timestamp(caption.fin),
+                caption.texto
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     Tarea::Ninguna
 }
 
@@ -1893,9 +2265,33 @@ fn pegar(state: &mut EditorApp) -> Tarea {
     let Ok(documento) = crate::project_io::cargar(&state.portapapeles, &state.video_path) else {
         return Tarea::Ninguna;
     };
-    for caption in documento.proyecto.captions {
+    let captions = documento.proyecto.captions;
+    if captions.is_empty() {
+        return Tarea::Ninguna;
+    }
+    // La copia arranca en el playhead conservando duraciones y el desfase
+    // entre líneas (como pegar en la timeline de Premiere).
+    let inicio_min = captions
+        .iter()
+        .map(|caption| caption.inicio)
+        .fold(f64::INFINITY, f64::min);
+    let delta = state.position - inicio_min;
+    state.editor.registrar_historial();
+    let mut ids = Vec::with_capacity(captions.len());
+    for mut caption in captions {
+        // Ids nuevos: el parse los genera por índice y chocarían con los que
+        // ya viven en el proyecto.
+        caption.id = id_nuevo();
+        caption.inicio = (caption.inicio + delta).max(0.0);
+        caption.fin = (caption.fin + delta).max(caption.inicio + rod_core::DURACION_MINIMA);
+        ids.push(caption.id.clone());
         state.editor.agregar(caption);
     }
+    // La copia queda seleccionada para moverla o editarla enseguida; es una
+    // acción explícita del usuario, así que se fija como selección dura.
+    state.editor.reemplazar_seleccion(ids);
+    state.texto.manual = true;
+    sincronizar_borrador(state);
     refrescar_preview(state);
     Tarea::Ninguna
 }
@@ -1913,19 +2309,22 @@ fn aplicar_subtitulos_cargados(state: &mut EditorApp, ruta: Option<PathBuf>) -> 
         return Tarea::Ninguna;
     };
     let Ok(texto) = std::fs::read_to_string(&ruta) else {
-        state.mensaje = Some("No se pudo leer el archivo de subtítulos".into());
+        state.mensaje = Some(txt(state).msg_subtitulos_ilegible.to_owned());
         return Tarea::Ninguna;
     };
     let documento = match crate::project_io::cargar(&texto, &state.video_path) {
         Ok(documento) => documento,
         Err(error) => {
-            state.mensaje = Some(format!("No se pudieron cargar los subtítulos: {error}"));
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_subtitulos_error,
+                &[("error", error.to_string())],
+            ));
             return Tarea::Ninguna;
         }
     };
     let captions = documento.proyecto.captions.len();
     if captions == 0 {
-        state.mensaje = Some("El archivo no tiene subtítulos".into());
+        state.mensaje = Some(txt(state).msg_archivo_vacio.to_owned());
         return Tarea::Ninguna;
     }
     // El import de `.ass` crea un preset con el `Style Default` del archivo:
@@ -1933,12 +2332,19 @@ fn aplicar_subtitulos_cargados(state: &mut EditorApp, ruta: Option<PathBuf>) -> 
     // (oráculo `handleCargarAss`). El nombre es el del archivo, sin extensión.
     let nombre_preset = nombre_desde_ruta(&ruta);
     let preset = (documento.formato == FormatoSubtitulo::Ass).then(|| nombre_preset.clone());
+    let textos = txt(state);
     let resumen = match documento.formato {
-        FormatoSubtitulo::Ass => format!(
-            "ASS importado: {captions} subtítulos, {} hablantes. Estilo «{nombre_preset}» agregado",
-            documento.proyecto.hablantes.len(),
+        FormatoSubtitulo::Ass => textos.plantilla(
+            textos.msg_importado_ass,
+            &[
+                ("n", captions.to_string()),
+                ("h", documento.proyecto.hablantes.len().to_string()),
+                ("nombre", nombre_preset.clone()),
+            ],
         ),
-        FormatoSubtitulo::Srt => format!("SRT importado: {captions} subtítulos"),
+        FormatoSubtitulo::Srt => {
+            textos.plantilla(textos.msg_importado_srt, &[("n", captions.to_string())])
+        }
     };
     solicitar_importacion(state, documento, preset, resumen);
     Tarea::Ninguna
@@ -2026,26 +2432,46 @@ fn crear_preset_importado(nombre: &str, estilos: &[rod_core::EstiloAss]) -> Pres
     })
 }
 
+/// Registra el guardado en recientes (índice + miniatura PNG) en un hilo
+/// aparte y devuelve el receptor del resultado. El `.cdp` ya está escrito
+/// cuando esto corre: codificar el PNG en el hilo de la UI era el lagazo.
+fn lanzar_registro(
+    ruta: PathBuf,
+    indice: PathBuf,
+    thumbs: PathBuf,
+    pixels: Vec<u8>,
+) -> std::sync::mpsc::Receiver<Result<(), String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let resultado = recientes::registrar_guardado(
+            &ruta,
+            &indice,
+            &thumbs,
+            &pixels,
+            WIDTH as u32,
+            HEIGHT as u32,
+        )
+        .map_err(|error| error.to_string());
+        let _ = tx.send(resultado);
+    });
+    rx
+}
+
 fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
     // El playhead no es parte de la edición (vive fuera del editor y del
     // historial), pero sí del proyecto: se escribe al guardar y se restaura al
-    // abrir.
+    // abrir. Con el zoom y la ubicación del timeline, igual.
+    sincronizar_vista_en_proyecto(state);
     let mut proyecto = state.editor.proyecto().clone();
     proyecto.playhead = state.position;
     match guardar_proyecto(&ruta, &proyecto) {
         Ok(()) => {
-            if let Err(error) = recientes::registrar_guardado(
-                &ruta,
-                &recientes::ruta_indice(),
-                &thumbnail::carpeta_cache(),
-                &state.pixels,
-                WIDTH as u32,
-                HEIGHT as u32,
-            ) {
-                state.mensaje = Some(format!(
-                    "Proyecto guardado, pero no se pudo registrar en recientes: {error}"
-                ));
-            }
+            state.rx_registro = Some(lanzar_registro(
+                ruta.clone(),
+                recientes::ruta_indice(),
+                thumbnail::carpeta_cache(),
+                state.pixels.clone(),
+            ));
             state.miniatura_pendiente = false;
             state.ruta_proyecto = Some(ruta);
             state.limpio = proyecto;
@@ -2053,7 +2479,10 @@ fn guardar_en(state: &mut EditorApp, ruta: PathBuf) {
             borrar_recovery(state);
         }
         Err(error) => {
-            state.mensaje = Some(format!("No se pudo guardar el proyecto: {error}"));
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_guardar_proyecto_error,
+                &[("error", error.to_string())],
+            ));
         }
     }
 }
@@ -2074,23 +2503,30 @@ fn exportar_srt_en(state: &mut EditorApp, carpeta: PathBuf) {
             eprintln!("no se pudo escribir '{}': {error}", ruta.display());
         }
     }
-    state.mensaje = Some(resumen_srt(&exportacion, escritos));
+    state.mensaje = Some(resumen_srt(&exportacion, escritos, txt(state)));
 }
 
 fn exportar_json_en(state: &mut EditorApp, ruta: PathBuf) {
     let texto = exportar_json_combinado(state.editor.proyecto());
     state.mensaje = Some(match std::fs::write(&ruta, texto) {
-        Ok(()) => format!("JSON exportado: {}", ruta.display()),
+        Ok(()) => txt(state).plantilla(
+            txt(state).msg_exportar_json_ok,
+            &[("ruta", ruta.display().to_string())],
+        ),
         Err(error) => {
             eprintln!("no se pudo escribir el JSON: {error}");
-            format!("No se pudo exportar el JSON: {error}")
+            txt(state).plantilla(
+                txt(state).msg_exportar_json_error,
+                &[("error", error.to_string())],
+            )
         }
     });
 }
 
 /// Conteos para el resumen previo a exportar: (sin hablante, vacías, solapes
-/// entre líneas, con CPS > 17). Los solapes salen del reporte del núcleo.
-fn contar_avisos(proyecto: &Proyecto) -> (usize, usize, usize, usize) {
+/// entre líneas, con CPS alto). Los solapes salen del reporte del núcleo y el
+/// umbral de CPS es el de la preferencia (`None` = avisos de CPS apagados).
+fn contar_avisos(proyecto: &Proyecto, cps: Option<f32>) -> (usize, usize, usize, usize) {
     let sin_hablante = proyecto
         .captions
         .iter()
@@ -2102,32 +2538,40 @@ fn contar_avisos(proyecto: &Proyecto) -> (usize, usize, usize, usize) {
         .filter(|caption| caption.texto.trim().is_empty())
         .count();
     let solapes = rod_core::build_overlap_report(&proyecto.captions, &proyecto.hablantes).len();
-    let cps_alto = proyecto
-        .captions
-        .iter()
-        .filter(|caption| {
-            !caption.texto.trim().is_empty()
-                && (caption.texto.chars().count() as f64 / (caption.fin - caption.inicio).max(0.1))
-                    > 17.0
-        })
-        .count();
+    let cps_alto = cps.map_or(0, |limite| {
+        proyecto
+            .captions
+            .iter()
+            .filter(|caption| {
+                !caption.texto.trim().is_empty() && crate::ui::texto::cps_de(caption) > limite
+            })
+            .count()
+    });
     (sin_hablante, vacias, solapes, cps_alto)
 }
 
 /// Si hay avisos, deja la confirmación lista y devuelve `true` para que el
 /// handler no abra el diálogo de exportación todavía.
 fn avisos_exportacion(state: &mut EditorApp, kind: &str) -> bool {
-    let (sin_hablante, vacias, solapes, cps_alto) = contar_avisos(state.editor.proyecto());
+    let cps = state.cps_avisos.then_some(state.cps_limite);
+    let (sin_hablante, vacias, solapes, cps_alto) = contar_avisos(state.editor.proyecto(), cps);
     if sin_hablante + vacias + solapes + cps_alto == 0 {
         return false;
     }
+    let textos = txt(state);
     state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-        titulo: "Exportar con avisos".to_owned(),
-        cuerpo: format!(
-            "{sin_hablante} sin hablante · {vacias} vacías · {solapes} solapes · \
-             {cps_alto} con CPS > 17. Se exportarán tal cual (sin hablante usa el estilo por defecto)."
+        titulo: textos.confirmar_exportar_titulo.to_owned(),
+        cuerpo: textos.plantilla(
+            textos.confirmar_exportar_cuerpo,
+            &[
+                ("sin", sin_hablante.to_string()),
+                ("vacias", vacias.to_string()),
+                ("solapes", solapes.to_string()),
+                ("cps", cps_alto.to_string()),
+                ("limite", state.cps_limite.to_string()),
+            ],
         ),
-        confirmar: "Exportar de todos modos".to_owned(),
+        confirmar: textos.confirmar_exportar.to_owned(),
         accion: AccionConfirmable::ExportarConAvisos(kind.to_owned()),
     });
     true
@@ -2138,23 +2582,76 @@ fn exportar_ass_en(state: &mut EditorApp, ruta: PathBuf) {
     // divergieran, sería un bug (invariante del proyecto).
     let texto = ass_del_proyecto(&state.editor, &state.editor.proyecto().presets);
     state.mensaje = Some(match std::fs::write(&ruta, texto) {
-        Ok(()) => format!("ASS exportado: {}", ruta.display()),
+        Ok(()) => txt(state).plantilla(
+            txt(state).msg_exportar_ass_ok,
+            &[("ruta", ruta.display().to_string())],
+        ),
         Err(error) => {
             eprintln!("no se pudo escribir el .ass: {error}");
-            format!("No se pudo exportar el .ass: {error}")
+            txt(state).plantilla(
+                txt(state).msg_exportar_ass_error,
+                &[("error", error.to_string())],
+            )
         }
     });
+}
+
+/// Publica lo que el hilo de la waveform tenga listo: cada instantánea
+/// parcial reemplaza los picos (la onda crece de izquierda a derecha) y la
+/// completa cierra el análisis. En error se conserva la última parcial.
+fn procesar_picos(state: &mut EditorApp) {
+    use rod_player::waveform::ProgresoWaveform;
+    let Some(receptor) = state.rx_picos.take() else {
+        return;
+    };
+    match receptor.try_recv() {
+        Ok(Ok(ProgresoWaveform::Parcial(picos))) => {
+            state.picos = Some(picos);
+            state.rx_picos = Some(receptor);
+        }
+        Ok(Ok(ProgresoWaveform::Completa(picos))) => {
+            state.picos = Some(picos);
+        }
+        Ok(Err(_)) => {}
+        Err(std::sync::mpsc::TryRecvError::Empty) => {
+            state.rx_picos = Some(receptor);
+        }
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+    }
+}
+
+/// Borra la caché de la onda del video actual y la reanaliza desde cero
+/// (menú Archivo): la red de seguridad si la entrada corrupta deja una onda
+/// que no cuadra con el audio.
+fn regenerar_waveform(state: &mut EditorApp) {
+    let ruta = std::path::PathBuf::from(&state.video_path);
+    let dir_cache = state.cache_waveform.then(thumbnail::carpeta_cache);
+    if let Some(dir) = &dir_cache {
+        rod_player::waveform::invalidar_cache(dir, &ruta);
+    }
+    state.picos = None;
+    state.rx_picos = Some(rod_player::waveform::analizar_en_hilo(ruta, dir_cache));
 }
 
 pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
     match message {
         MensajeEditor::Comando(comando) => return ejecutar_comando(state, comando),
         MensajeEditor::Tick => {
-            if let Some(receptor) = &state.rx_picos
-                && let Ok(resultado) = receptor.try_recv()
-            {
-                state.picos = resultado.ok();
-                state.rx_picos = None;
+            procesar_picos(state);
+            if let Some(receptor) = state.rx_registro.take() {
+                match receptor.try_recv() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        state.mensaje = Some(
+                            txt(state)
+                                .plantilla(txt(state).msg_recientes_error, &[("error", error)]),
+                        );
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        state.rx_registro = Some(receptor);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                }
             }
             let frame_changed = state.player.update() & 1 != 0;
 
@@ -2213,6 +2710,17 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             match abrir_proyecto(&ruta) {
+                // Con cambios sin guardar no se reemplaza en silencio: se
+                // confirma (y al confirmar se deja copia de recuperación).
+                Ok(proyecto) if sucio(state) => {
+                    let textos = txt(state);
+                    pedir_confirmacion_cambios(
+                        state,
+                        textos.cambios_cuerpo_abrir,
+                        textos.descartar_y_abrir,
+                        AccionConfirmable::CargarProyectoDescartando(Box::new(proyecto), ruta),
+                    );
+                }
                 Ok(proyecto) => match cargar_proyecto(state, proyecto, Some(ruta)) {
                     Ok(()) => {
                         // Abrir es empezar de cero con un archivo que ya está
@@ -2220,11 +2728,17 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         state.limpio = state.editor.proyecto().clone();
                     }
                     Err(error) => {
-                        state.mensaje = Some(format!("No se pudo abrir el proyecto: {error}"));
+                        state.mensaje = Some(txt(state).plantilla(
+                            txt(state).msg_abrir_proyecto_error,
+                            &[("error", error.to_string())],
+                        ));
                     }
                 },
                 Err(error) => {
-                    state.mensaje = Some(format!("No se pudo leer el proyecto: {error}"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_abrir_proyecto_ilegible,
+                        &[("error", error.to_string())],
+                    ));
                 }
             }
         }
@@ -2239,13 +2753,21 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         MensajeEditor::DialogoGuardarProyecto(ruta) => {
             if let Some(ruta) = ruta {
                 guardar_en(state, ruta);
+                if state.confirmar_tras_guardar {
+                    state.confirmar_tras_guardar = false;
+                    return update(state, MensajeEditor::ConfirmarAccion);
+                }
+            } else if state.confirmar_tras_guardar {
+                // Sin guardar no hay cierre: se aborta la acción pendiente.
+                state.confirmar_tras_guardar = false;
+                state.confirmacion_pendiente = None;
             }
         }
         MensajeEditor::Recuperar => recuperar(state),
         MensajeEditor::DescartarRecovery => descartar_recovery(state),
         MensajeEditor::ExportarSrtHablantes => {
             if state.editor.proyecto().captions.is_empty() {
-                state.mensaje = Some("No hay subtítulos para exportar.".into());
+                state.mensaje = Some(txt(state).msg_sin_subtitulos_exportar.to_owned());
                 return Tarea::Ninguna;
             }
             if avisos_exportacion(state, "SRT") {
@@ -2260,7 +2782,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::ExportarJson => {
             if state.editor.proyecto().captions.is_empty() {
-                state.mensaje = Some("No hay subtítulos para exportar.".into());
+                state.mensaje = Some(txt(state).msg_sin_subtitulos_exportar.to_owned());
                 return Tarea::Ninguna;
             }
             if avisos_exportacion(state, "JSON") {
@@ -2275,7 +2797,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::ExportarAss => {
             if state.editor.proyecto().captions.is_empty() {
-                state.mensaje = Some("No hay subtítulos para exportar.".into());
+                state.mensaje = Some(txt(state).msg_sin_subtitulos_exportar.to_owned());
                 return Tarea::Ninguna;
             }
             if avisos_exportacion(state, "ASS") {
@@ -2311,6 +2833,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             importar_autosubs_txt(state, ruta);
         }
         MensajeEditor::PlayPause => {
+            // El usuario tomó el control de la reproducción: no se le pisa al
+            // cerrar la edición de texto.
+            state.reanudar_al_terminar_edicion = false;
             let destino = !state.player.paused();
             if destino && state.player.position() >= state.duration - 0.05 {
                 if let Err(error) = state.player.seek(0.0) {
@@ -2368,6 +2893,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::Step(delta) => {
             state.texto.manual = false;
+            state.texto.salto = None;
             state.position = (state.position + delta).clamp(0.0, state.duration);
             autoseleccionar_bajo_playhead(state);
             if let Err(error) = state.player.seek(state.position) {
@@ -2399,11 +2925,6 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         .collect(),
                 );
             }
-            sincronizar_borrador(state);
-        }
-        MensajeEditor::SeleccionarSinSeek(id) => {
-            state.texto.manual = true;
-            state.editor.seleccionar_uno(&id);
             sincronizar_borrador(state);
         }
         MensajeEditor::Seleccionar(id) => {
@@ -2612,7 +3133,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     .find(|hablante| hablante.id != id && hablante.tecla == tec)
                 {
                     state.borradores_tecla.remove(&id);
-                    state.mensaje = Some(format!("La tecla «{tec}» ya la usa {}", dup.nombre));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_tecla_en_uso,
+                        &[("tecla", tec.to_string()), ("nombre", dup.nombre.clone())],
+                    ));
                     return Tarea::Ninguna;
                 }
             }
@@ -2670,9 +3194,15 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     .map(|hablante| hablante.nombre.clone())
                     .unwrap_or_default();
                 state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-                    titulo: format!("¿Eliminar a {nombre}?"),
-                    cuerpo: format!("Tiene {n_lineas} líneas asignadas. Quedarán sin asignar."),
-                    confirmar: "Eliminar speaker".to_owned(),
+                    titulo: txt(state).plantilla(
+                        txt(state).confirmar_eliminar_speaker_titulo,
+                        &[("nombre", nombre.to_string())],
+                    ),
+                    cuerpo: txt(state).plantilla(
+                        txt(state).confirmar_eliminar_speaker_cuerpo,
+                        &[("n", n_lineas.to_string())],
+                    ),
+                    confirmar: txt(state).confirmar_eliminar_speaker.to_owned(),
                     accion: AccionConfirmable::EliminarHablante(id),
                 });
             } else {
@@ -2681,42 +3211,11 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
         }
         MensajeEditor::AsignarHablante(hablante_id) => {
             state.editando_hablante = None;
-            // La siguiente línea se calcula antes de asignar, con el filtro
-            // tal cual se ve ahora: al asignar, una línea puede salir del filtro.
-            let filtro = state.busqueda_subtitulos.trim().to_lowercase();
-            let sin_asignar = state.filtro_sin_asignar;
-            let proyecto_actual = state.editor.proyecto();
-            let desde = proyecto_actual
-                .captions
-                .iter()
-                .rposition(|caption| state.editor.seleccion.contains(&caption.id))
-                .unwrap_or(0);
-            let siguiente = state.editor.siguiente_visible(desde, |caption| {
-                (!sin_asignar || caption.hablante_id.is_none())
-                    && (filtro.is_empty()
-                        || caption.texto.to_lowercase().contains(&filtro)
-                        || caption
-                            .hablante_id
-                            .as_deref()
-                            .and_then(|id| {
-                                proyecto_actual
-                                    .hablantes
-                                    .iter()
-                                    .find(|hablante| hablante.id == id)
-                            })
-                            .is_some_and(|hablante| {
-                                hablante.nombre.to_lowercase().contains(&filtro)
-                            }))
-            });
+            // Sin avance automático: si la tecla fue otra, se corrige ahí
+            // mismo con la correcta. Para moverse están Alt+←/→.
             if state.editor.asignar_a_seleccion(hablante_id) > 0 {
                 refrescar_preview(state);
-                if let Some(id) = siguiente {
-                    state.editor.seleccionar_uno(&id);
-                }
             }
-        }
-        MensajeEditor::AplicarPresetSeleccion(preset) => {
-            aplicar_a_seleccion_agrupado(state, &preset);
         }
         MensajeEditor::AsignarPreset(hablante_id, preset_id) => {
             state.editando_hablante = None;
@@ -2832,7 +3331,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     .iter()
                     .any(|entrada| entrada.preset.id == origen.plantilla_id);
                 if entrada_viva {
-                    if hash_estilo(&preset) != origen.huella {
+                    if !rod_core::huella_coincide(&preset, origen.huella) {
                         pedir_confirmacion_sobrescribir(state, &preset);
                     }
                     return Tarea::Ninguna;
@@ -2867,7 +3366,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     rev: 1,
                     huella: hash_estilo(&preset),
                 });
-                state.mensaje = Some(format!("«{nombre_plantilla}» guardada en la biblioteca"));
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_plantilla_guardada,
+                    &[("nombre", nombre_plantilla.clone())],
+                ));
             } else {
                 // Sin escritura no hay plantilla: se retira para no dejar el
                 // proyecto apuntando a una entrada que no existe en disco.
@@ -2921,9 +3423,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 origen_mut.nombre_biblioteca = entrada.preset.nombre.clone();
                 origen_mut.huella = huella;
             }
-            state.mensaje = Some(format!(
-                "«{nombre_local}» actualizada desde la biblioteca (rev {})",
-                entrada.rev
+            state.mensaje = Some(txt(state).plantilla(
+                txt(state).msg_plantilla_actualizada,
+                &[
+                    ("nombre", nombre_local.to_string()),
+                    ("rev", entrada.rev.to_string()),
+                ],
             ));
             refrescar_preview(state);
         }
@@ -2979,9 +3484,9 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     ultimo_uso: ahora,
                 });
             if guardar_biblioteca(state) {
-                state.mensaje = Some(format!(
-                    "Speaker «{}» guardado en la biblioteca",
-                    hablante.nombre
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_speaker_guardado,
+                    &[("nombre", hablante.nombre.clone())],
                 ));
             }
         }
@@ -2989,7 +3494,26 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let Some(pendiente) = state.confirmacion_pendiente.take() else {
                 return Tarea::Ninguna;
             };
+            state.confirmar_tras_guardar = false;
             match pendiente.accion {
+                AccionConfirmable::CargarProyectoDescartando(proyecto, ruta) => {
+                    cerrar(state);
+                    match cargar_proyecto(state, *proyecto, Some(ruta)) {
+                        Ok(()) => {
+                            state.limpio = state.editor.proyecto().clone();
+                        }
+                        Err(error) => {
+                            state.mensaje = Some(txt(state).plantilla(
+                                txt(state).msg_abrir_proyecto_error,
+                                &[("error", error.to_string())],
+                            ));
+                        }
+                    }
+                }
+                AccionConfirmable::CerrarApp => {
+                    cerrar(state);
+                    return Tarea::CerrarApp;
+                }
                 AccionConfirmable::ExportarConAvisos(kind) => {
                     return match kind.as_str() {
                         "ASS" => Tarea::GuardarAss,
@@ -3003,7 +3527,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         .plantillas_estilo
                         .retain(|entrada| entrada.preset.id != id);
                     if guardar_biblioteca(state) {
-                        state.mensaje = Some("Plantilla eliminada de la biblioteca".to_owned());
+                        state.mensaje = Some(txt(state).msg_plantilla_eliminada.to_owned());
                     }
                 }
                 AccionConfirmable::EliminarPlantillaHablante(id) => {
@@ -3012,7 +3536,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         .plantillas_hablante
                         .retain(|entrada| entrada.id != id);
                     if guardar_biblioteca(state) {
-                        state.mensaje = Some("Plantilla eliminada de la biblioteca".to_owned());
+                        state.mensaje = Some(txt(state).msg_plantilla_eliminada.to_owned());
                     }
                 }
                 AccionConfirmable::EliminarHablante(id) => {
@@ -3073,16 +3597,55 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         }
                     }
                     if guardar_biblioteca(state) {
-                        state.mensaje = Some(format!(
-                            "Plantilla «{nombre_entrada}» sobrescrita (rev {rev})"
+                        state.mensaje = Some(txt(state).plantilla(
+                            txt(state).msg_plantilla_sobrescrita,
+                            &[("nombre", nombre_entrada.clone()), ("rev", rev.to_string())],
                         ));
                     }
                     refrescar_preview(state);
                 }
             }
         }
+        MensajeEditor::GuardarYConfirmar => {
+            let Some(pendiente) = state.confirmacion_pendiente.clone() else {
+                return Tarea::Ninguna;
+            };
+            // Guardar antes solo tiene sentido en los descartes por cambios
+            // sin guardar; el resto de confirmaciones no toca el proyecto.
+            if !matches!(
+                pendiente.accion,
+                AccionConfirmable::CerrarApp | AccionConfirmable::CargarProyectoDescartando(..)
+            ) {
+                return Tarea::Ninguna;
+            }
+            match state.ruta_proyecto.clone() {
+                Some(ruta) => {
+                    guardar_en(state, ruta);
+                    return update(state, MensajeEditor::ConfirmarAccion);
+                }
+                None => {
+                    state.confirmar_tras_guardar = true;
+                    return Tarea::DialogoGuardar;
+                }
+            }
+        }
         MensajeEditor::CancelarAccion => {
             state.confirmacion_pendiente = None;
+            state.confirmar_tras_guardar = false;
+        }
+        MensajeEditor::PedirCerrarApp => {
+            if sucio(state) {
+                let textos = txt(state);
+                pedir_confirmacion_cambios(
+                    state,
+                    textos.cambios_cuerpo_cerrar,
+                    textos.cerrar_sin_guardar,
+                    AccionConfirmable::CerrarApp,
+                );
+            } else {
+                cerrar(state);
+                return Tarea::CerrarApp;
+            }
         }
         MensajeEditor::AbrirBiblioteca(contexto) => {
             state.biblioteca_abierta = true;
@@ -3108,7 +3671,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let texto = match std::fs::read_to_string(&ruta) {
                 Ok(texto) => texto,
                 Err(error) => {
-                    state.mensaje = Some(format!("No se pudo leer la biblioteca: {error}"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_biblioteca_ilegible,
+                        &[("error", error.to_string())],
+                    ));
                     return Tarea::Ninguna;
                 }
             };
@@ -3116,22 +3682,32 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 .ok()
                 .and_then(|valor| valor.get("version").and_then(|v| v.as_u64()));
             if version != Some(u64::from(rod_core::BIBLIOTECA_VERSION)) {
-                state.mensaje = Some(format!("Biblioteca no compatible (versión {version:?})"));
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_biblioteca_version,
+                    &[("version", format!("{version:?}"))],
+                ));
                 return Tarea::Ninguna;
             }
             let origen = rod_core::biblioteca_desde_json(Some(&texto));
             let anadidas = biblioteca_io::fusionar_biblioteca(&mut state.biblioteca, origen);
             if guardar_biblioteca(state) {
-                state.mensaje = Some(format!(
-                    "Biblioteca importada: {anadidas} plantillas nuevas"
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_biblioteca_importada,
+                    &[("n", anadidas.to_string())],
                 ));
             }
         }
         MensajeEditor::DialogoBibliotecaExportar(ruta) => {
             if let Some(ruta) = ruta {
                 state.mensaje = match biblioteca_io::escribir(&ruta, &state.biblioteca) {
-                    Ok(()) => Some(format!("Biblioteca exportada: {}", ruta.display())),
-                    Err(error) => Some(format!("No se pudo exportar la biblioteca: {error}")),
+                    Ok(()) => Some(txt(state).plantilla(
+                        txt(state).msg_biblioteca_exportada_ok,
+                        &[("ruta", ruta.display().to_string())],
+                    )),
+                    Err(error) => Some(txt(state).plantilla(
+                        txt(state).msg_biblioteca_exportada_error,
+                        &[("error", error.to_string())],
+                    )),
                 };
             }
         }
@@ -3180,11 +3756,17 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             state.biblioteca_abierta = false;
             if guardada {
                 state.mensaje = Some(match &asignado_a {
-                    Some(nombre) => format!(
-                        "Estilo «{}» copiado y asignado a {nombre} (solo este proyecto)",
-                        entrada.preset.nombre
+                    Some(nombre) => txt(state).plantilla(
+                        txt(state).msg_estilo_copiado_asignado,
+                        &[
+                            ("nombre", entrada.preset.nombre.clone()),
+                            ("speaker", nombre.clone()),
+                        ],
                     ),
-                    None => format!("Copia «{}» añadida a este proyecto", entrada.preset.nombre),
+                    None => txt(state).plantilla(
+                        txt(state).msg_estilo_copiado,
+                        &[("nombre", entrada.preset.nombre.clone())],
+                    ),
                 });
             }
             state.preset_seleccionado = Some(copia_id);
@@ -3212,13 +3794,14 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let guardada = guardar_biblioteca(state);
             state.biblioteca_abierta = false;
             if guardada {
-                state.mensaje = Some(format!(
-                    "Speaker «{}» añadido desde la biblioteca (copia)",
-                    state
-                        .editor
-                        .hablante(&nuevo_id)
-                        .map(|hablante| hablante.nombre.clone())
-                        .unwrap_or_default()
+                let nombre_speaker = state
+                    .editor
+                    .hablante(&nuevo_id)
+                    .map(|hablante| hablante.nombre.clone())
+                    .unwrap_or_default();
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_speaker_anadido,
+                    &[("nombre", nombre_speaker)],
                 ));
             }
             refrescar_preview(state);
@@ -3247,10 +3830,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             let guardada = guardar_biblioteca(state);
             state.biblioteca_abierta = false;
             if guardada {
-                state.mensaje = Some(format!(
-                    "Set «{}» añadido a este proyecto ({} speakers, copias)",
-                    set.nombre,
-                    set.hablantes.len()
+                state.mensaje = Some(txt(state).plantilla(
+                    txt(state).msg_set_anadido,
+                    &[
+                        ("nombre", set.nombre.clone()),
+                        ("n", set.hablantes.len().to_string()),
+                    ],
                 ));
             }
             refrescar_preview(state);
@@ -3269,7 +3854,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     renombrada = true;
                 }
                 if renombrada && guardar_biblioteca(state) {
-                    state.mensaje = Some(format!("Plantilla renombrada a «{nombre}»"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_plantilla_renombrada,
+                        &[("nombre", nombre.to_string())],
+                    ));
                 }
             }
             state.bib_renombrando = None;
@@ -3288,7 +3876,10 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     renombrada = true;
                 }
                 if renombrada && guardar_biblioteca(state) {
-                    state.mensaje = Some(format!("Plantilla renombrada a «{nombre}»"));
+                    state.mensaje = Some(txt(state).plantilla(
+                        txt(state).msg_plantilla_renombrada,
+                        &[("nombre", nombre.to_string())],
+                    ));
                 }
             }
             state.bib_renombrando = None;
@@ -3303,10 +3894,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-                titulo: format!("¿Eliminar la plantilla «{}»?", entrada.preset.nombre),
-                cuerpo: "Se borra de la biblioteca. Los proyectos que ya la copiaron no cambian (tienen su copia)."
-                    .to_owned(),
-                confirmar: "Eliminar plantilla".to_owned(),
+                titulo: txt(state).plantilla(
+                    txt(state).confirmar_eliminar_plantilla_titulo,
+                    &[("nombre", entrada.preset.nombre.clone())],
+                ),
+                cuerpo: txt(state).confirmar_eliminar_plantilla_cuerpo.to_owned(),
+                confirmar: txt(state).confirmar_eliminar_plantilla.to_owned(),
                 accion: AccionConfirmable::EliminarPlantillaEstilo(id),
             });
         }
@@ -3320,10 +3913,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 return Tarea::Ninguna;
             };
             state.confirmacion_pendiente = Some(ConfirmacionPendiente {
-                titulo: format!("¿Eliminar la plantilla «{}»?", entrada.name),
-                cuerpo: "Se borra de la biblioteca. Los proyectos que ya la copiaron no cambian (tienen su copia)."
-                    .to_owned(),
-                confirmar: "Eliminar plantilla".to_owned(),
+                titulo: txt(state).plantilla(
+                    txt(state).confirmar_eliminar_plantilla_titulo,
+                    &[("nombre", entrada.name.clone())],
+                ),
+                cuerpo: txt(state).confirmar_eliminar_plantilla_cuerpo.to_owned(),
+                confirmar: txt(state).confirmar_eliminar_plantilla.to_owned(),
                 accion: AccionConfirmable::EliminarPlantillaHablante(id),
             });
         }
@@ -3338,8 +3933,15 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     // Antes de medir no se puede saber cuánto abarca la
                     // ventana. La primera medida ajusta la vista al video: con
                     // la escala por defecto un clip de 15 s ocupaba media
-                    // pantalla y el resto era vacío.
-                    state.vista = state.vista.encajar(state.duration, ancho);
+                    // pantalla y el resto era vacío. Si el proyecto guardó su
+                    // zoom, se respeta y solo se reacota la ubicación.
+                    let restaurada =
+                        vista_restaurada(state.editor.proyecto().vista.as_ref()).is_some();
+                    state.vista = if restaurada {
+                        state.vista.acotar(state.duration, ancho)
+                    } else {
+                        state.vista.encajar(state.duration, ancho)
+                    };
                 }
             }
             timeline::Mensaje::Rueda { lineas, punto } => {
@@ -3383,18 +3985,27 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         state.snap,
                     );
                     match respuesta {
-                        timeline::Respuesta::Buscar(tiempo) => buscar(state, tiempo),
+                        timeline::Respuesta::Buscar(tiempo) => {
+                            soltar_seleccion(state);
+                            buscar(state, tiempo);
+                        }
                         timeline::Respuesta::Empezar {
                             arrastre,
                             seleccion,
                         } => {
                             if arrastre.es_marquesina() {
+                                soltar_seleccion(state);
                                 buscar(state, state.vista.tiempo_de(punto.x));
                             } else {
                                 state.editando_hablante = None;
-                                state.texto.manual = true;
-                                state.editor.reemplazar_seleccion(seleccion);
-                                sincronizar_borrador(state);
+                                // Arrastrar no toma la selección a mano: en
+                                // suave el playhead sigue mandando sobre la
+                                // barra de texto, y el arrastre ya lleva sus
+                                // propios ids. En duro se conserva lo de antes.
+                                if ModoSeleccion::de(state).es_duro() {
+                                    state.editor.reemplazar_seleccion(seleccion);
+                                    sincronizar_borrador(state);
+                                }
                                 state.arrastre = Some(arrastre);
                             }
                         }
@@ -3402,6 +4013,7 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                 }
             }
             timeline::Mensaje::Arrastrar(punto) => {
+                let mut cambio = false;
                 let respaldo = match state.arrastre.as_mut() {
                     Some(arrastre) if !arrastre.es_marquesina() => {
                         let marco = timeline::Marco::nuevo(
@@ -3410,7 +4022,12 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                             state.duration,
                             state.position,
                         );
-                        let cambio = arrastre.aplicar(state.editor.proyecto_mut(), marco);
+                        // Ctrl mantenido apaga el snap de tiempos en vivo
+                        // (bordes de vecinos y playhead). El cambio de carril
+                        // no pasa por el snap y sigue activo.
+                        arrastre.snap =
+                            state.snap && !state.modificadores.ctrl && !state.modificadores.command;
+                        cambio = arrastre.aplicar(state.editor.proyecto_mut(), marco);
                         // Un arrastre es **uno** en el historial, no uno por
                         // frame: el respaldo es el proyecto de antes de pulsar.
                         if cambio && !arrastre.con_historial {
@@ -3422,11 +4039,13 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                     }
                     _ => None,
                 };
-                let cambiado = respaldo.is_some();
                 if let Some(respaldo) = respaldo {
                     state.editor.registrar_instantanea(respaldo);
                 }
-                if cambiado {
+                // El preview se reconstruye en cada frame con cambio, no solo
+                // cuando se registra el historial: si no, el monitor se
+                // queda con los tiempos del primer frame todo el arrastre.
+                if cambio {
                     refrescar_preview(state);
                 }
             }
@@ -3451,10 +4070,30 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
                         );
                         let ids = arrastre.ids_de_marquesina(state.editor.proyecto(), marco);
                         // La marquesina ya exige Shift para empezar: al soltar
-                        // el rectángulo manda (reemplaza), no suma.
+                        // el rectángulo manda (reemplaza), no suma. Y es
+                        // selección dura: sin fijarla, el autoselector del
+                        // Tick la borraba al frame siguiente en modo suave.
+                        // Rectángulo vacío = soltar a suave, como un clic al
+                        // fondo.
+                        state.texto.manual = !ids.is_empty();
                         state.editor.reemplazar_seleccion(ids);
                         sincronizar_borrador(state);
                     }
+                } else if !arrastre.con_historial && !ModoSeleccion::de(state).es_duro() {
+                    // Fue un clic sin arrastre (ningún frame aplicó cambio):
+                    // en suave ese clic sí fija la selección, como hacer clic
+                    // en la lista. Un arrastre real no toca el modo.
+                    let ids: Vec<String> = match &arrastre.modo {
+                        timeline::Modo::Borde { id, .. } => vec![id.clone()],
+                        timeline::Modo::Bloque { originales, .. } => originales
+                            .iter()
+                            .map(|original| original.id.clone())
+                            .collect(),
+                        timeline::Modo::Marquesina { .. } => Vec::new(),
+                    };
+                    state.editor.reemplazar_seleccion(ids);
+                    state.texto.manual = true;
+                    sincronizar_borrador(state);
                 }
             }
         },
@@ -3465,26 +4104,38 @@ pub fn update(state: &mut EditorApp, message: MensajeEditor) -> Tarea {
             aplicar_escala(state, state.vista.escala / factor, ancla);
         }
         MensajeEditor::ScrubInicio(tiempo) => {
-            let objetivo = snap_a_frame(tiempo, state.duration);
-            state.scrub_ui_time = Some(objetivo);
-            state.position = objetivo;
-            let _ = state.player.seek(objetivo);
+            state.texto.salto = None;
+            // Con un arrastre de clip en curso manda el clip, no el playhead.
+            if !arrastre_de_clip(state) {
+                let objetivo = snap_a_frame(tiempo, state.duration, state.fps);
+                state.scrub_ui_time = Some(objetivo);
+                state.position = objetivo;
+                let _ = state.player.seek(objetivo);
+            }
         }
         MensajeEditor::ScrubMover(tiempo) => {
             // Último gana: no hay cola de seeks, solo el objetivo más reciente.
-            let objetivo = snap_a_frame(tiempo, state.duration);
-            state.scrub_ui_time = Some(objetivo);
-            state.position = objetivo;
-            let _ = state.player.seek(objetivo);
+            if !arrastre_de_clip(state) {
+                let objetivo = snap_a_frame(tiempo, state.duration, state.fps);
+                state.scrub_ui_time = Some(objetivo);
+                state.position = objetivo;
+                let _ = state.player.seek(objetivo);
+            }
         }
         MensajeEditor::ScrubFin(tiempo) => {
-            let objetivo = snap_a_frame(tiempo, state.duration);
-            state.position = objetivo;
-            state.scrub_ui_time = None;
-            state.texto.manual = false;
-            autoseleccionar_bajo_playhead(state);
-            state.frame_pendiente = true;
-            let _ = state.player.seek(objetivo);
+            if arrastre_de_clip(state) {
+                // El gesto era de clip: ni mover el playhead ni soltar la
+                // selección manual al terminar.
+                state.scrub_ui_time = None;
+            } else {
+                let objetivo = snap_a_frame(tiempo, state.duration, state.fps);
+                state.position = objetivo;
+                state.scrub_ui_time = None;
+                state.texto.manual = false;
+                autoseleccionar_bajo_playhead(state);
+                state.frame_pendiente = true;
+                let _ = state.player.seek(objetivo);
+            }
         }
         MensajeEditor::Seguir => {
             state.seguir = !state.seguir;
@@ -3556,12 +4207,19 @@ mod tests {
         proyecto.vista = Some(rod_core::VistaProyecto {
             altura_pista: "pequena".into(),
             ocultar_vacios: true,
+            escala: Some(0.005),
+            inicio: Some(3.0),
         });
         let editor =
             super::EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
                 .expect("abre el clip de prueba");
         assert_eq!(editor.altura_pista, crate::ui::editor::AlturaPista::Pequeña);
         assert!(editor.ocultar_vacios);
+        assert_eq!(editor.vista.escala, 0.005, "el zoom guardado se restaura");
+        assert_eq!(
+            editor.vista.inicio, 3.0,
+            "la ubicación guardada se restaura"
+        );
         // Y sin vista guardada, los defaults de la app.
         let sin_vista = super::EditorApp::desde_proyecto_en(
             Proyecto::nuevo(video),
@@ -3575,6 +4233,64 @@ mod tests {
             crate::ui::editor::AlturaPista::default()
         );
         assert!(!sin_vista.ocultar_vacios);
+        assert_eq!(
+            sin_vista.vista,
+            crate::timeline::Vista::default(),
+            "sin zoom guardado manda el default (y luego el primer encaje)"
+        );
+    }
+
+    #[test]
+    fn el_primer_ancho_no_pisa_el_zoom_restaurado() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut proyecto = Proyecto::nuevo(video);
+        proyecto.vista = Some(rod_core::VistaProyecto {
+            altura_pista: "grande".into(),
+            ocultar_vacios: false,
+            escala: Some(0.005),
+            inicio: Some(3.0),
+        });
+        let mut editor =
+            super::EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
+                .expect("abre el clip de prueba");
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Ancho(800.0)),
+        );
+
+        assert_eq!(editor.vista.escala, 0.005);
+        assert_eq!(editor.vista.inicio, 3.0);
+    }
+
+    #[test]
+    fn sincronizar_vista_deja_zoom_y_ubicacion_en_el_proyecto() {
+        let mut editor = editor_con_caption();
+        editor.vista = crate::timeline::Vista {
+            escala: 0.01,
+            inicio: 2.0,
+        };
+        editor.altura_pista = crate::ui::editor::AlturaPista::Mediana;
+        editor.ocultar_vacios = true;
+
+        super::sincronizar_vista_en_proyecto(&mut editor);
+
+        assert_eq!(
+            editor.editor.proyecto().vista,
+            Some(rod_core::VistaProyecto {
+                altura_pista: "mediana".into(),
+                ocultar_vacios: true,
+                escala: Some(0.01),
+                inicio: Some(2.0),
+            })
+        );
+        assert!(
+            !super::sucio(&editor),
+            "sincronizar la vista no cuenta como cambio sin guardar"
+        );
     }
 
     #[test]
@@ -3937,6 +4653,59 @@ mod tests {
     }
 
     #[test]
+    fn copiar_y_pegar_duplica_la_linea_en_el_playhead() {
+        let mut editor = editor_con_caption();
+        assert!(editor.texto.manual, "el fixture selecciona a mano");
+        let _ = super::copiar(&mut editor);
+
+        editor.set_position(5.0);
+        let _ = super::pegar(&mut editor);
+
+        let captions = &editor.editor.proyecto().captions;
+        assert_eq!(captions.len(), 2);
+        let copia = captions
+            .iter()
+            .find(|caption| caption.id != "c1")
+            .expect("la copia está");
+        // Misma duración y texto, empezando en el playhead.
+        assert!((copia.inicio - 5.0).abs() < 1e-6, "inicio {}", copia.inicio);
+        assert!((copia.fin - 6.0).abs() < 1e-6, "fin {}", copia.fin);
+        assert_eq!(copia.texto, "hola");
+        // La copia queda seleccionada y el paso es deshacible.
+        assert_eq!(editor.editor.seleccion, vec![copia.id.clone()]);
+        assert!(editor.editor.deshacer());
+        assert_eq!(editor.editor.proyecto().captions.len(), 1);
+    }
+
+    #[test]
+    fn copiar_varias_conserva_su_desfase_al_pegar() {
+        let mut editor = editor_dos_captions();
+        editor
+            .editor
+            .reemplazar_seleccion(vec!["c1".to_owned(), "c2".to_owned()]);
+        let _ = super::copiar(&mut editor);
+
+        editor.set_position(10.0);
+        let _ = super::pegar(&mut editor);
+
+        let mut copias: Vec<(f64, f64)> = editor
+            .editor
+            .proyecto()
+            .captions
+            .iter()
+            .filter(|caption| caption.id != "c1" && caption.id != "c2")
+            .map(|caption| (caption.inicio, caption.fin))
+            .collect();
+        copias.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // c1 [1,2] y c2 [2,3]: pegadas en 10 conservan el escalón de 1 s.
+        assert_eq!(copias.len(), 2, "{copias:?}");
+        assert!((copias[0].0 - 10.0).abs() < 1e-6, "{copias:?}");
+        assert!((copias[0].1 - 11.0).abs() < 1e-6, "{copias:?}");
+        assert!((copias[1].0 - 11.0).abs() < 1e-6, "{copias:?}");
+        assert!((copias[1].1 - 12.0).abs() < 1e-6, "{copias:?}");
+    }
+
+    #[test]
     fn pegar_con_portapapeles_vacio_no_hace_nada() {
         let ruta = format!(
             "{}/../../testdata/clip-15s-2audio.mp4",
@@ -4049,7 +4818,7 @@ mod tests {
 
     #[test]
     fn el_resumen_nombra_lo_que_quedo_fuera() {
-        let texto = resumen_srt(&exportacion(2, 1), 1);
+        let texto = resumen_srt(&exportacion(2, 1), 1, &crate::textos::ES);
         assert!(texto.contains("Exportados 1 SRT"), "{texto}");
         assert!(texto.contains("2 caption(s) sin hablante"), "{texto}");
         assert!(texto.contains("1 solape(s)"), "{texto}");
@@ -4057,13 +4826,13 @@ mod tests {
 
     #[test]
     fn el_resumen_no_menciona_lo_que_no_paso() {
-        let texto = resumen_srt(&exportacion(0, 0), 3);
+        let texto = resumen_srt(&exportacion(0, 0), 3, &crate::textos::ES);
         assert_eq!(texto, "Exportados 3 SRT");
     }
 
     #[test]
     fn sin_hablantes_el_resumen_lo_dice() {
-        let texto = resumen_srt(&exportacion(4, 0), 0);
+        let texto = resumen_srt(&exportacion(4, 0), 0, &crate::textos::ES);
         assert!(texto.contains("ningún caption tiene hablante"), "{texto}");
     }
 
@@ -4294,6 +5063,821 @@ mod tests {
     }
 
     #[test]
+    fn el_scrub_redondea_a_la_rejilla_del_video() {
+        let fps = 23.976;
+        let valor = super::snap_a_frame(1.234, 10.0, fps);
+        assert!((valor - 30.0 / fps).abs() < 1e-9, "valor {valor}");
+        assert_eq!(
+            super::snap_a_frame(1.234, 10.0, 0.0),
+            31.0 / 25.0,
+            "sin fps conocido se cae a la rejilla de 25"
+        );
+    }
+
+    #[test]
+    fn los_ids_nuevos_no_colisionan_en_rafaga() {
+        let ids: std::collections::HashSet<String> =
+            (0..10_000).map(|_| super::id_nuevo()).collect();
+        assert_eq!(ids.len(), 10_000);
+    }
+
+    fn editor_dos_captions() -> super::EditorApp {
+        let mut editor = editor_con_caption();
+        editor
+            .editor
+            .proyecto_mut()
+            .captions
+            .push(rod_core::Caption {
+                id: "c2".into(),
+                inicio: 2.0,
+                fin: 3.0,
+                texto: "mundo".into(),
+                hablante_id: None,
+            });
+        editor
+            .editor
+            .proyecto_mut()
+            .hablantes
+            .push(rod_core::Hablante {
+                id: "h1".into(),
+                nombre: "Ana".into(),
+                tecla: "1".into(),
+                color: String::new(),
+                preset_id: None,
+            });
+        editor
+    }
+
+    #[test]
+    fn asignar_hablante_no_avanza_a_la_siguiente_linea() {
+        // editor_con_caption deja c1 seleccionada (a mano).
+        let mut editor = editor_dos_captions();
+
+        let _ = update(&mut editor, MensajeEditor::Comando(Comando::Hablante(1)));
+
+        let captions = &editor.editor.proyecto().captions;
+        assert_eq!(
+            captions[0].hablante_id.as_deref(),
+            Some("h1"),
+            "el speaker se asigna a la línea que estaba"
+        );
+        assert_eq!(
+            editor.seleccion(),
+            std::slice::from_ref(&captions[0].id.clone()),
+            "asignar no salta a la siguiente: si te equivocas, corriges ahí mismo"
+        );
+    }
+
+    #[test]
+    fn alt_a_la_derecha_pasa_al_siguiente_dialogo_en_modo_soft() {
+        let mut editor = editor_dos_captions();
+        editor.set_position(1.5);
+        editor.texto.manual = false;
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+
+        assert_eq!(editor.seleccion(), &["c2".to_owned()]);
+        assert!(
+            editor.position > 2.0 && editor.position < 3.0,
+            "en suave el playhead entra en el diálogo siguiente: {}",
+            editor.position
+        );
+        assert!(!editor.texto.manual, "el modo suave se conserva");
+        // El Tick autoselecciona bajo el playhead: elige este mismo diálogo
+        // porque el playhead quedó dentro de él.
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.seleccion(), &["c2".to_owned()]);
+    }
+
+    #[test]
+    fn alt_a_la_izquierda_vuelve_al_dialogo_anterior_con_seek() {
+        let mut editor = editor_dos_captions();
+        let _ = update(&mut editor, MensajeEditor::Seleccionar("c2".into()));
+        editor.set_position(2.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionAnterior),
+        );
+
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+        assert!(editor.texto.manual, "el modo manual se conserva");
+        assert!(
+            (editor.position - 1.0).abs() < 1e-9,
+            "el playhead va al inicio del diálogo anterior: {}",
+            editor.position
+        );
+    }
+
+    #[test]
+    fn alt_a_la_derecha_actualiza_el_borrador_del_campo_de_texto() {
+        let mut editor = editor_dos_captions();
+        editor.set_position(1.5);
+        editor.texto.manual = false;
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+        // La barra de texto sincroniza su borrador en cada frame.
+        crate::ui::texto::sincronizar_objetivo(&mut editor);
+
+        assert_eq!(editor.texto.objetivo.as_deref(), Some("c2"));
+        assert_eq!(
+            editor.texto.borrador, "mundo",
+            "el campo muestra el texto del diálogo nuevo, no el anterior"
+        );
+        assert_eq!(editor.texto.original, "mundo");
+    }
+
+    #[test]
+    fn alt_a_la_derecha_en_el_ultimo_dialogo_se_queda_en_el_ultimo() {
+        let mut editor = editor_dos_captions();
+        let _ = update(&mut editor, MensajeEditor::Seleccionar("c2".into()));
+        editor.set_position(2.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+
+        assert_eq!(
+            editor.seleccion(),
+            &["c2".to_owned()],
+            "no envuelve al primero"
+        );
+        assert!((editor.position - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn alt_a_la_izquierda_sin_seleccion_parte_del_playhead() {
+        let mut editor = editor_dos_captions();
+        editor.editor.seleccion.clear();
+        editor.texto.manual = false;
+        editor.set_position(2.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionAnterior),
+        );
+
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+        assert!(
+            editor.position > 1.0 && editor.position < 2.0,
+            "en suave el playhead entra dentro de c1: {}",
+            editor.position
+        );
+        assert!(!editor.texto.manual, "sigue en suave");
+    }
+
+    #[test]
+    fn abrir_otro_proyecto_con_cambios_pide_confirmacion() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut editor = editor_dos_captions();
+        assert!(super::sucio(&editor), "el fixture trae cambios sin guardar");
+        let carpeta = std::env::temp_dir().join(format!("rod-abrir-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("crea carpeta temporal");
+        let ruta = carpeta.join("otro.cdp");
+        super::guardar_proyecto(&ruta, &Proyecto::nuevo(video)).expect("escribe el .cdp");
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::DialogoProyecto(Some(ruta.clone())),
+        );
+        let pendiente = editor
+            .confirmacion_pendiente
+            .as_ref()
+            .expect("debe pedir confirmación antes de descartar");
+        assert!(matches!(
+            pendiente.accion,
+            super::AccionConfirmable::CargarProyectoDescartando(_, _)
+        ));
+        assert_eq!(
+            editor.editor.proyecto().captions.len(),
+            2,
+            "sin confirmar no se reemplaza nada"
+        );
+
+        let _ = super::update(&mut editor, MensajeEditor::ConfirmarAccion);
+        assert_eq!(
+            editor.editor.proyecto().captions.len(),
+            0,
+            "confirmado, carga el nuevo"
+        );
+        assert!(!super::sucio(&editor));
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn cerrar_con_cambios_pide_confirmacion_y_limpio_cierra_directo() {
+        let mut editor = editor_dos_captions();
+        let tarea = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+        assert_eq!(tarea, Tarea::Ninguna);
+        assert!(matches!(
+            editor
+                .confirmacion_pendiente
+                .as_ref()
+                .expect("debe pedir confirmación")
+                .accion,
+            super::AccionConfirmable::CerrarApp
+        ));
+        let tarea = super::update(&mut editor, MensajeEditor::ConfirmarAccion);
+        assert_eq!(tarea, Tarea::CerrarApp);
+
+        let mut limpio = editor_con_caption();
+        let tarea = super::update(&mut limpio, MensajeEditor::PedirCerrarApp);
+        assert_eq!(tarea, Tarea::CerrarApp, "sin cambios cierra sin preguntar");
+        assert!(limpio.confirmacion_pendiente.is_none());
+    }
+
+    #[test]
+    fn guardar_y_confirmar_con_ruta_escribe_el_proyecto_y_cierra() {
+        let mut editor = editor_con_caption();
+        let ruta = std::env::temp_dir().join("rod-guardar-cerrar.cdp");
+        super::guardar_en(&mut editor, ruta.clone());
+        assert!(!super::sucio(&editor), "recién guardado está limpio");
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::EditarEnVivo("c1".into(), "editado".into()),
+        );
+        assert!(super::sucio(&editor));
+        let _ = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+
+        let tarea = super::update(&mut editor, MensajeEditor::GuardarYConfirmar);
+        assert_eq!(tarea, Tarea::CerrarApp, "guarda y ejecuta el cierre");
+        let contenido = std::fs::read_to_string(&ruta).expect("el .cdp quedó escrito");
+        assert!(
+            contenido.contains("editado"),
+            "el archivo trae el cambio: {contenido}"
+        );
+        assert!(editor.confirmacion_pendiente.is_none());
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn guardar_y_confirmar_sin_ruta_pide_dialogo_y_cierra_al_guardar() {
+        let mut editor = editor_con_caption();
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::EditarEnVivo("c1".into(), "editado".into()),
+        );
+        let _ = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+        assert!(matches!(
+            editor
+                .confirmacion_pendiente
+                .as_ref()
+                .expect("pendiente")
+                .accion,
+            super::AccionConfirmable::CerrarApp
+        ));
+
+        // Sin .cdp: primero el diálogo de guardar-como; la acción sigue pendiente.
+        let tarea = super::update(&mut editor, MensajeEditor::GuardarYConfirmar);
+        assert_eq!(tarea, Tarea::DialogoGuardar);
+        assert!(
+            editor.confirmacion_pendiente.is_some(),
+            "el cierre espera al guardado"
+        );
+        assert!(editor.confirmar_tras_guardar);
+
+        let ruta = std::env::temp_dir().join("rod-guardar-cerrar-dialogo.cdp");
+        let tarea = super::update(
+            &mut editor,
+            MensajeEditor::DialogoGuardarProyecto(Some(ruta.clone())),
+        );
+        assert_eq!(tarea, Tarea::CerrarApp, "guardado el diálogo, se cierra");
+        assert!(ruta.is_file());
+        assert!(editor.confirmacion_pendiente.is_none());
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn cancelar_guardar_como_aborta_el_cierre() {
+        let mut editor = editor_con_caption();
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::EditarEnVivo("c1".into(), "editado".into()),
+        );
+        let _ = super::update(&mut editor, MensajeEditor::PedirCerrarApp);
+        let _ = super::update(&mut editor, MensajeEditor::GuardarYConfirmar);
+        assert!(editor.confirmar_tras_guardar);
+
+        let _ = super::update(&mut editor, MensajeEditor::DialogoGuardarProyecto(None));
+        assert!(
+            editor.confirmacion_pendiente.is_none(),
+            "cancelar guardar-como aborta también el cierre"
+        );
+        assert!(!editor.confirmar_tras_guardar);
+        assert!(super::sucio(&editor), "sigue abierto y con cambios");
+    }
+
+    #[test]
+    fn los_avisos_salen_en_el_idioma_del_editor() {
+        let mut editor = editor_con_caption();
+        let _ = super::update(&mut editor, MensajeEditor::Comando(Comando::Hablante(9)));
+        assert_eq!(
+            editor.mensaje.as_deref(),
+            Some("No speaker with key 9"),
+            "el idioma por defecto es inglés, no español hardcodeado"
+        );
+        editor.idioma = crate::textos::Idioma::Es;
+        let _ = super::update(&mut editor, MensajeEditor::Comando(Comando::Hablante(9)));
+        assert_eq!(
+            editor.mensaje.as_deref(),
+            Some("No hay hablante con la tecla 9")
+        );
+    }
+
+    /// c1 (1–3 s) y c2 (1,5–3,5 s) solapados, más c3 (4–5 s) detrás. En suave,
+    /// el autoselector elige c1 en el solape: sin ancla, Alt+→ oscila entre
+    /// c1 y c2 para siempre.
+    fn editor_simultaneos() -> super::EditorApp {
+        let mut editor = editor_dos_captions();
+        editor.editor.proyecto_mut().captions[0].fin = 3.0;
+        editor.editor.proyecto_mut().captions[1].inicio = 1.5;
+        editor.editor.proyecto_mut().captions[1].fin = 3.5;
+        editor
+            .editor
+            .proyecto_mut()
+            .captions
+            .push(rod_core::Caption {
+                id: "c3".into(),
+                inicio: 4.0,
+                fin: 5.0,
+                texto: "tercero".into(),
+                hablante_id: None,
+            });
+        editor
+    }
+
+    #[test]
+    fn alt_flechas_en_suave_atraviesa_dialogos_simultaneos() {
+        let mut editor = editor_simultaneos();
+        editor.set_position(1.2);
+        editor.texto.manual = false;
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(
+            editor.seleccion(),
+            &["c2".to_owned()],
+            "el salto a c2 no debe revertir a c1 en el solape"
+        );
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionSiguiente),
+        );
+        assert_eq!(
+            editor.seleccion(),
+            &["c3".to_owned()],
+            "el segundo Alt+→ sigue a c3, no vuelve a oscilar"
+        );
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::CaptionAnterior),
+        );
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.seleccion(), &["c2".to_owned()]);
+    }
+
+    #[test]
+    fn esc_pasa_de_manual_a_suave() {
+        let mut editor = editor_con_caption();
+        assert!(editor.texto.manual, "el fixture selecciona a mano");
+        editor.set_position(1.5);
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::SoltarSeleccion),
+        );
+        assert!(editor.seleccion().is_empty());
+        assert!(!editor.texto.manual);
+
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(
+            editor.seleccion(),
+            &["c1".to_owned()],
+            "el playhead vuelve a elegir la línea en suave"
+        );
+    }
+
+    #[test]
+    fn esc_no_deselecciona_con_una_confirmacion_abierta() {
+        let mut editor = editor_con_caption();
+        editor.confirmacion_pendiente = Some(super::ConfirmacionPendiente {
+            titulo: "t".into(),
+            cuerpo: "c".into(),
+            confirmar: "ok".into(),
+            accion: super::AccionConfirmable::CerrarApp,
+        });
+
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::SoltarSeleccion),
+        );
+        assert_eq!(editor.seleccion(), &["c1".to_owned()]);
+        assert!(editor.texto.manual);
+    }
+
+    #[test]
+    fn el_registro_en_segundo_plano_escribe_indice_y_miniatura() {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let carpeta = std::env::temp_dir().join(format!("rod-registro-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).expect("crea carpeta temporal");
+        let ruta_cdp = carpeta.join("proyecto.cdp");
+        super::guardar_proyecto(&ruta_cdp, &Proyecto::nuevo(video)).expect("escribe el .cdp");
+        let indice = carpeta.join("recientes.json");
+        let thumbs = carpeta.join("thumbs");
+        let frame = vec![128u8; super::WIDTH * super::HEIGHT * 4];
+
+        let rx = super::lanzar_registro(ruta_cdp.clone(), indice.clone(), thumbs.clone(), frame);
+        let resultado = rx
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .expect("el hilo responde");
+        assert_eq!(resultado, Ok(()));
+        assert!(indice.is_file(), "el índice quedó escrito");
+        assert!(
+            crate::thumbnail::ruta_cache_en(&thumbs, &ruta_cdp).is_file(),
+            "la miniatura quedó escrita"
+        );
+        let _ = std::fs::remove_dir_all(&carpeta);
+    }
+
+    #[test]
+    fn arrastrar_un_clip_en_suave_no_lo_convierte_en_seleccion_dura() {
+        let mut editor = editor_dos_captions();
+        // Modo suave: sin selección dura, la barra de texto sigue al playhead.
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual);
+        editor.set_position(1.5);
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(1.5))),
+        );
+
+        assert!(editor.arrastre.is_some(), "el arrastre empieza");
+        assert!(
+            !editor.texto.manual,
+            "arrastrar no toma la selección a mano"
+        );
+        assert!(
+            editor.editor.seleccion.is_empty(),
+            "no se crea una selección dura de la nada"
+        );
+
+        // Y el clip se mueve igual: el arrastre lleva sus propios ids.
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(2.5))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!((inicio - 2.0).abs() < 0.02, "el clip se movió: {inicio}");
+
+        // Soltar tras arrastrar tampoco fija nada: sigue en suave.
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto(2.5))),
+        );
+        assert!(!editor.texto.manual, "soltar un arrastre no fija");
+        assert!(editor.editor.seleccion.is_empty());
+    }
+
+    #[test]
+    fn clic_sin_arrastrar_en_suave_fija_el_clip() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual);
+        editor.set_position(1.5);
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = crate::timeline::Punto::new(vista.x_de(1.5), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto)),
+        );
+        // Al pulsar todavía no: puede venir un arrastre.
+        assert!(!editor.texto.manual, "pulsar solo no fija");
+        assert!(editor.editor.seleccion.is_empty());
+
+        // Soltar sin arrastrar = clic: ese sí fija la selección (duro).
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto)),
+        );
+        assert!(editor.texto.manual, "el clic fija el modo duro");
+        assert_eq!(
+            editor.editor.seleccion,
+            vec!["c1".to_owned()],
+            "el clip clicado queda seleccionado"
+        );
+        // El clip no se movió.
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!(
+            (inicio - 1.0).abs() < 0.02,
+            "sin arrastre no se mueve: {inicio}"
+        );
+    }
+
+    #[test]
+    fn arrastrar_refresca_el_preview_en_cada_frame_con_cambio() {
+        let mut editor = editor_dos_captions();
+        editor.set_position(1.5);
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(1.5))),
+        );
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(2.5))),
+        );
+        let capas_tras_primero = editor.layers.clone();
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(3.5))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!((inicio - 3.0).abs() < 0.02, "el dato se movió: {inicio}");
+        assert!(
+            !std::sync::Arc::ptr_eq(&capas_tras_primero, &editor.layers),
+            "el preview debe reconstruirse también en el segundo frame del arrastre"
+        );
+    }
+
+    #[test]
+    fn la_marquesina_en_suave_deja_seleccion_dura() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual, "arranca en suave");
+        editor.modificadores.shift = true;
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(0.5))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(3.5))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto(3.5))),
+        );
+
+        assert_eq!(
+            editor.editor.seleccion,
+            vec!["c1".to_owned(), "c2".to_owned()],
+            "la marquesina selecciona el rectángulo"
+        );
+        assert!(editor.texto.manual, "la marquesina es selección dura");
+        // El Tick no la pisa con el autoselector del playhead.
+        let _ = update(&mut editor, MensajeEditor::Tick);
+        assert_eq!(
+            editor.editor.seleccion,
+            vec!["c1".to_owned(), "c2".to_owned()]
+        );
+    }
+
+    #[test]
+    fn la_marquesina_vacia_suelta_a_suave() {
+        let mut editor = editor_dos_captions();
+        assert!(editor.texto.manual, "el fixture arranca en duro");
+        editor.modificadores.shift = true;
+
+        // Rectángulo sobre tiempo sin captions (c1/c2 ocupan 1–3 s).
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(6.0))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(7.5))),
+        );
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Soltar(punto(7.5))),
+        );
+
+        assert!(editor.editor.seleccion.is_empty());
+        assert!(
+            !editor.texto.manual,
+            "sin nada que seleccionar vuelve a suave"
+        );
+    }
+
+    #[test]
+    fn ctrl_durante_el_arrastre_quita_el_snap_de_tiempos_pero_no_el_de_fila() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        editor.snap = true;
+        editor.set_position(3.0);
+
+        let y = crate::timeline::y_de_carril(1) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        let punto = |segundos: f64| crate::timeline::Punto::new(vista.x_de(segundos), y);
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(punto(1.5))),
+        );
+
+        // Sin Ctrl: el bloque se pega al vecino (2.1 -> 2.0) y no se mueve.
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(1.6))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!(
+            (inicio - 1.0).abs() < 0.02,
+            "sin Ctrl el snap lo devuelve: {inicio}"
+        );
+
+        // Con Ctrl pulsado a mitad del arrastre, el mismo punto ya no pega.
+        editor.modificadores.ctrl = true;
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(punto(1.6))),
+        );
+        let inicio = editor.editor.proyecto().captions[0].inicio;
+        assert!(
+            (inicio - 1.1).abs() < 0.02,
+            "con Ctrl no hay snap de tiempos: {inicio}"
+        );
+
+        // La fila sí cambia con Ctrl: el bloque va al carril del hablante h1
+        // (fila 0; la franja sin asignar es la última).
+        let y2 = crate::timeline::y_de_carril(0) + crate::timeline::ALTO_CARRIL / 2.0;
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(
+                crate::timeline::Punto::new(vista.x_de(1.6), y2),
+            )),
+        );
+        let caption = &editor.editor.proyecto().captions[0];
+        assert_eq!(
+            caption.hablante_id.as_deref(),
+            Some("h1"),
+            "el cambio de carril sigue activo con Ctrl"
+        );
+        assert!((caption.inicio - 1.1).abs() < 0.02);
+    }
+
+    #[test]
+    fn ctrl_redimensionando_no_pega_al_playhead() {
+        let mut editor = editor_con_caption();
+        super::soltar_seleccion(&mut editor);
+        editor.snap = true;
+        editor.set_position(3.0);
+
+        let y = crate::timeline::y_de_carril(0) + crate::timeline::ALTO_CARRIL / 2.0;
+        let vista = editor.vista;
+        // Presionar el borde derecho de c1 (1.0–2.0).
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Pulsar(
+                crate::timeline::Punto::new(vista.x_de(2.0), y),
+            )),
+        );
+        editor.modificadores.ctrl = true;
+        // Pedir 3.1 con el playhead en 3.0 (a 0.1 s, dentro del umbral de snap).
+        let _ = update(
+            &mut editor,
+            MensajeEditor::Timeline(crate::timeline::Mensaje::Arrastrar(
+                crate::timeline::Punto::new(vista.x_de(3.1), y),
+            )),
+        );
+        let fin = editor.editor.proyecto().captions[0].fin;
+        assert!(
+            (fin - 3.1).abs() < 0.02,
+            "con Ctrl el borde no pega al playhead: {fin}"
+        );
+    }
+
+    #[test]
+    fn editar_texto_pausa_y_al_terminar_reanuda_si_estaba_corriendo() {
+        let mut editor = editor_con_caption();
+        editor.player.set_paused(false).expect("mpv reproduce");
+        assert!(!editor.player.paused());
+
+        super::pausar_para_editar(&mut editor);
+        assert!(editor.player.paused(), "editar pausa el video");
+        assert!(editor.reanudar_al_terminar_edicion);
+
+        super::reanudar_tras_editar(&mut editor);
+        assert!(!editor.player.paused(), "al terminar sigue corriendo");
+        assert!(!editor.reanudar_al_terminar_edicion);
+        let _ = editor.player.set_paused(true);
+    }
+
+    #[test]
+    fn si_estaba_pausado_editar_no_lo_reanuda() {
+        let mut editor = editor_con_caption();
+        let _ = editor.player.set_paused(true);
+
+        super::pausar_para_editar(&mut editor);
+        assert!(
+            !editor.reanudar_al_terminar_edicion,
+            "no lo pausamos nosotros: no hay nada que reanudar"
+        );
+        super::reanudar_tras_editar(&mut editor);
+        assert!(editor.player.paused());
+    }
+
+    #[test]
+    fn un_play_manual_durante_la_edicion_manda_sobre_la_reanudacion() {
+        let mut editor = editor_con_caption();
+        editor.player.set_paused(false).expect("mpv reproduce");
+        super::pausar_para_editar(&mut editor);
+        assert!(editor.player.paused());
+
+        // El usuario le da play mientras edita: al cerrar no se le pisa.
+        let _ = super::update(&mut editor, MensajeEditor::PlayPause);
+        assert!(!editor.player.paused());
+        assert!(!editor.reanudar_al_terminar_edicion);
+        super::reanudar_tras_editar(&mut editor);
+        assert!(!editor.player.paused());
+        let _ = editor.player.set_paused(true);
+    }
+
+    #[test]
+    fn la_waveform_parcial_se_publica_y_la_completa_cierra() {
+        use rod_player::waveform::{Picos, ProgresoWaveform};
+        let mut editor = editor_con_caption();
+        let (tx, rx) = std::sync::mpsc::channel();
+        editor.rx_picos = Some(rx);
+        let parcial = Picos {
+            por_segundo: 100,
+            max: vec![0.5],
+            rms: vec![0.25],
+        };
+        tx.send(Ok(ProgresoWaveform::Parcial(parcial.clone())))
+            .expect("envía la parcial");
+        super::procesar_picos(&mut editor);
+        assert_eq!(editor.picos, Some(parcial));
+        assert!(editor.rx_picos.is_some(), "sigue esperando la completa");
+
+        let completa = Picos {
+            por_segundo: 100,
+            max: vec![0.5, 0.9],
+            rms: vec![0.25, 0.4],
+        };
+        tx.send(Ok(ProgresoWaveform::Completa(completa.clone())))
+            .expect("envía la completa");
+        super::procesar_picos(&mut editor);
+        assert_eq!(editor.picos, Some(completa));
+        assert!(editor.rx_picos.is_none());
+    }
+
+    #[test]
+    fn regenerar_la_waveform_reinicia_el_analisis() {
+        let mut editor = editor_con_caption();
+        editor.picos = Some(rod_player::waveform::Picos {
+            por_segundo: 100,
+            max: vec![0.5],
+            rms: vec![0.25],
+        });
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::RegenerarWaveform),
+        );
+
+        assert!(editor.picos.is_none(), "la onda vieja se descarta");
+        assert!(editor.rx_picos.is_some(), "arranca un análisis nuevo");
+    }
+
+    #[test]
     fn dividir_es_un_solo_paso_de_historial() {
         let mut editor = editor_con_caption();
         editor.editor.proyecto_mut().captions[0].fin = 4.0;
@@ -4311,6 +5895,107 @@ mod tests {
             "un solo Ctrl+Z deshace la división entera"
         );
         assert_eq!(captions[0].fin, 4.0);
+    }
+
+    #[test]
+    fn el_modo_de_seleccion_sigue_al_booleano_manual() {
+        let mut editor = editor_con_caption();
+        // El fixture selecciona a mano: duro.
+        assert!(editor.texto.manual);
+        assert!(super::ModoSeleccion::de(&editor).es_duro());
+
+        // Soltar la selección vuelve a suave.
+        super::soltar_seleccion(&mut editor);
+        assert!(!editor.texto.manual);
+        assert!(!super::ModoSeleccion::de(&editor).es_duro());
+    }
+
+    #[test]
+    fn sin_proyecto_la_cabecera_dice_sin_nombre_y_no_guardado() {
+        let mut editor = editor_con_caption();
+        // Recién abierto desde un video: no hay cambios…
+        assert!(!super::sucio(&editor), "sin edición no está sucio");
+        // …pero tampoco hay nada guardado: «Saved» mentiría.
+        assert!(!super::guardado(&editor), "sin .cdp no hay guardado");
+        assert_eq!(super::nombre_proyecto(&editor, "Unnamed"), "Unnamed");
+
+        // Guardar a un .cdp: el título pasa a ser el del proyecto y sí hay guardado.
+        let ruta = std::env::temp_dir().join("rod-cabecera-proyecto.cdp");
+        super::guardar_en(&mut editor, ruta.clone());
+        assert!(super::guardado(&editor));
+        assert_eq!(
+            super::nombre_proyecto(&editor, "Unnamed"),
+            "rod-cabecera-proyecto"
+        );
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    #[test]
+    fn las_flechas_verticales_en_suave_ciclan_sin_hacerse_duro() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        // 2.0 s es el borde en que c1 y c2 se tocan: ambas están bajo el playhead.
+        editor.set_position(2.0);
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        let primero = editor.editor.seleccion[0].clone();
+
+        super::ciclar_bajo_playhead(&mut editor, 1);
+        assert!(!editor.texto.manual, "en suave se queda en suave");
+        assert_ne!(editor.editor.seleccion[0], primero, "cambió a la otra");
+        let elegida = editor.editor.seleccion[0].clone();
+
+        // El autoselector del Tick respeta la elegida mientras siga bajo el playhead.
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.editor.seleccion[0], elegida);
+    }
+
+    #[test]
+    fn en_suave_ciclar_simultaneo_sobrevive_al_autoselector() {
+        let mut editor = editor_dos_captions();
+        super::soltar_seleccion(&mut editor);
+        // 2.0 s: c1 y c2 se tocan y ambas contienen el playhead.
+        editor.set_position(2.0);
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        let primero = editor.editor.seleccion[0].clone();
+
+        let _ = super::update(
+            &mut editor,
+            MensajeEditor::Comando(Comando::SimultaneoAbajo),
+        );
+        let elegido = editor.editor.seleccion[0].clone();
+        assert_ne!(elegido, primero, "la flecha pasa a la otra");
+
+        // El Tick no lo pisa: en suave se queda en la ciclada.
+        super::autoseleccionar_bajo_playhead(&mut editor);
+        assert_eq!(editor.editor.seleccion[0], elegido);
+        assert!(!editor.texto.manual, "ciclar en suave no pasa a duro");
+    }
+
+    #[test]
+    fn los_avisos_de_exportacion_usan_el_limite_de_cps_configurado() {
+        let mut editor = editor_con_caption();
+        // 25 caracteres en 1 s: 25 CPS.
+        editor.editor.proyecto_mut().captions[0].texto = "abcdefghijklmnopqrstuvwxy".into();
+
+        let avisos = super::contar_avisos(editor.editor.proyecto(), Some(20.0));
+        assert_eq!(avisos.3, 1, "25 CPS pasa de 20");
+        let avisos = super::contar_avisos(editor.editor.proyecto(), Some(30.0));
+        assert_eq!(avisos.3, 0, "25 CPS no pasa de 30");
+        let avisos = super::contar_avisos(editor.editor.proyecto(), None);
+        assert_eq!(avisos.3, 0, "sin avisos de CPS no se cuenta");
+    }
+
+    #[test]
+    fn el_nombre_de_export_sale_del_proyecto_o_del_video() {
+        let mut editor = editor_con_caption();
+        // Sin .cdp: se usa el nombre del video abierto.
+        assert_eq!(super::nombre_export(&editor), "clip-15s-2audio");
+
+        // Con proyecto guardado manda el .cdp, sin extensión.
+        let ruta = std::env::temp_dir().join("mi-proyecto.cdp");
+        super::guardar_en(&mut editor, ruta.clone());
+        assert_eq!(super::nombre_export(&editor), "mi-proyecto");
+        let _ = std::fs::remove_file(&ruta);
     }
 
     #[test]

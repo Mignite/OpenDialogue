@@ -39,6 +39,59 @@ struct RustyDialogue {
     acerca_de: ui::chrome::EstadoAcercaDe,
     /// Hay medidas de layout cambiadas sin escribir en preferencias.
     prefs_pendientes: bool,
+    /// El editor confirmó el cierre (o no había cambios). Una vez puesto no
+    /// se quita: el `Close` programático vuelve a entrar como petición en el
+    /// siguiente frame y hay que dejarlo pasar, no interceptarlo otra vez
+    /// (si no, la app no cierra nunca).
+    cerrar_pendiente: bool,
+}
+
+/// Qué hacer con una petición de cierre en un frame. El `Close` programático
+/// vuelve a entrar como `close_requested` al frame siguiente: una vez
+/// confirmado, hay que dejarlo pasar siempre (`Cerrar`), no interceptarlo
+/// otra vez o la ventana no cierra nunca.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecisionCierre {
+    Seguir,
+    Cerrar,
+    Interceptar,
+}
+
+fn decision_cierre(solicitado: bool, confirmado: bool) -> DecisionCierre {
+    if confirmado {
+        DecisionCierre::Cerrar
+    } else if solicitado {
+        DecisionCierre::Interceptar
+    } else {
+        DecisionCierre::Seguir
+    }
+}
+
+/// Alt+F4 que llega como tecla en vez de `close_requested` (algunos
+/// compositores lo entregan así): debe pasar por la misma confirmación que
+/// la X, no cerrar a quemarropa ni ignorarse.
+fn alt_f4_pulsado(eventos: &[egui::Event]) -> bool {
+    eventos.iter().any(|evento| {
+        matches!(
+            evento,
+            egui::Event::Key {
+                key: egui::Key::F4,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.alt
+        )
+    })
+}
+
+/// Id del hablante cuyo keybind coincide con la tecla pulsada. El keybind es
+/// dato del proyecto (puede ser «p», no solo un número), así que se resuelve
+/// contra los hablantes abiertos y no contra el mapa de atajos fijo.
+fn hablante_de_tecla(teclas: &[(String, String)], tecla: &str) -> Option<String> {
+    teclas
+        .iter()
+        .find(|(asignada, _)| asignada.eq_ignore_ascii_case(tecla))
+        .map(|(_, id)| id.clone())
 }
 
 fn nuevo() -> Pantalla {
@@ -92,11 +145,12 @@ impl RustyDialogue {
             panel_atajos: Default::default(),
             acerca_de: Default::default(),
             prefs_pendientes: false,
+            cerrar_pendiente: false,
         }
     }
 
     /// Ejecuta los efectos que el front-end solo describe.
-    fn ejecutar_tarea(&self, tarea: Tarea) {
+    fn ejecutar_tarea(&mut self, tarea: Tarea) {
         let tx = &self.tx_dialogos;
         match tarea {
             Tarea::MostrarEnCarpeta(ruta) => {
@@ -114,21 +168,36 @@ impl RustyDialogue {
             Tarea::AbrirVideoEditor => dialogos::pedir_video_editor(tx.clone()),
             Tarea::CargarSrt => dialogos::pedir_srt(tx.clone()),
             Tarea::CargarAss => dialogos::pedir_ass(tx.clone()),
-            Tarea::GuardarJson => dialogos::pedir_json(tx.clone()),
-            Tarea::GuardarAss => dialogos::pedir_ass_guardar(tx.clone()),
+            Tarea::GuardarJson => dialogos::pedir_json(self.nombre_export(), tx.clone()),
+            Tarea::GuardarAss => dialogos::pedir_ass_guardar(self.nombre_export(), tx.clone()),
             Tarea::AbrirBibliotecaJson => dialogos::pedir_biblioteca_json(tx.clone()),
             Tarea::GuardarBibliotecaJson => dialogos::pedir_biblioteca_guardar(tx.clone()),
             Tarea::ImportarSrt => dialogos::pedir_autosubs_srt(tx.clone()),
             Tarea::ImportarTxt => dialogos::pedir_autosubs_txt(tx.clone()),
+            Tarea::CerrarApp => {
+                self.cerrar_pendiente = true;
+            }
             Tarea::EnfocarTexto | Tarea::Ninguna => {}
+        }
+    }
+
+    /// Nombre base para los diálogos de exportar: el del proyecto abierto o
+    /// el genérico en el inicio.
+    fn nombre_export(&self) -> String {
+        match &self.pantalla {
+            Pantalla::Editor(editor) => editor_app::nombre_export(editor),
+            Pantalla::Inicio(_) => "subtitulos".to_owned(),
         }
     }
 
     fn abrir(&mut self, editor: Result<EditorApp, String>) -> bool {
         match editor {
             Ok(mut editor) => {
+                editor.idioma = self.preferencias.idioma;
                 editor.snap = self.preferencias.snap;
                 editor.seguir = self.preferencias.seguir;
+                editor.cps_limite = self.preferencias.cps_limite;
+                editor.cps_avisos = self.preferencias.cps_avisos;
                 editor.preset_seleccionado = self.preferencias.preset_abierto.clone();
                 self.pantalla = Pantalla::Editor(Box::new(editor));
                 true
@@ -244,6 +313,19 @@ impl RustyDialogue {
             self.acerca_de.abrir();
             return;
         }
+        if comando == Comando::CerrarApp {
+            let tarea = match &mut self.pantalla {
+                Pantalla::Editor(editor) => {
+                    Some(editor_app::update(editor, MensajeEditor::PedirCerrarApp))
+                }
+                // En el inicio no hay nada que confirmar: la X cierra.
+                Pantalla::Inicio(_) => Some(Tarea::CerrarApp),
+            };
+            if let Some(tarea) = tarea {
+                self.ejecutar_tarea(tarea);
+            }
+            return;
+        }
         if comando == Comando::VolverAlInicio {
             if let Pantalla::Editor(editor) = &mut self.pantalla {
                 editor_app::cerrar(editor);
@@ -298,6 +380,40 @@ impl RustyDialogue {
 
 impl eframe::App for RustyDialogue {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        match decision_cierre(
+            ctx.input(|entrada| entrada.viewport().close_requested()),
+            self.cerrar_pendiente,
+        ) {
+            // Confirmado (o sin cambios): se envía el cierre y no se vuelve
+            // a interceptar la petición que el propio `Close` genera.
+            DecisionCierre::Cerrar => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            DecisionCierre::Interceptar => {
+                let tarea = match &mut self.pantalla {
+                    Pantalla::Editor(editor) => {
+                        Some(editor_app::update(editor, MensajeEditor::PedirCerrarApp))
+                    }
+                    Pantalla::Inicio(_) => None,
+                };
+                if let Some(tarea) = tarea {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    self.ejecutar_tarea(tarea);
+                } else {
+                    return;
+                }
+            }
+            DecisionCierre::Seguir => {}
+        }
+        // Alt+F4 como tecla: mismo camino que la X. Si el SO ya lo entregó
+        // como close_requested, la rama de arriba lo acaba de interceptar.
+        let alt_f4 = ctx.input(|entrada| {
+            !entrada.viewport().close_requested() && alt_f4_pulsado(&entrada.events)
+        });
+        if alt_f4 {
+            self.aplicar_comando(Comando::CerrarApp);
+        }
         // Al minimizar, wgpu recibe una superficie de 0x0 y el renderizador
         // puede fallar. No pintamos ni pedimos frames mientras no haya área.
         let minimizado = ctx.input(|entrada| {
@@ -318,6 +434,12 @@ impl eframe::App for RustyDialogue {
         // Ventana sin marco: devolver los bordes al SO con WM_NCHITTEST.
         ui::borde::mostrar(ctx, frame);
 
+        if let Pantalla::Editor(editor) = &mut self.pantalla {
+            editor.idioma = self.preferencias.idioma;
+            editor.cps_limite = self.preferencias.cps_limite;
+            editor.cps_avisos = self.preferencias.cps_avisos;
+        }
+
         // Respuestas de los diálogos que se abrieron en otro hilo.
         let pendientes: Vec<_> = self.rx_dialogos.try_iter().collect();
         for respuesta in pendientes {
@@ -337,27 +459,59 @@ impl eframe::App for RustyDialogue {
             || capturando_teclado
             || ctx.wants_keyboard_input();
         let atajos = &self.preferencias.atajos;
-        let pulsaciones: Vec<Comando> = if capturando_teclado {
-            Vec::new()
+        // Keybind de hablante: dato del proyecto, así que se resuelve contra
+        // los hablantes abiertos (un tecla puede ser «p», no solo 1-9).
+        let teclas_hablante = match &self.pantalla {
+            Pantalla::Editor(editor) => editor_app::teclas_de_hablante(editor),
+            Pantalla::Inicio(_) => Vec::new(),
+        };
+        let (pulsaciones, hablantes_pulsados): (Vec<Comando>, Vec<String>) = if capturando_teclado {
+            (Vec::new(), Vec::new())
         } else {
             ctx.input(|entrada| {
-                entrada
-                    .events
-                    .iter()
-                    .filter_map(|evento| match evento {
-                        egui::Event::Key {
-                            key,
-                            modifiers,
-                            pressed: true,
-                            ..
-                        } => atajos.comando_de(*key, *modifiers, foco_en_texto),
-                        _ => None,
-                    })
-                    .collect()
+                let mut comandos = Vec::new();
+                let mut hablantes = Vec::new();
+                for evento in &entrada.events {
+                    let egui::Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        ..
+                    } = evento
+                    else {
+                        continue;
+                    };
+                    if let Some(comando) = atajos.comando_de(*key, *modifiers, foco_en_texto) {
+                        comandos.push(comando);
+                    } else if !foco_en_texto
+                        && !modifiers.ctrl
+                        && !modifiers.alt
+                        && !modifiers.command
+                        && let Some(id) = hablante_de_tecla(&teclas_hablante, key.name())
+                    {
+                        hablantes.push(id);
+                    }
+                }
+                (comandos, hablantes)
             })
         };
+        let hubo_pulsaciones = !pulsaciones.is_empty();
         for comando in pulsaciones {
             self.aplicar_comando(comando);
+        }
+        for id in hablantes_pulsados {
+            let tarea = match &mut self.pantalla {
+                Pantalla::Editor(editor) => {
+                    editor_app::update(editor, MensajeEditor::AsignarHablante(Some(id)))
+                }
+                Pantalla::Inicio(_) => Tarea::Ninguna,
+            };
+            self.ejecutar_tarea(tarea);
+        }
+        if hubo_pulsaciones {
+            // Igual que los mensajes de la UI: el comando cambió el estado
+            // después de pintar y hace falta un frame más para verlo.
+            ctx.request_repaint();
         }
 
         let soltados: Vec<PathBuf> = ctx.input(|entrada| {
@@ -399,6 +553,7 @@ impl eframe::App for RustyDialogue {
                 editor_app::sucio(editor),
                 editor_app::buscando(editor),
                 editor.scrubbing(),
+                editor.rx_picos.is_some(),
             ),
             Pantalla::Inicio(_) => None,
         };
@@ -408,22 +563,33 @@ impl eframe::App for RustyDialogue {
             None => {}
         }
 
+        let textos = self.preferencias.idioma.textos();
         let proyecto = match &self.pantalla {
-            Pantalla::Editor(editor) => Some(editor_app::nombre_proyecto(editor)),
+            Pantalla::Editor(editor) => Some(editor_app::nombre_proyecto(
+                editor,
+                textos.proyecto_sin_nombre,
+            )),
             Pantalla::Inicio(_) => None,
         };
+        // Sin `.cdp` no hay nada guardado: la cabecera se pinta como sin
+        // guardar aunque el proyecto no tenga cambios.
         let sucio = match &self.pantalla {
-            Pantalla::Editor(editor) => editor_app::sucio(editor),
+            Pantalla::Editor(editor) => !editor_app::guardado(editor),
             Pantalla::Inicio(_) => false,
+        };
+        let sin_asignar = match &self.pantalla {
+            Pantalla::Editor(editor) => editor_app::sin_asignar(editor),
+            Pantalla::Inicio(_) => 0,
         };
         let comando_menu = ui::chrome::mostrar(
             ctx,
-            self.preferencias.idioma.textos(),
+            textos,
             &self.preferencias.atajos,
             ui::chrome::EstadoCabecera {
                 en_inicio: matches!(self.pantalla, Pantalla::Inicio(_)),
                 proyecto,
                 sucio,
+                sin_asignar,
             },
         );
         if let Some(comando) = comando_menu {
@@ -502,11 +668,18 @@ impl eframe::App for RustyDialogue {
         let borro_preset = mensajes_editor
             .iter()
             .any(|mensaje| matches!(mensaje, MensajeEditor::BorrarPreset(_)));
+        let hubo_mensajes = !mensajes_editor.is_empty();
         for mensaje in mensajes_editor {
             if let Pantalla::Editor(editor) = &mut self.pantalla {
                 let tarea = editor_app::update(editor, mensaje);
                 self.ejecutar_tarea(tarea);
             }
+        }
+        if hubo_mensajes {
+            // Los mensajes cambian el estado DESPUÉS de pintar: sin pedir otro
+            // frame el cambio no se vería hasta la próxima entrada (el chip de
+            // la tecla quedaba vacío hasta mover el ratón).
+            ctx.request_repaint();
         }
         if borro {
             self.toasts.push(textos.linea_eliminada.to_owned(), true);
@@ -560,6 +733,57 @@ mod tests {
             &base.join("recovery.json"),
             super::Preferencias::default(),
         )
+    }
+
+    #[test]
+    fn un_cierre_confirmado_no_se_vuelve_a_interceptar() {
+        use super::{DecisionCierre, decision_cierre};
+        assert_eq!(decision_cierre(true, true), DecisionCierre::Cerrar);
+        assert_eq!(decision_cierre(false, true), DecisionCierre::Cerrar);
+        assert_eq!(decision_cierre(true, false), DecisionCierre::Interceptar);
+        assert_eq!(decision_cierre(false, false), DecisionCierre::Seguir);
+    }
+
+    #[test]
+    fn el_keybind_del_hablante_no_es_solo_numero() {
+        let teclas = vec![
+            ("1".to_owned(), "h1".to_owned()),
+            ("p".to_owned(), "h2".to_owned()),
+        ];
+        assert_eq!(
+            super::hablante_de_tecla(&teclas, "P"),
+            Some("h2".to_owned())
+        );
+        assert_eq!(
+            super::hablante_de_tecla(&teclas, "1"),
+            Some("h1".to_owned())
+        );
+        assert_eq!(super::hablante_de_tecla(&teclas, "g"), None);
+        assert_eq!(super::hablante_de_tecla(&[], "p"), None);
+    }
+
+    #[test]
+    fn alt_f4_como_tecla_se_detecta() {
+        let evento = |alt: bool, pressed: bool| egui::Event::Key {
+            key: egui::Key::F4,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                alt,
+                ..Default::default()
+            },
+        };
+        assert!(super::alt_f4_pulsado(&[evento(true, true)]));
+        assert!(
+            !super::alt_f4_pulsado(&[evento(false, true)]),
+            "F4 sin Alt no cierra"
+        );
+        assert!(
+            !super::alt_f4_pulsado(&[evento(true, false)]),
+            "soltar no cuenta"
+        );
+        assert!(!super::alt_f4_pulsado(&[]));
     }
 
     #[test]

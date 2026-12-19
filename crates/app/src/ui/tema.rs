@@ -111,7 +111,7 @@ pub const TAMANO_PUNTO_GRANDE: f32 = 12.0;
 pub const GROSOR_BARRA_HABLANTE: f32 = 3.0;
 /// Fondo de la fila seleccionada en la lista de subtítulos.
 pub const SELECCION_FILA: Color32 = Color32::from_rgb(0x2C, 0x3A, 0x52);
-pub const CPS_MAXIMO: f32 = 17.0;
+pub const CPS_MAXIMO: f32 = 20.0;
 pub const CARACTERES_MAXIMOS: usize = 42;
 /// Fondo de la zona de arrastre.
 pub const FONDO_ZONA: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x1E);

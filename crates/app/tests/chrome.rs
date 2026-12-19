@@ -16,6 +16,7 @@ fn cabecera() -> egui_kittest::Harness<'static, ()> {
                         en_inicio: true,
                         proyecto: None,
                         sucio: false,
+                        sin_asignar: 0,
                     },
                 );
             },
@@ -44,6 +45,51 @@ fn estado_guardado_lleva_punto() {
     assert_eq!(
         rod_app::ui::chrome::color_punto_estado(false),
         rod_app::ui::tema::TEXTO_2
+    );
+}
+
+#[test]
+fn la_cabecera_cuenta_los_sin_asignar() {
+    assert_eq!(chrome::contador_sin_asignar(0, &ES), None);
+    assert_eq!(
+        chrome::contador_sin_asignar(3, &ES).as_deref(),
+        Some("3 Sin asignar")
+    );
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_state(
+            |ctx, ()| {
+                // El primer frame corre al construir el harness: las fuentes
+                // con nombre tienen que estar antes de pintar el título.
+                rod_app::ui::tema::aplicar(ctx);
+                let _ = chrome::mostrar(
+                    ctx,
+                    &ES,
+                    &MapaAtajos::por_defecto(),
+                    EstadoCabecera {
+                        en_inicio: false,
+                        proyecto: Some("mi proyecto"),
+                        sucio: false,
+                        sin_asignar: 3,
+                    },
+                );
+            },
+            (),
+        );
+    harness.run();
+    let textos: Vec<String> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|recorte| match &recorte.shape {
+            egui::Shape::Text(texto) => Some(texto.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        textos.iter().any(|texto| texto == "3 Sin asignar"),
+        "{textos:?}"
     );
 }
 

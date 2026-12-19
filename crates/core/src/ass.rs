@@ -133,6 +133,10 @@ pub fn preset_por_defecto() -> PresetAss {
     }
 }
 
+/// Overrides ASS que una línea necesita para verse con su preset, relativos a
+/// `base` (el estilo del evento). La secuencia va sin llaves: quien la pega en
+/// el texto decide el bloque, y siempre abre con `\r` para no heredar nada de
+/// la línea anterior.
 pub fn overrides_de_linea(line: &PresetAss, base: &PresetAss) -> String {
     let mut overrides = Vec::new();
     if line.fontname != base.fontname {
@@ -159,11 +163,7 @@ pub fn overrides_de_linea(line: &PresetAss, base: &PresetAss) -> String {
     if line.shadow != base.shadow {
         overrides.push(format!("\\shad{}", line.shadow));
     }
-    if overrides.is_empty() {
-        String::new()
-    } else {
-        format!("{{{}}}", overrides.join(""))
-    }
+    overrides.join("")
 }
 
 pub fn fusionar_lineas<F>(captions: &[Caption], preset_de: F, base: &PresetAss) -> String
@@ -174,8 +174,11 @@ where
         .iter()
         .map(|caption| {
             let preset = preset_de(caption);
+            // Cada línea abre su bloque con `\r`: los overrides de ASS siguen
+            // vigentes tras `\N` y, sin el reset, la última línea heredaba el
+            // color o la fuente de la anterior.
             format!(
-                "{}{}",
+                "{{\\r{}}}{}",
                 overrides_de_linea(&preset, base),
                 escape_ass_text(&caption.texto)
             )
@@ -201,6 +204,26 @@ fn estilo_ass(name: &str, preset: &PresetAss) -> String {
         preset.margin_r,
         preset.margin_v
     )
+}
+
+/// Orden de pintado dentro de un solape (primero = arriba en el texto).
+/// El ASS apila desde el margen inferior, así que la línea que empezó antes
+/// va última para quedarse abajo y no saltar cuando entra otra. A igual
+/// inicio, arriba la que termina antes (al desaparecer no arrastra a la
+/// larga), y a igual tiempo desempata el orden de hablantes.
+fn orden_de_solape(left: &Caption, right: &Caption, hablantes: &[Hablante]) -> std::cmp::Ordering {
+    let posicion_hablante = |caption: &Caption| {
+        caption
+            .hablante_id
+            .as_deref()
+            .and_then(|id| hablantes.iter().position(|hablante| hablante.id == id))
+            .unwrap_or(usize::MAX)
+    };
+    right
+        .inicio
+        .total_cmp(&left.inicio)
+        .then_with(|| left.fin.total_cmp(&right.fin))
+        .then_with(|| posicion_hablante(left).cmp(&posicion_hablante(right)))
 }
 
 pub fn build_ass<F>(
@@ -261,11 +284,16 @@ where
                 style_for(speaker_id),
                 name,
                 base.margin_v,
-                fusionar_lineas(
-                    &segment.captions,
-                    |caption| preset_for(caption.hablante_id.as_deref()),
-                    &base
-                )
+                {
+                    // Orden de pintado del solape (ver `orden_de_solape`).
+                    let mut lineas = segment.captions.clone();
+                    lineas.sort_by(|left, right| orden_de_solape(left, right, hablantes));
+                    fusionar_lineas(
+                        &lineas,
+                        |caption| preset_for(caption.hablante_id.as_deref()),
+                        &base,
+                    )
+                }
             )
         })
         .collect::<Vec<_>>();
@@ -1213,17 +1241,50 @@ mod tests {
     }
 
     #[test]
+    fn en_un_solape_la_linea_que_empezo_antes_va_ultima_para_quedarse_abajo() {
+        // El ASS apila desde el margen inferior: la vieja queda abajo y la
+        // nueva entra arriba, así el texto viejo no salta de lugar.
+        let out = build(&[
+            caption("A", 1.0, 4.0, "vieja", None),
+            caption("B", 2.0, 3.0, "nueva", None),
+        ]);
+        assert!(out.contains(",,{\\r}nueva\\N{\\r}vieja"), "{out}");
+    }
+
+    #[test]
+    fn a_igual_inicio_la_mas_corta_va_arriba() {
+        // La corta termina antes: si estuviera abajo, al desaparecer
+        // arrastraría a la larga al hueco inferior.
+        let out = build(&[
+            caption("A", 1.0, 10.0, "larga", None),
+            caption("B", 1.0, 2.0, "corta", None),
+        ]);
+        assert!(out.contains(",,{\\r}corta\\N{\\r}larga"), "{out}");
+    }
+
+    #[test]
+    fn con_el_mismo_tiempo_desempata_el_orden_de_hablantes() {
+        let out = build(&[
+            caption("B", 1.0, 3.0, "de Maria", Some("sp2")),
+            caption("A", 1.0, 3.0, "de Juan", Some("sp1")),
+        ]);
+        let juan = out.find("de Juan").expect("Juan está en el .ass");
+        let maria = out.find("de Maria").expect("María está en el .ass");
+        assert!(juan < maria, "H1 se pinta arriba de H2: {out}");
+    }
+
+    #[test]
     fn uses_the_cosmetic_name_in_the_name_column_and_the_style_in_the_style_column() {
         let out = build(&[caption("a", 0.0, 3.0, "x", Some("sp2"))]);
         assert!(
-            out.contains("Dialogue: 0,0:00:00.00,0:00:03.00,H2,María,0,0,40,,x"),
+            out.contains("Dialogue: 0,0:00:00.00,0:00:03.00,H2,María,0,0,40,,{\\r}x"),
             "{out}"
         );
     }
 
     #[test]
     fn captions_without_a_speaker_go_to_the_default_style() {
-        assert!(build(&[cap("a", 0.0, 3.0)]).contains(",Default,,0,0,40,,x"));
+        assert!(build(&[cap("a", 0.0, 3.0)]).contains(",Default,,0,0,40,,{\\r}x"));
     }
 
     #[test]
@@ -1260,7 +1321,7 @@ mod tests {
             1920,
             1080,
         );
-        assert!(out.contains(",H1,Smith John,0,0,40,,x"), "{out}");
+        assert!(out.contains(",H1,Smith John,0,0,40,,{\\r}x"), "{out}");
     }
 
     #[test]
@@ -1289,8 +1350,11 @@ mod tests {
             caption("b", 1.0, 2.0, "otro", Some("sp1")),
         ]);
         // El segundo caption está contenido en el primero, así que el segmento
-        // los fusiona en un solo evento.
-        assert!(out.contains(",H1,Juan,0,0,40,,hola\\N"), "{out}");
+        // los fusiona en un solo evento; el que empieza después va arriba.
+        assert!(
+            out.contains(",H1,Juan,0,0,40,,{\\r}otro\\N{\\r}hola"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -1301,7 +1365,7 @@ mod tests {
         ]);
         assert!(
             out.contains(
-                "Dialogue: 0,0:00:03.00,0:00:06.00,H1,Juan,0,0,40,,linea de Juan\\N{\\c&H00E8A84E&}linea de Maria"
+                "Dialogue: 0,0:00:03.00,0:00:06.00,H1,Juan,0,0,40,,{\\r\\c&H00E8A84E&}linea de Maria\\N{\\r}linea de Juan"
             ),
             "{out}"
         );
@@ -1328,7 +1392,7 @@ mod tests {
             1080,
         );
         assert!(
-            out.contains("juan\\N{\\fnSpace Grotesk\\fs64\\c&H00E8A84E&}maria"),
+            out.contains("{\\r\\fnSpace Grotesk\\fs64\\c&H00E8A84E&}maria\\N{\\r}juan"),
             "{out}"
         );
     }
@@ -1344,6 +1408,22 @@ mod tests {
     }
 
     #[test]
+    fn cada_linea_empieza_de_cero_para_no_heredar_el_estilo_de_la_anterior() {
+        // En ASS los overrides siguen vigentes tras \N: sin reset, la segunda
+        // línea saldría con el color de la primera.
+        let base = preset_por_defecto();
+        let texto = fusionar(
+            &[
+                caption("a", 0.0, 3.0, "uno", None),
+                caption("b", 0.0, 3.0, "dos", None),
+            ],
+            |c| if c.id == "a" { p_rojo() } else { base.clone() },
+            &base,
+        );
+        assert_eq!(texto, "{\\r\\c&H004E5DE8&}uno\\N{\\r}dos");
+    }
+
+    #[test]
     fn joins_with_backslash_n_and_emits_no_overrides_when_every_line_uses_the_base() {
         let base = preset_por_defecto();
         let texto = fusionar(
@@ -1354,7 +1434,7 @@ mod tests {
             |_| base.clone(),
             &base,
         );
-        assert_eq!(texto, "uno\\Ndos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r}dos");
     }
 
     #[test]
@@ -1370,7 +1450,7 @@ mod tests {
             },
             &base,
         );
-        assert_eq!(texto, "uno\\N{\\c&H004E5DE8&}dos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r\\c&H004E5DE8&}dos");
     }
 
     #[test]
@@ -1398,7 +1478,7 @@ mod tests {
         );
         assert_eq!(
             texto,
-            "uno\\N{\\fnSpace Grotesk\\fs64\\c&H00E8A84E&\\bord4}dos"
+            "{\\r}uno\\N{\\r\\fnSpace Grotesk\\fs64\\c&H00E8A84E&\\bord4}dos"
         );
     }
 
@@ -1428,7 +1508,7 @@ mod tests {
             },
             &base,
         );
-        assert_eq!(texto, "uno\\N{\\b1\\i1}dos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r\\b1\\i1}dos");
     }
 
     #[test]
@@ -1452,11 +1532,11 @@ mod tests {
             },
             &negrita,
         );
-        assert_eq!(texto, "uno\\N{\\b0\\i0}dos");
+        assert_eq!(texto, "{\\r}uno\\N{\\r\\b0\\i0}dos");
     }
 
     #[test]
-    fn emits_no_override_for_the_first_line_when_it_uses_the_base() {
+    fn la_primera_linea_tambien_abre_su_bloque_aunque_use_el_base() {
         let base = preset_por_defecto();
         let texto = fusionar(
             &[
@@ -1468,7 +1548,7 @@ mod tests {
             },
             &base,
         );
-        assert!(texto.starts_with("uno\\N"), "{texto}");
+        assert!(texto.starts_with("{\\r}uno\\N{\\r\\c"), "{texto}");
     }
 
     #[test]
@@ -1482,7 +1562,7 @@ mod tests {
             |_| base.clone(),
             &base,
         );
-        assert_eq!(texto, "l1\\Nl2\\N\\{x\\}");
+        assert_eq!(texto, "{\\r}l1\\Nl2\\N{\\r}\\{x\\}");
     }
 
     // --- parseAss --------------------------------------------------------
@@ -1792,7 +1872,8 @@ mod tests {
             .filter(|c| c.texto.contains('\n'))
             .collect();
         assert_eq!(con_dos_lineas.len(), 1);
-        assert_eq!(con_dos_lineas[0].texto, "juan\nmaria");
+        // La que empieza después va arriba en el texto (el ASS apila desde abajo).
+        assert_eq!(con_dos_lineas[0].texto, "maria\njuan");
         assert!(!con_dos_lineas[0].texto.contains('{'));
     }
 

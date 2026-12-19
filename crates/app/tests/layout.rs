@@ -17,9 +17,14 @@ fn rueda_simple_desplaza_el_tiempo_shift_baja_las_pistas_y_ctrl_hace_zoom() {
         gesto_rueda(egui::Modifiers::SHIFT, egui::vec2(40.0, 0.0)),
         Rueda::Pistas(-1.0)
     );
+    // Ctrl + rueda arriba (delta positivo) acerca; hacia abajo aleja.
+    assert_eq!(
+        gesto_rueda(egui::Modifiers::CTRL, egui::vec2(0.0, 40.0)),
+        Rueda::Zoom(-1.0)
+    );
     assert_eq!(
         gesto_rueda(egui::Modifiers::CTRL, egui::vec2(0.0, -40.0)),
-        Rueda::Zoom(-1.0)
+        Rueda::Zoom(1.0)
     );
 }
 
@@ -479,41 +484,6 @@ fn ensanchar_y_encoger_el_panel_lateral_no_vuelve_al_inicial() {
         h.state().1.ancho_panel > inicial + 10.0,
         "el panel volvió a {:.1} desde {inicial:.1}",
         h.state().1.ancho_panel
-    );
-}
-
-#[test]
-fn enfocar_el_texto_no_mueve_el_playhead() {
-    use rod_app::editor_app::{EditorApp, MensajeEditor, update};
-
-    let video = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../testdata/clip-15s-2audio.mp4"
-    );
-    let mut editor = EditorApp::desde_proyecto_en(
-        rod_core::Proyecto::nuevo(video),
-        None,
-        0.0,
-        &std::env::temp_dir(),
-    )
-    .expect("abre el clip de prueba");
-    editor.editor_mut().agregar(rod_core::Caption {
-        id: "cap-texto".into(),
-        inicio: 1.0,
-        fin: 2.0,
-        texto: "hola".into(),
-        hablante_id: None,
-    });
-    assert!((editor.tiempo_ui() - 0.0).abs() < 0.5);
-    let _ = update(
-        &mut editor,
-        MensajeEditor::SeleccionarSinSeek("cap-texto".into()),
-    );
-    assert_eq!(editor.seleccion(), &["cap-texto".to_owned()]);
-    assert!(
-        (editor.tiempo_ui() - 0.0).abs() < 0.5,
-        "el playhead se movió a {}",
-        editor.tiempo_ui()
     );
 }
 

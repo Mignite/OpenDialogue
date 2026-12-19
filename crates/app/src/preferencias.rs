@@ -32,6 +32,8 @@ struct Datos {
     preset_abierto: Option<String>,
     idioma: String,
     atajos: Vec<(String, AtajoGuardado)>,
+    cps_avisos: bool,
+    cps_limite: f32,
 }
 
 impl Default for Datos {
@@ -45,6 +47,8 @@ impl Default for Datos {
             preset_abierto: None,
             idioma: "en".into(),
             atajos: MapaAtajos::por_defecto().guardadas(),
+            cps_avisos: true,
+            cps_limite: crate::ui::tema::CPS_MAXIMO,
         }
     }
 }
@@ -59,6 +63,10 @@ pub struct Preferencias {
     pub preset_abierto: Option<String>,
     pub idioma: Idioma,
     pub atajos: MapaAtajos,
+    /// Marca (ámbar) y filtro de CPS alto en la lista y la barra de texto.
+    pub cps_avisos: bool,
+    /// Umbral de CPS alto: por encima, una línea se lee demasiado rápido.
+    pub cps_limite: f32,
 }
 
 impl Default for Preferencias {
@@ -72,6 +80,8 @@ impl Default for Preferencias {
             preset_abierto: None,
             idioma: Idioma::default(),
             atajos: MapaAtajos::por_defecto(),
+            cps_avisos: true,
+            cps_limite: crate::ui::tema::CPS_MAXIMO,
         }
     }
 }
@@ -106,6 +116,9 @@ impl Preferencias {
                 Idioma::En
             },
             atajos: MapaAtajos::desde_guardadas(&datos.atajos),
+            cps_avisos: datos.cps_avisos,
+            // Un valor corrupto no debe romper el marcado: se acota.
+            cps_limite: datos.cps_limite.clamp(5.0, 60.0),
         }
     }
 
@@ -126,6 +139,8 @@ impl Preferencias {
                 Idioma::En => "en".into(),
             },
             atajos: self.atajos.guardadas(),
+            cps_avisos: self.cps_avisos,
+            cps_limite: self.cps_limite,
         };
         let texto = serde_json::to_string_pretty(&datos)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -151,5 +166,35 @@ mod tests {
         assert_eq!(Preferencias::cargar_en(&ruta).ancho_panel, 400.0);
         assert!(!ruta.with_extension("tmp").exists(), "queda el temporal");
         let _ = std::fs::remove_file(ruta);
+    }
+
+    #[test]
+    fn el_limite_de_cps_se_guarda_y_los_archivos_viejos_caen_al_default() {
+        let ruta = std::env::temp_dir().join(format!("rod-prefs-cps-{}.json", std::process::id()));
+        let mut prefs = Preferencias::default();
+        assert_eq!(prefs.cps_limite, super::super::ui::tema::CPS_MAXIMO);
+        assert!(prefs.cps_avisos);
+        prefs.cps_limite = 25.0;
+        prefs.cps_avisos = false;
+        prefs.guardar_en(&ruta).expect("escritura");
+        let cargadas = Preferencias::cargar_en(&ruta);
+        assert_eq!(cargadas.cps_limite, 25.0);
+        assert!(!cargadas.cps_avisos);
+        let _ = std::fs::remove_file(&ruta);
+
+        // Un JSON viejo sin los campos nuevos conserva los defaults.
+        let viejo =
+            std::env::temp_dir().join(format!("rod-prefs-viejo-{}.json", std::process::id()));
+        std::fs::write(&viejo, "{\"ancho_panel\": 300.0}").expect("json viejo");
+        let cargadas = Preferencias::cargar_en(&viejo);
+        assert_eq!(cargadas.cps_limite, super::super::ui::tema::CPS_MAXIMO);
+        assert!(cargadas.cps_avisos);
+        let _ = std::fs::remove_file(&viejo);
+
+        // Un límite corrupto se acota en vez de romper el marcado.
+        let roto = std::env::temp_dir().join(format!("rod-prefs-roto-{}.json", std::process::id()));
+        std::fs::write(&roto, "{\"cps_limite\": -3.0}").expect("json roto");
+        assert!(Preferencias::cargar_en(&roto).cps_limite >= 5.0);
+        let _ = std::fs::remove_file(&roto);
     }
 }

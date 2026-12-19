@@ -64,6 +64,7 @@ fn capturar_con_cabecera(nombre: &str, ancho: f32, alto: f32, estado: EstadoInic
                         en_inicio: true,
                         proyecto: None,
                         sucio: false,
+                        sin_asignar: 0,
                     },
                 );
                 egui::CentralPanel::default()
@@ -390,6 +391,7 @@ fn main() {
                             en_inicio: true,
                             proyecto: Some("RobloxTerror.cdp"),
                             sucio: false,
+                            sin_asignar: 0,
                         },
                     );
                     if abrir_chrome.is_some() {

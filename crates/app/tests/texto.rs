@@ -1,3 +1,5 @@
+use egui_kittest::kittest::Queryable;
+use rod_app::comandos::Comando;
 use rod_app::editor_app::{EditorApp, MensajeEditor};
 use rod_app::textos::ES;
 use rod_app::ui::tema;
@@ -131,7 +133,11 @@ fn punto_del_chip_usa_el_color_de_identidad_no_el_hex_del_proyecto() {
     let mut app = EditorApp::desde_proyecto_en(proyecto, None, 0.0, &std::env::temp_dir())
         .expect("abre el clip de prueba");
     rod_app::editor_app::update(&mut app, MensajeEditor::Seleccionar("cap-1".into()));
-    let esperado = tema::color(rod_core::color_identidad(&app.proyecto().hablantes[0], 0));
+    let esperado = tema::color(&rod_core::color_identidad(
+        &app.proyecto().hablantes[0],
+        0,
+        &app.proyecto().presets,
+    ));
 
     let mut h = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
@@ -149,6 +155,129 @@ fn punto_del_chip_usa_el_color_de_identidad_no_el_hex_del_proyecto() {
         )),
         "el punto del chip debe usar el color de la barra de identidad"
     );
+}
+
+#[test]
+fn la_tecla_de_editar_deja_todo_el_texto_seleccionado() {
+    let mut app = editor();
+    rod_app::editor_app::update(&mut app, MensajeEditor::Seleccionar("cap-1".into()));
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let _ = rod_app::ui::texto::mostrar(ui, editor, &ES);
+            },
+            app,
+        );
+    h.run();
+    assert_eq!(h.state().texto.borrador, "uno");
+
+    // La tecla de editar pide el foco…
+    let _ =
+        rod_app::editor_app::update(h.state_mut(), MensajeEditor::Comando(Comando::EditarTexto));
+    // Con el foco, el campo pide repaints (cursor/sesión): pasos contados.
+    h.run_steps(3);
+    // …y teclear reemplaza TODO, como con Ctrl+A (no inserta al final).
+    h.input_mut().events.push(egui::Event::Text("x".into()));
+    h.run_steps(2);
+    assert_eq!(
+        h.state().texto.borrador,
+        "x",
+        "el texto estaba todo seleccionado"
+    );
+}
+
+#[test]
+fn clic_en_el_campo_no_hace_seleccion_dura() {
+    let mut app = editor();
+    // Suave con el playhead sobre cap-1: el campo muestra «uno».
+    let _ = rod_app::editor_app::update(&mut app, MensajeEditor::Step(1.5));
+    assert!(!app.texto.manual);
+    let playhead = app.tiempo_ui();
+
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let _ = rod_app::ui::texto::mostrar(ui, editor, &ES);
+            },
+            app,
+        );
+    h.run();
+    let rect = h.get_by_role(egui::accesskit::Role::TextInput).rect();
+    // En el borde izquierdo del campo, no sobre el texto: ahí el clic no lo
+    // consume la selección de texto y el `Response` sí lo reporta.
+    let centro = egui::pos2(rect.min.x + 2.0, rect.center().y);
+    h.input_mut().events.push(egui::Event::PointerMoved(centro));
+    h.step();
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: centro,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+        h.step();
+    }
+    // Con el foco el campo pide repaints (cursor/sesión): pasos contados.
+    h.run_steps(2);
+    assert!(
+        !h.state().texto.manual,
+        "clicar el campo no debe fijar la selección (sigue en suave)"
+    );
+    assert!(
+        (h.state().tiempo_ui() - playhead).abs() < 0.01,
+        "el playhead no se mueve al enfocar el texto"
+    );
+}
+
+#[test]
+fn en_suave_las_flechas_del_campo_ciclan_entre_solapados() {
+    let mut app = editor();
+    // Un segundo caption que también contiene el playhead en 1.5 s.
+    app.editor_mut().agregar(rod_core::Caption {
+        id: "cap-solapa".into(),
+        inicio: 1.2,
+        fin: 1.8,
+        texto: "solapa".into(),
+        hablante_id: None,
+    });
+    app.set_position(1.5);
+    app.texto.manual = false;
+    app.editor_mut().seleccion.clear();
+    rod_app::editor_app::autoseleccionar_bajo_playhead(&mut app);
+    let primero = rod_app::editor_app::EstadoTexto::objetivo(&app).expect("hay objetivo");
+
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, editor: &mut EditorApp| {
+                let mensajes = rod_app::ui::texto::mostrar(ui, editor, &ES);
+                for mensaje in mensajes {
+                    rod_app::editor_app::update(editor, mensaje);
+                }
+            },
+            app,
+        );
+    h.run();
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::ArrowDown,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.run_steps(2);
+
+    assert!(
+        !h.state().texto.manual,
+        "ciclar en suave no debe pasar a duro"
+    );
+    let segundo =
+        rod_app::editor_app::EstadoTexto::objetivo(h.state()).expect("sigue habiendo objetivo");
+    assert_ne!(segundo, primero, "la flecha debe pasar al otro solapado");
 }
 
 #[test]

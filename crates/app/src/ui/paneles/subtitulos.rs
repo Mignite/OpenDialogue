@@ -16,6 +16,8 @@ struct CacheFiltro {
     firma: u64,
     filtro: String,
     sin_asignar: bool,
+    cps_alto: bool,
+    cps: Option<f32>,
     indices: Vec<usize>,
 }
 
@@ -53,6 +55,8 @@ fn indices_filtrados(
     proyecto: &rod_core::Proyecto,
     filtro: &str,
     sin_asignar: bool,
+    cps_alto: bool,
+    cps: Option<f32>,
 ) -> Vec<usize> {
     let id = egui::Id::new("filtro-lista-subtitulos");
     let firma_actual = firma(proyecto);
@@ -60,13 +64,19 @@ fn indices_filtrados(
         && cache.firma == firma_actual
         && cache.filtro == filtro
         && cache.sin_asignar == sin_asignar
+        && cache.cps_alto == cps_alto
+        && cache.cps == cps
     {
         return cache.indices;
     }
 
+    let pasa = |caption: &rod_core::Caption| {
+        (!sin_asignar || caption.hablante_id.is_none())
+            && (cps.is_none() || !cps_alto || texto::cps_de(caption) > cps.unwrap_or_default())
+    };
     let indices: Vec<usize> = if filtro.is_empty() {
         (0..proyecto.captions.len())
-            .filter(|&indice| !sin_asignar || proyecto.captions[indice].hablante_id.is_none())
+            .filter(|&indice| pasa(&proyecto.captions[indice]))
             .collect()
     } else {
         proyecto
@@ -74,7 +84,7 @@ fn indices_filtrados(
             .iter()
             .enumerate()
             .filter(|(_, caption)| {
-                (!sin_asignar || caption.hablante_id.is_none())
+                pasa(caption)
                     && (caption.texto.to_lowercase().contains(filtro)
                         || caption
                             .hablante_id
@@ -96,6 +106,8 @@ fn indices_filtrados(
                 firma: firma_actual,
                 filtro: filtro.to_owned(),
                 sin_asignar,
+                cps_alto,
+                cps,
                 indices: indices.clone(),
             },
         );
@@ -121,12 +133,16 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = tema::ESP_8;
-            kit::campo_linea(
+            let respuesta_busqueda = kit::campo_linea(
                 ui,
                 &mut state.busqueda_subtitulos,
                 textos.buscar_subtitulos,
                 ui.available_width() - tema::ESP_72,
             );
+            if state.buscar_foco {
+                respuesta_busqueda.request_focus();
+                state.buscar_foco = false;
+            }
             if kit::icon_button(ui, Icono::Mas, false, textos.anadir_linea, None).clicked() {
                 mensajes.push(MensajeEditor::Comando(Comando::AgregarFragmento));
             }
@@ -165,6 +181,10 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
 
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.filtro_sin_asignar, textos.sin_asignar);
+        // Sin avisos de CPS no se ofrece el filtro: el número sigue en cada fila.
+        if state.cps_avisos {
+            ui.checkbox(&mut state.filtro_cps_alto, textos.cps_alto);
+        }
     });
 
     // ── Lista a todo el alto restante ──────────────────────────────────────
@@ -192,7 +212,17 @@ fn dibujar_lista(
     // Préstamo por referencia: ni las captions ni los hablantes se clonan.
     let proyecto = state.editor.proyecto();
     let filtro = state.busqueda_subtitulos.trim().to_lowercase();
-    let indices = indices_filtrados(ui, proyecto, &filtro, state.filtro_sin_asignar);
+    // El límite entra solo con los avisos encendidos: apagados, el filtro no
+    // aplica aunque hubiera quedado marcado.
+    let cps = state.cps_avisos.then_some(state.cps_limite);
+    let indices = indices_filtrados(
+        ui,
+        proyecto,
+        &filtro,
+        state.filtro_sin_asignar,
+        state.filtro_cps_alto,
+        cps,
+    );
     let seleccion = &state.editor.seleccion;
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -264,7 +294,13 @@ fn dibujar_lista(
                         .hablante_id
                         .as_deref()
                         .and_then(|id| proyecto.hablantes.iter().position(|h| h.id == id))
-                        .map(|i| tema::color(rod_core::color_identidad(&proyecto.hablantes[i], i)))
+                        .map(|i| {
+                            tema::color(&rod_core::color_identidad(
+                                &proyecto.hablantes[i],
+                                i,
+                                &proyecto.presets,
+                            ))
+                        })
                         .unwrap_or(tema::TEXTO_3);
                     // `available_width` ya descuenta la scrollbar cuando egui
                     // la muestra: el ESP_12 restante es el padding derecho de
@@ -375,6 +411,21 @@ fn dibujar_lista(
                                         }
                                     });
                                 }
+                                // CPS junto a la duración: la misma métrica
+                                // que resalta la barra de texto, para cazar
+                                // líneas ilegibles desde la lista.
+                                let valor = texto::cps_de(caption);
+                                let avisos = state.cps_avisos;
+                                let limite = state.cps_limite;
+                                ui.label(
+                                    RichText::new(format!("{valor:.1} CPS"))
+                                        .font(tema::fuente(Estilo::Mono))
+                                        .color(if avisos && valor > limite {
+                                            tema::AMBAR
+                                        } else {
+                                            tema::TEXTO_3
+                                        }),
+                                );
                             });
 
                             if mostrar_iconos {

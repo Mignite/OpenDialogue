@@ -144,7 +144,11 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                                 ui.painter().circle_filled(
                                     punto.center(),
                                     tema::TAMANO_PUNTO_ESTILO * 0.5,
-                                    tema::color(rod_core::color_identidad(hablante, indice)),
+                                    tema::color(&rod_core::color_identidad(
+                                        hablante,
+                                        indice,
+                                        &state.editor.proyecto().presets,
+                                    )),
                                 );
                                 respuesta.on_hover_text(&hablante.nombre);
                             }
@@ -402,7 +406,7 @@ fn editor_preset(
             .iter()
             .find(|entrada| entrada.preset.id == origen.plantilla_id)
     {
-        let divergido = rod_core::hash_estilo(preset) != origen.huella;
+        let divergido = !rod_core::huella_coincide(preset, origen.huella);
         let mas_nueva = entrada.rev > origen.rev;
         al_dia = !divergido && !mas_nueva;
         if divergido || mas_nueva {

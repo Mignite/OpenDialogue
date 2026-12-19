@@ -3,7 +3,7 @@
 use egui::{RichText, Vec2};
 
 use crate::comandos::{Comando, MapaAtajos};
-use crate::editor_app::{EditorApp, MensajeEditor, VELOCIDADES, sucio};
+use crate::editor_app::{EditorApp, MensajeEditor, VELOCIDADES, guardado};
 use crate::textos::Textos;
 use crate::ui::kit::{self, Icono};
 use crate::ui::tema::{self, Estilo};
@@ -13,24 +13,15 @@ pub fn ancho_dropdown() -> f32 {
     tema::ANCHO_DROPDOWN_VELOCIDAD
 }
 
-/// Ancho del grupo derecho con sus dos divisores. Se calcula con los mismos
-/// tokens que `texto::ancho_reservado_derecha`: los divisores se pagan
-/// estrechando los dropdowns para que el CPS no quede pegado al volumen.
+/// Ancho del grupo derecho: hueco, altavoz, hueco, velocidad y el aire de la
+/// derecha. Se calcula con los mismos tokens que
+/// `texto::ancho_reservado_derecha`.
 pub fn ancho_grupo_derecho() -> f32 {
-    (ancho_dropdown() - tema::ESP_8) * 2.0
+    tema::ESP_8
         + tema::ANCHO_BOTON_28
-        + (tema::ESP_4 + tema::GROSOR_BORDE) * 2.0
-        + tema::ESP_4
-}
-
-/// Divisor vertical de un píxel entre dos grupos del transporte.
-fn divisor_vertical(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(tema::GROSOR_BORDE, tema::ALTO_CONTROL),
-        egui::Sense::hover(),
-    );
-    ui.painter()
-        .rect_filled(rect, egui::CornerRadius::ZERO, tema::BORDE);
+        + tema::ESP_8
+        + (ancho_dropdown() - tema::ESP_8)
+        + tema::ESP_8
 }
 
 pub fn mostrar(
@@ -144,8 +135,12 @@ pub fn mostrar(
         mensajes.extend(crate::ui::texto::mostrar(ui, state, textos));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // 4 px a cada lado del divisor de 1 px: 8 px de separación real.
-            ui.spacing_mut().item_spacing.x = tema::ESP_4;
+            // Huecos exactos a mano: el espaciado automático entre widgets
+            // dejaría el CPS, el altavoz y la velocidad a distancias distintas.
+            ui.spacing_mut().item_spacing.x = 0.0;
+            // Aire a la derecha de la velocidad: no queda pegada al borde.
+            ui.add_space(tema::ESP_8);
+
             let ancho_combo = ancho_dropdown() - tema::ESP_8;
             let velocidad = egui::ComboBox::from_id_salt("velocidad")
                 .width(ancho_combo)
@@ -164,36 +159,12 @@ pub fn mostrar(
             if velocidad.has_focus() {
                 kit::anillo_foco(ui, &velocidad);
             }
-            divisor_vertical(ui);
-            // Pista de audio: la lista y la activa viven en el editor, pero
-            // mpv manda. El mensaje se reescribe desde mpv al volver.
-            let pista_actual = state
-                .selected_audio
-                .as_ref()
-                .map(|pista| pista.label.clone())
-                .unwrap_or_else(|| textos.sin_audio.to_owned());
-            let audio = egui::ComboBox::from_id_salt("pista-audio")
-                .width(ancho_combo)
-                .selected_text(pista_actual)
-                .show_ui(ui, |ui| {
-                    for pista in &state.audio_tracks {
-                        let activa = state
-                            .selected_audio
-                            .as_ref()
-                            .is_some_and(|seleccion| seleccion.id == pista.id);
-                        if ui.selectable_label(activa, &pista.label).clicked() {
-                            mensajes.push(MensajeEditor::AudioTrack(pista.clone()));
-                        }
-                    }
-                })
-                .response;
-            if audio.has_focus() {
-                kit::anillo_foco(ui, &audio);
-            }
-            divisor_vertical(ui);
 
-            // El volumen vive dentro del altavoz: un desplegable vertical
-            // evita que el slider se pinte encima del campo de texto.
+            ui.add_space(tema::ESP_8);
+
+            // Todo el audio en un solo menú: pista, volumen y silencio. El
+            // slider se despliega desde el altavoz para no pintarse encima
+            // del campo de texto.
             let (respuesta, _) = egui::containers::menu::MenuButton::from_button(
                 egui::Button::new(
                     RichText::new(kit::glifo(Icono::Volumen))
@@ -208,30 +179,57 @@ pub fn mostrar(
                 .min_size(Vec2::splat(tema::ANCHO_BOTON_28)),
             )
             .ui(ui, |ui| {
-                ui.vertical(|ui| {
-                    let mut volumen = state.volumen;
-                    let slider = ui.add_sized(
-                        Vec2::new(24.0, 112.0),
-                        egui::Slider::new(&mut volumen, 0.0..=100.0)
-                            .vertical()
-                            .show_value(false),
-                    );
-                    if slider.changed() {
-                        mensajes.push(MensajeEditor::Volumen(volumen));
-                    }
-                    ui.label(
-                        RichText::new(format!("{}%", volumen as i32))
-                            .font(tema::fuente(Estilo::Pequeno)),
-                    );
-                    let rotulo = if state.silenciado {
-                        textos.activar_sonido
-                    } else {
-                        textos.silenciar
-                    };
-                    if ui.button(rotulo).clicked() {
-                        mensajes.push(MensajeEditor::Silenciar);
-                        ui.close();
-                    }
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        let mut volumen = state.volumen;
+                        let slider = ui.add_sized(
+                            Vec2::new(24.0, 112.0),
+                            egui::Slider::new(&mut volumen, 0.0..=100.0)
+                                .vertical()
+                                .show_value(false),
+                        );
+                        if slider.changed() {
+                            mensajes.push(MensajeEditor::Volumen(volumen));
+                        }
+                        ui.label(
+                            RichText::new(format!("{}%", volumen as i32))
+                                .font(tema::fuente(Estilo::Pequeno)),
+                        );
+                        let rotulo = if state.silenciado {
+                            textos.activar_sonido
+                        } else {
+                            textos.silenciar
+                        };
+                        if ui.button(rotulo).clicked() {
+                            mensajes.push(MensajeEditor::Silenciar);
+                            ui.close();
+                        }
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(textos.pista_audio)
+                                .font(tema::fuente(Estilo::Pequeno))
+                                .color(tema::TEXTO_2),
+                        );
+                        if state.audio_tracks.is_empty() {
+                            ui.label(
+                                RichText::new(textos.sin_audio)
+                                    .font(tema::fuente(Estilo::Base))
+                                    .color(tema::TEXTO_3),
+                            );
+                        }
+                        for pista in &state.audio_tracks {
+                            let activa = state
+                                .selected_audio
+                                .as_ref()
+                                .is_some_and(|seleccion| seleccion.id == pista.id);
+                            if ui.selectable_label(activa, &pista.label).clicked() {
+                                mensajes.push(MensajeEditor::AudioTrack(pista.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
                 });
             });
             let respuesta = respuesta.on_hover_ui(|ui| {
@@ -249,6 +247,8 @@ pub fn mostrar(
             if respuesta.has_focus() {
                 kit::anillo_foco(ui, &respuesta);
             }
+
+            ui.add_space(tema::ESP_8);
         });
     });
     mensajes
@@ -277,10 +277,10 @@ pub fn barra_estado(ui: &mut egui::Ui, state: &EditorApp, textos: &Textos) {
             .color(tema::TEXTO_3),
         );
         ui.label(
-            RichText::new(if sucio(state) {
-                textos.sin_guardar
-            } else {
+            RichText::new(if guardado(state) {
                 textos.guardado
+            } else {
+                textos.sin_guardar
             })
             .font(tema::fuente(Estilo::Pequeno))
             .color(tema::TEXTO_3),

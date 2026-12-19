@@ -26,6 +26,7 @@ const TODOS: &[Comando] = &[
     Comando::AbrirBiblioteca,
     Comando::ImportarBiblioteca,
     Comando::ExportarBiblioteca,
+    Comando::RegenerarWaveform,
     Comando::CargarSrt,
     Comando::CargarAss,
     Comando::ImportarAutosubs,

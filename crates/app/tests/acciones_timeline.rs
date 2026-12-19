@@ -57,9 +57,12 @@ fn entradas_y_salidas_se_fijan_en_el_playhead() {
 fn marquesina_y_lista_comparten_seleccion() {
     let app = editor();
     let vista = Vista::nueva(0.02);
+    // Fila 1 = «sin asignar» (la 0 es el audio, que busca); los captions del
+    // test no tienen hablante y viven ahí.
+    let y = timeline::ALTO_REGLA + timeline::ALTO_CARRIL + 10.0;
     let punto = timeline::Punto {
         x: vista.x_de(2.5),
-        y: timeline::ALTO_REGLA + 10.0,
+        y,
     };
     let respuesta = timeline::pulsar(app.proyecto(), vista, punto, &[], true);
     let arrastre = match respuesta {
@@ -70,7 +73,7 @@ fn marquesina_y_lista_comparten_seleccion() {
         vista,
         timeline::Punto {
             x: vista.x_de(6.5),
-            y: timeline::ALTO_REGLA + 10.0,
+            y,
         },
         app.proyecto().captions.len() as f64 + 10.0,
         3.5,

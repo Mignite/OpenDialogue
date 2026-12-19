@@ -98,7 +98,11 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         for (indice, hablante) in state.editor.proyecto().hablantes.iter().enumerate() {
-            let color = tema::color(rod_core::color_identidad(hablante, indice));
+            let color = tema::color(&rod_core::color_identidad(
+                hablante,
+                indice,
+                &state.editor.proyecto().presets,
+            ));
             let conteo = conteos.get(&hablante.id).copied().unwrap_or_default();
             let minutos = (conteo.segundos / 60.0).floor() as u32;
             let resto = (conteo.segundos % 60.0).floor() as u32;
@@ -171,7 +175,11 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                             egui::WidgetInfo::labeled(
                                 egui::WidgetType::Button,
                                 true,
-                                rod_core::color_identidad(hablante, indice),
+                                rod_core::color_identidad(
+                                    hablante,
+                                    indice,
+                                    &state.editor.proyecto().presets,
+                                ),
                             )
                         });
                         let centro = respuesta_color.rect.center();

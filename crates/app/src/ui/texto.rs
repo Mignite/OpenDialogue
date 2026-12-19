@@ -51,12 +51,15 @@ pub fn duracion(inicio: f64, fin: f64) -> String {
 /// resta **antes** de fijar el ancho del `TextEdit` para que los controles no
 /// se pinten encima del texto (C1).
 pub fn ancho_reservado_derecha() -> f32 {
-    tema::ANCHO_DROPDOWN_VELOCIDAD * 2.0 + tema::ANCHO_BOTON_28 + tema::ESP_4 * 2.0 + tema::ESP_8
+    // Huecos de 8: CPS→altavoz, altavoz→velocidad y el aire derecho.
+    tema::ANCHO_BOTON_28 + (tema::ANCHO_DROPDOWN_VELOCIDAD - tema::ESP_8) + tema::ESP_8 * 3.0
 }
 
-/// Una sesión de tipeo se cierra sola tras ~1 s sin teclear.
+/// Una sesión de tipeo se cierra sola tras ~3 s sin teclear: margen para
+/// pensar a mitad de frase sin que el foco salte a los atajos, y aun así el
+/// teclado vuelve a la timeline para asignar speakers al terminar la línea.
 pub fn sesion_vencida(ultimo: Option<std::time::Instant>, ahora: std::time::Instant) -> bool {
-    ultimo.is_some_and(|instante| ahora.duration_since(instante) > Duration::from_millis(1000))
+    ultimo.is_some_and(|instante| ahora.duration_since(instante) > Duration::from_millis(3000))
 }
 
 /// Sincroniza el borrador con la línea activa (selección o playhead). Cuando
@@ -94,11 +97,6 @@ pub fn color_borde_campo(hay_linea: bool, foco: bool) -> egui::Color32 {
     }
 }
 
-/// Al enfocar el campo, la línea que se edita pasa a estar seleccionada arriba.
-pub fn mensaje_al_enfocar(state: &EditorApp) -> Option<MensajeEditor> {
-    EstadoTexto::objetivo(state).map(MensajeEditor::SeleccionarSinSeek)
-}
-
 fn pintar_borde_rayado(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     /// Paso y longitud de trazo del borde del campo sin línea activa.
     const PASO: f32 = tema::ANCHO_SCROLLBAR;
@@ -124,6 +122,14 @@ fn pintar_borde_rayado(painter: &egui::Painter, rect: egui::Rect, color: egui::C
     }
 }
 
+/// Caracteres por segundo de una línea: largo del texto sobre su duración.
+/// Es la métrica de legibilidad de subtítulos; por encima de
+/// [`tema::CPS_MAXIMO`] se marca en ámbar. Duración cero no divide por cero.
+pub fn cps_de(caption: &rod_core::Caption) -> f32 {
+    let duracion = (caption.fin - caption.inicio).max(0.001) as f32;
+    caption.texto.chars().count() as f32 / duracion
+}
+
 fn cps(state: &EditorApp) -> f32 {
     let Some(id) = EstadoTexto::objetivo(state) else {
         return 0.0;
@@ -137,8 +143,25 @@ fn cps(state: &EditorApp) -> f32 {
     else {
         return 0.0;
     };
-    let duracion = (caption.fin - caption.inicio).max(0.001) as f32;
-    caption.texto.chars().count() as f32 / duracion
+    cps_de(caption)
+}
+
+/// Deja todo el borrador seleccionado en el campo (como Ctrl+A): con la
+/// tecla de editar, teclear reemplaza el texto en vez de insertar al final.
+pub(crate) fn seleccionar_todo(ui: &egui::Ui, respuesta: &egui::Response, caracteres: usize) {
+    let mut estado = egui::TextEdit::load_state(ui.ctx(), respuesta.id).unwrap_or_default();
+    let inicio = egui::text::CCursor {
+        index: 0,
+        prefer_next_row: false,
+    };
+    let fin = egui::text::CCursor {
+        index: caracteres,
+        prefer_next_row: true,
+    };
+    estado
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(inicio, fin)));
+    egui::TextEdit::store_state(ui.ctx(), respuesta.id, estado);
 }
 
 /// Dibuja la barra. Devuelve mensajes para el bucle del editor.
@@ -146,9 +169,8 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
     let mut mensajes = Vec::new();
     sincronizar_objetivo(state);
     let objetivo = EstadoTexto::objetivo(state);
-    // El punto usa el mismo color de identidad que la barra de la lista: el
-    // campo `color` del hablante es solo para leer proyectos viejos y suele
-    // estar vacío (blanco), así que no representa la identidad en la UI.
+    // El punto usa el color de identidad del hablante (el de su preset): el
+    // campo `color` guardado es de proyectos viejos y ya no manda en la UI.
     let (nombre, color) = objetivo
         .as_ref()
         .and_then(|id| {
@@ -166,7 +188,11 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                 .map(|(indice, hablante)| {
                     (
                         hablante.nombre.clone(),
-                        tema::color(rod_core::color_identidad(hablante, indice)),
+                        tema::color(&rod_core::color_identidad(
+                            hablante,
+                            indice,
+                            &proyecto.presets,
+                        )),
                     )
                 })
         })
@@ -219,13 +245,28 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         let reserva = ancho_reservado_derecha();
         let libre = (ui.available_width() - reserva).max(0.0);
         let mostrar_cps = libre >= tema::ANCHO_MINIMO_TEXTO;
-        // Ancho de "00.0 CPS" con la fuente pequeña: dos keycaps y un espacio.
+        let valor_cps = cps(state);
+        let texto_cps = format!("{valor_cps:.1} CPS");
+        // El ancho se mide con la fuente real: estimarlo de más dejaba un
+        // hueco muerto entre el CPS y el altavoz.
         let ancho_cps = if mostrar_cps {
-            tema::ANCHO_BOTON_28 * 2.0 + tema::ESP_8
+            ui.fonts_mut(|fuentes| {
+                fuentes
+                    .layout_no_wrap(
+                        texto_cps.clone(),
+                        tema::fuente(Estilo::Pequeno),
+                        tema::TEXTO,
+                    )
+                    .size()
+                    .x
+            })
         } else {
             0.0
         };
-        let ancho = (libre - ancho_cps - tema::ESP_8).max(tema::ESP_72);
+        // El ancho del CPS se mide con la fuente real, y se le suman los
+        // huecos del layout: 4 tras el campo + 4 de aire antes del CPS +
+        // 4 de separación tras la etiqueta + 8 hasta el altavoz.
+        let ancho = (libre - ancho_cps - tema::ESP_4 * 3.0 - tema::ESP_8).max(tema::ESP_72);
         // Con una sola línea usamos el TextEdit simple (más barato); si el
         // usuario pide salto, cambiamos a multicampo en este mismo frame para
         // que egui inserte el '\n' en la posición correcta del cursor.
@@ -273,17 +314,18 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                 color_borde,
             );
         }
-        if respuesta.clicked()
-            && let Some(mensaje) = mensaje_al_enfocar(state)
-        {
-            mensajes.push(mensaje);
-        }
         let solicitar_foco = state.texto.foco && !respuesta.has_focus();
         if solicitar_foco {
             respuesta.request_focus();
         }
         let mut cerrada = false;
         if respuesta.has_focus() {
+            // Editar pausa el video (y al terminar se reanuda si corría).
+            crate::editor_app::pausar_para_editar(state);
+            if state.texto.seleccionar_todo {
+                state.texto.seleccionar_todo = false;
+                seleccionar_todo(ui, &respuesta, state.texto.borrador.chars().count());
+            }
             if objetivo.is_some() && state.texto.borrador != state.texto.original {
                 update_texto(state);
             }
@@ -330,18 +372,21 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         state.texto.nueva_linea = objetivo.is_none();
 
         if mostrar_cps {
-            let valor = cps(state);
-            let color = if valor > tema::CPS_MAXIMO {
+            let color = if state.cps_avisos && valor_cps > state.cps_limite {
                 tema::AMBAR
             } else {
                 tema::TEXTO_2
             };
+            // Huecos explícitos (4 tras el campo, 8 hasta el altavoz): con el
+            // spacing automático el CPS quedaba a distancias distintas.
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(tema::ESP_4);
             ui.label(
-                RichText::new(format!("{:.1} CPS", valor))
+                RichText::new(&texto_cps)
                     .font(tema::fuente(Estilo::Pequeno))
                     .color(color),
             );
+            ui.add_space(tema::ESP_8);
         }
     });
     mensajes
@@ -362,6 +407,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn el_cps_es_caracteres_por_segundo() {
+        let caption = |texto: &str, inicio: f64, fin: f64| rod_core::Caption {
+            id: "c".into(),
+            inicio,
+            fin,
+            texto: texto.into(),
+            hablante_id: None,
+        };
+        assert!((cps_de(&caption("hola", 0.0, 2.0)) - 2.0).abs() < 0.01);
+        assert!((cps_de(&caption("12345678901234567890", 0.0, 1.0)) - 20.0).abs() < 0.01);
+        // Duración cero no divide por cero ni da NaN.
+        assert!(cps_de(&caption("hola", 1.0, 1.0)).is_finite());
+    }
+
+    #[test]
     fn timecode_y_duracion_comparten_base() {
         assert_eq!(tiempo(473.13), "07:53.13");
         assert_eq!(tiempo(0.32), "00:00.32");
@@ -375,12 +435,12 @@ mod tests {
 
     #[test]
     fn la_reserva_deja_hueco_para_audio_volumen_y_velocidad() {
+        // Huecos de 8 px: CPS→altavoz, altavoz→velocidad y el aire derecho.
         assert_eq!(
             ancho_reservado_derecha(),
-            tema::ANCHO_DROPDOWN_VELOCIDAD * 2.0
-                + tema::ANCHO_BOTON_28
-                + tema::ESP_4 * 2.0
-                + tema::ESP_8
+            tema::ANCHO_BOTON_28
+                + (tema::ANCHO_DROPDOWN_VELOCIDAD - tema::ESP_8)
+                + tema::ESP_8 * 3.0
         );
     }
 }

@@ -95,7 +95,8 @@ pub fn metadata(ruta_cdp: &Path, ahora_ms: f64) -> Option<Reciente> {
         let Some(indice) = proyecto.hablantes.iter().position(|h| h.id == id) else {
             continue;
         };
-        let color = rod_core::color_identidad(&proyecto.hablantes[indice], indice).to_owned();
+        let color =
+            rod_core::color_identidad(&proyecto.hablantes[indice], indice, &proyecto.presets);
         let segundos = (caption.fin - caption.inicio).max(0.0) as f32;
         if let Some(entrada) = tira.iter_mut().find(|(c, _)| *c == color) {
             entrada.1 += segundos;

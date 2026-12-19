@@ -4,11 +4,11 @@ use rod_app::ui::tema;
 #[test]
 fn clip_sin_hablante_seleccionado_usa_acento() {
     assert_eq!(
-        rod_app::ui::timeline::color_borde_clip(None, true),
+        rod_app::ui::timeline::color_borde_clip(None, true, &[]),
         tema::ACENTO
     );
     assert_eq!(
-        rod_app::ui::timeline::color_borde_clip(None, false),
+        rod_app::ui::timeline::color_borde_clip(None, false, &[]),
         tema::COLOR_SIN_HABLANTE
     );
 }

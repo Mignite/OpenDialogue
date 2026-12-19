@@ -67,8 +67,6 @@ pub struct MedidasEditor {
     pub ancho_gutter: f32,
     pub altura_pista: AlturaPista,
     pub ocultar_vacios: bool,
-    /// Ids de los carriles contraídos (`""` = el carril de audio).
-    pub pistas_colapsadas: Vec<String>,
 }
 
 /// `main.rs` compara dos `MedidasEditor` para decidir si escribe preferencias:
@@ -90,7 +88,6 @@ impl Default for MedidasEditor {
             ancho_gutter: tema::ANCHO_GUTTER,
             altura_pista: AlturaPista::default(),
             ocultar_vacios: false,
-            pistas_colapsadas: Vec::new(),
         }
     }
 }
@@ -115,8 +112,8 @@ impl From<&Preferencias> for MedidasEditor {
 }
 
 /// Las medidas sin preferencias se guardan en la memoria de egui: `main.rs`
-/// reconstruye el struct desde el disco en cada frame y perdería el gutter, la
-/// altura de pista o el colapso si solo vivieran en el struct.
+/// reconstruye el struct desde el disco en cada frame y perdería el gutter o
+/// la altura de pista si solo vivieran en el struct.
 fn id_medidas() -> egui::Id {
     egui::Id::new("rod.medidas-editor")
 }
@@ -300,6 +297,8 @@ pub fn show(
                 state.editor.proyecto_mut().vista = Some(rod_core::VistaProyecto {
                     altura_pista: medidas.altura_pista.como_texto().to_owned(),
                     ocultar_vacios: medidas.ocultar_vacios,
+                    escala: Some(state.vista.escala),
+                    inicio: Some(state.vista.inicio),
                 });
             }
             guardar_medidas(ctx, medidas);
@@ -384,6 +383,16 @@ fn modal_confirmacion(
                 }
                 if kit::boton_secundario(ui, textos.cancelar, Icono::Cerrar).clicked() {
                     mensajes.push(MensajeEditor::CancelarAccion);
+                }
+                // En los descartes por cambios sin guardar, guardar antes de
+                // ejecutar es la salida que no pierde trabajo.
+                if matches!(
+                    pendiente.accion,
+                    crate::editor_app::AccionConfirmable::CerrarApp
+                        | crate::editor_app::AccionConfirmable::CargarProyectoDescartando(..)
+                ) && kit::boton_primario(ui, textos.guardar_y_cerrar, Icono::Guardar).clicked()
+                {
+                    mensajes.push(MensajeEditor::GuardarYConfirmar);
                 }
             });
         });

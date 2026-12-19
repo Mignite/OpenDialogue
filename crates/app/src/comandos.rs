@@ -8,6 +8,9 @@ pub enum Comando {
     NuevoProyecto,
     /// Cierra el editor y vuelve a la pantalla de inicio.
     VolverAlInicio,
+    /// Cierra la app (la X de la cabecera). Con cambios sin guardar pide
+    /// confirmación en el editor antes de salir.
+    CerrarApp,
     AbrirProyecto,
     AbrirVideo,
     Guardar,
@@ -21,6 +24,8 @@ pub enum Comando {
     AbrirBiblioteca,
     ImportarBiblioteca,
     ExportarBiblioteca,
+    /// Borra la caché de la onda del video actual y la reanaliza.
+    RegenerarWaveform,
     Estilos,
     ReproducirPausa,
     CaptionAnterior,
@@ -46,6 +51,8 @@ pub enum Comando {
     Salida,
     AlternarSnap,
     Buscar,
+    /// Esc: suelta la selección manual y vuelve al modo suave del playhead.
+    SoltarSeleccion,
     Ayuda,
     /// Abre el diálogo About desde Help. Sin atajo: solo el menú.
     AcercaDe,
@@ -64,6 +71,7 @@ impl Comando {
         &[
             Comando::NuevoProyecto,
             Comando::VolverAlInicio,
+            Comando::CerrarApp,
             Comando::AbrirProyecto,
             Comando::AbrirVideo,
             Comando::Guardar,
@@ -99,6 +107,7 @@ impl Comando {
             Comando::Salida,
             Comando::AlternarSnap,
             Comando::Buscar,
+            Comando::SoltarSeleccion,
             Comando::Ayuda,
             Comando::AcercaDe,
             Comando::VelocidadMas,
@@ -137,13 +146,15 @@ pub fn seccion(comando: Comando) -> Seccion {
         Comando::CargarSrt | Comando::CargarAss | Comando::ImportarAutosubs => Seccion::Importar,
         Comando::NuevoProyecto
         | Comando::VolverAlInicio
+        | Comando::CerrarApp
         | Comando::AbrirProyecto
         | Comando::AbrirVideo
         | Comando::Guardar
         | Comando::GuardarComo
         | Comando::AbrirBiblioteca
         | Comando::ImportarBiblioteca
-        | Comando::ExportarBiblioteca => Seccion::Archivo,
+        | Comando::ExportarBiblioteca
+        | Comando::RegenerarWaveform => Seccion::Archivo,
         Comando::ExportarSrt | Comando::ExportarJson | Comando::ExportarAss => Seccion::Exportar,
         Comando::Estilos => Seccion::Estilos,
         Comando::PanelSubtitulos | Comando::PanelHablantes | Comando::PanelEstilos => Seccion::Ver,
@@ -173,6 +184,7 @@ pub fn seccion(comando: Comando) -> Seccion {
         | Comando::Salida
         | Comando::AlternarSnap
         | Comando::Buscar
+        | Comando::SoltarSeleccion
         | Comando::VelocidadMas
         | Comando::VelocidadMenos
         | Comando::Hablante(_) => Seccion::Edicion,
@@ -200,6 +212,7 @@ pub fn atajo(comando: Comando) -> String {
         Comando::GuardarComo => "Ctrl+Shift+S",
         Comando::AbrirProyecto => "Ctrl+O",
         Comando::Buscar => "Ctrl+F",
+        Comando::SoltarSeleccion => "Esc",
         Comando::ReproducirPausa => "Space",
         Comando::CaptionAnterior => "Alt+←",
         Comando::CaptionSiguiente => "Alt+→",
@@ -307,6 +320,7 @@ impl MapaAtajos {
             Self::fila(Comando::Guardar, Key::S, true, false, false),
             Self::fila(Comando::GuardarComo, Key::S, true, true, false),
             Self::fila(Comando::Buscar, Key::F, true, false, false),
+            Self::fila(Comando::SoltarSeleccion, Key::Escape, false, false, false),
             Self::fila(Comando::Ajustes, Key::Comma, true, false, false),
             Self::fila(Comando::CargarSrt, Key::I, true, true, false),
             Self::fila(Comando::AbrirProyecto, Key::O, true, false, false),
