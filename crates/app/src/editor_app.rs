@@ -2197,21 +2197,34 @@ fn ciclar_simultaneo(state: &mut EditorApp, paso: i32) -> Tarea {
 }
 
 fn copiar(state: &mut EditorApp) -> Tarea {
-    if let Some(id) = state.editor.seleccion.first()
-        && let Some(caption) = state
-            .editor
-            .proyecto()
-            .captions
-            .iter()
-            .find(|c| &c.id == id)
-    {
-        state.portapapeles = format!(
-            "{} --> {}\n{}",
-            rod_core::format_srt_timestamp(caption.inicio),
-            rod_core::format_srt_timestamp(caption.fin),
-            caption.texto
-        );
+    // Todas las líneas seleccionadas (en duro puede ser más de una), en el
+    // orden del timeline y como SRT: `pegar` es el mismo camino para lo
+    // copiado aquí que para un SRT pegado de fuera.
+    let mut captions: Vec<&rod_core::Caption> = state
+        .editor
+        .proyecto()
+        .captions
+        .iter()
+        .filter(|caption| state.editor.seleccion.contains(&caption.id))
+        .collect();
+    captions.sort_by(|left, right| left.inicio.total_cmp(&right.inicio));
+    if captions.is_empty() {
+        return Tarea::Ninguna;
     }
+    state.portapapeles = captions
+        .iter()
+        .enumerate()
+        .map(|(indice, caption)| {
+            format!(
+                "{}\n{} --> {}\n{}\n",
+                indice + 1,
+                rod_core::format_srt_timestamp(caption.inicio),
+                rod_core::format_srt_timestamp(caption.fin),
+                caption.texto
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     Tarea::Ninguna
 }
 
@@ -2225,9 +2238,33 @@ fn pegar(state: &mut EditorApp) -> Tarea {
     let Ok(documento) = crate::project_io::cargar(&state.portapapeles, &state.video_path) else {
         return Tarea::Ninguna;
     };
-    for caption in documento.proyecto.captions {
+    let captions = documento.proyecto.captions;
+    if captions.is_empty() {
+        return Tarea::Ninguna;
+    }
+    // La copia arranca en el playhead conservando duraciones y el desfase
+    // entre líneas (como pegar en la timeline de Premiere).
+    let inicio_min = captions
+        .iter()
+        .map(|caption| caption.inicio)
+        .fold(f64::INFINITY, f64::min);
+    let delta = state.position - inicio_min;
+    state.editor.registrar_historial();
+    let mut ids = Vec::with_capacity(captions.len());
+    for mut caption in captions {
+        // Ids nuevos: el parse los genera por índice y chocarían con los que
+        // ya viven en el proyecto.
+        caption.id = id_nuevo();
+        caption.inicio = (caption.inicio + delta).max(0.0);
+        caption.fin = (caption.fin + delta).max(caption.inicio + rod_core::DURACION_MINIMA);
+        ids.push(caption.id.clone());
         state.editor.agregar(caption);
     }
+    // La copia queda seleccionada para moverla o editarla enseguida; es una
+    // acción explícita del usuario, así que se fija como selección dura.
+    state.editor.reemplazar_seleccion(ids);
+    state.texto.manual = true;
+    sincronizar_borrador(state);
     refrescar_preview(state);
     Tarea::Ninguna
 }
@@ -4583,6 +4620,59 @@ mod tests {
         let _ = super::pegar(&mut editor);
         assert_eq!(editor.editor.proyecto().captions.len(), antes + 1);
         assert_eq!(editor.limpio.captions.len(), antes);
+    }
+
+    #[test]
+    fn copiar_y_pegar_duplica_la_linea_en_el_playhead() {
+        let mut editor = editor_con_caption();
+        assert!(editor.texto.manual, "el fixture selecciona a mano");
+        let _ = super::copiar(&mut editor);
+
+        editor.set_position(5.0);
+        let _ = super::pegar(&mut editor);
+
+        let captions = &editor.editor.proyecto().captions;
+        assert_eq!(captions.len(), 2);
+        let copia = captions
+            .iter()
+            .find(|caption| caption.id != "c1")
+            .expect("la copia está");
+        // Misma duración y texto, empezando en el playhead.
+        assert!((copia.inicio - 5.0).abs() < 1e-6, "inicio {}", copia.inicio);
+        assert!((copia.fin - 6.0).abs() < 1e-6, "fin {}", copia.fin);
+        assert_eq!(copia.texto, "hola");
+        // La copia queda seleccionada y el paso es deshacible.
+        assert_eq!(editor.editor.seleccion, vec![copia.id.clone()]);
+        assert!(editor.editor.deshacer());
+        assert_eq!(editor.editor.proyecto().captions.len(), 1);
+    }
+
+    #[test]
+    fn copiar_varias_conserva_su_desfase_al_pegar() {
+        let mut editor = editor_dos_captions();
+        editor
+            .editor
+            .reemplazar_seleccion(vec!["c1".to_owned(), "c2".to_owned()]);
+        let _ = super::copiar(&mut editor);
+
+        editor.set_position(10.0);
+        let _ = super::pegar(&mut editor);
+
+        let mut copias: Vec<(f64, f64)> = editor
+            .editor
+            .proyecto()
+            .captions
+            .iter()
+            .filter(|caption| caption.id != "c1" && caption.id != "c2")
+            .map(|caption| (caption.inicio, caption.fin))
+            .collect();
+        copias.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // c1 [1,2] y c2 [2,3]: pegadas en 10 conservan el escalón de 1 s.
+        assert_eq!(copias.len(), 2, "{copias:?}");
+        assert!((copias[0].0 - 10.0).abs() < 1e-6, "{copias:?}");
+        assert!((copias[0].1 - 11.0).abs() < 1e-6, "{copias:?}");
+        assert!((copias[1].0 - 11.0).abs() < 1e-6, "{copias:?}");
+        assert!((copias[1].1 - 12.0).abs() < 1e-6, "{copias:?}");
     }
 
     #[test]
