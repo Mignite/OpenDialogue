@@ -168,8 +168,8 @@ impl RustyDialogue {
             Tarea::AbrirVideoEditor => dialogos::pedir_video_editor(tx.clone()),
             Tarea::CargarSrt => dialogos::pedir_srt(tx.clone()),
             Tarea::CargarAss => dialogos::pedir_ass(tx.clone()),
-            Tarea::GuardarJson => dialogos::pedir_json(tx.clone()),
-            Tarea::GuardarAss => dialogos::pedir_ass_guardar(tx.clone()),
+            Tarea::GuardarJson => dialogos::pedir_json(self.nombre_export(), tx.clone()),
+            Tarea::GuardarAss => dialogos::pedir_ass_guardar(self.nombre_export(), tx.clone()),
             Tarea::AbrirBibliotecaJson => dialogos::pedir_biblioteca_json(tx.clone()),
             Tarea::GuardarBibliotecaJson => dialogos::pedir_biblioteca_guardar(tx.clone()),
             Tarea::ImportarSrt => dialogos::pedir_autosubs_srt(tx.clone()),
@@ -178,6 +178,15 @@ impl RustyDialogue {
                 self.cerrar_pendiente = true;
             }
             Tarea::EnfocarTexto | Tarea::Ninguna => {}
+        }
+    }
+
+    /// Nombre base para los diálogos de exportar: el del proyecto abierto o
+    /// el genérico en el inicio.
+    fn nombre_export(&self) -> String {
+        match &self.pantalla {
+            Pantalla::Editor(editor) => editor_app::nombre_export(editor),
+            Pantalla::Inicio(_) => "subtitulos".to_owned(),
         }
     }
 

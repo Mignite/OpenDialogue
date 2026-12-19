@@ -1069,6 +1069,20 @@ pub fn buscando(state: &EditorApp) -> bool {
     state.player.seeking()
 }
 
+/// Nombre base para los diálogos de exportar: el del proyecto (`mi.cdp` →
+/// «mi») o, si aún no se guardó, el del video abierto. Sin ambos, genérico.
+pub fn nombre_export(state: &EditorApp) -> String {
+    state
+        .ruta_proyecto
+        .as_deref()
+        .and_then(|ruta| ruta.file_stem())
+        .or_else(|| std::path::Path::new(&state.video_path).file_stem())
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("subtitulos")
+        .to_owned()
+}
+
 /// Nombre visible en la cabecera: el del proyecto (el `.cdp`), no
 /// el del video. Sin ruta guardada no hay nombre: `sin_nombre` («Unnamed»).
 pub fn nombre_proyecto<'a>(state: &'a EditorApp, sin_nombre: &'static str) -> &'a str {
@@ -5969,6 +5983,19 @@ mod tests {
         assert_eq!(avisos.3, 0, "25 CPS no pasa de 30");
         let avisos = super::contar_avisos(editor.editor.proyecto(), None);
         assert_eq!(avisos.3, 0, "sin avisos de CPS no se cuenta");
+    }
+
+    #[test]
+    fn el_nombre_de_export_sale_del_proyecto_o_del_video() {
+        let mut editor = editor_con_caption();
+        // Sin .cdp: se usa el nombre del video abierto.
+        assert_eq!(super::nombre_export(&editor), "clip-15s-2audio");
+
+        // Con proyecto guardado manda el .cdp, sin extensión.
+        let ruta = std::env::temp_dir().join("mi-proyecto.cdp");
+        super::guardar_en(&mut editor, ruta.clone());
+        assert_eq!(super::nombre_export(&editor), "mi-proyecto");
+        let _ = std::fs::remove_file(&ruta);
     }
 
     #[test]

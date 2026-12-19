@@ -63,7 +63,7 @@ fn abrir(
     filtro: &'static str,
     extensiones: &'static [&'static str],
     guardar: bool,
-    nombre: Option<&'static str>,
+    nombre: Option<String>,
     tx: Sender<RespuestaDialogo>,
     convertir: fn(Option<PathBuf>) -> RespuestaDialogo,
 ) {
@@ -117,23 +117,23 @@ pub fn pedir_ass(tx: Sender<RespuestaDialogo>) {
     );
 }
 
-pub fn pedir_json(tx: Sender<RespuestaDialogo>) {
+pub fn pedir_json(nombre: String, tx: Sender<RespuestaDialogo>) {
     abrir(
         "JSON combinado",
         &["json"],
         true,
-        Some("subtitulos_combinado.json"),
+        Some(format!("{nombre}_combinado.json")),
         tx,
         RespuestaDialogo::Json,
     );
 }
 
-pub fn pedir_ass_guardar(tx: Sender<RespuestaDialogo>) {
+pub fn pedir_ass_guardar(nombre: String, tx: Sender<RespuestaDialogo>) {
     abrir(
         "Subtítulos ASS",
         &["ass"],
         true,
-        Some("subtitulos.ass"),
+        Some(format!("{nombre}.ass")),
         tx,
         RespuestaDialogo::AssGuardar,
     );
@@ -166,7 +166,7 @@ pub fn pedir_biblioteca_guardar(tx: Sender<RespuestaDialogo>) {
         "Biblioteca",
         &["json"],
         true,
-        Some("biblioteca.json"),
+        Some("biblioteca.json".to_owned()),
         tx,
         RespuestaDialogo::BibliotecaGuardar,
     );
