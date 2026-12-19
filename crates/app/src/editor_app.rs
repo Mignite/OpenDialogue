@@ -1046,6 +1046,19 @@ pub fn sin_asignar(state: &EditorApp) -> usize {
         .count()
 }
 
+/// Pares `(tecla, id)` de los hablantes abiertos, para resolver sus keybinds
+/// (que son datos del proyecto, no atajos fijos de la app).
+pub fn teclas_de_hablante(state: &EditorApp) -> Vec<(String, String)> {
+    state
+        .editor
+        .proyecto()
+        .hablantes
+        .iter()
+        .filter(|hablante| !hablante.tecla.is_empty())
+        .map(|hablante| (hablante.tecla.clone(), hablante.id.clone()))
+        .collect()
+}
+
 /// Estado de reproducción, para la política de repintado.
 pub fn pausado(state: &EditorApp) -> bool {
     state.paused

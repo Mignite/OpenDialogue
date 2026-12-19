@@ -84,6 +84,16 @@ fn alt_f4_pulsado(eventos: &[egui::Event]) -> bool {
     })
 }
 
+/// Id del hablante cuyo keybind coincide con la tecla pulsada. El keybind es
+/// dato del proyecto (puede ser «p», no solo un número), así que se resuelve
+/// contra los hablantes abiertos y no contra el mapa de atajos fijo.
+fn hablante_de_tecla(teclas: &[(String, String)], tecla: &str) -> Option<String> {
+    teclas
+        .iter()
+        .find(|(asignada, _)| asignada.eq_ignore_ascii_case(tecla))
+        .map(|(_, id)| id.clone())
+}
+
 fn nuevo() -> Pantalla {
     nuevo_con(&recientes::ruta_indice(), &recovery_io::ruta())
 }
@@ -440,27 +450,53 @@ impl eframe::App for RustyDialogue {
             || capturando_teclado
             || ctx.wants_keyboard_input();
         let atajos = &self.preferencias.atajos;
-        let pulsaciones: Vec<Comando> = if capturando_teclado {
-            Vec::new()
+        // Keybind de hablante: dato del proyecto, así que se resuelve contra
+        // los hablantes abiertos (un tecla puede ser «p», no solo 1-9).
+        let teclas_hablante = match &self.pantalla {
+            Pantalla::Editor(editor) => editor_app::teclas_de_hablante(editor),
+            Pantalla::Inicio(_) => Vec::new(),
+        };
+        let (pulsaciones, hablantes_pulsados): (Vec<Comando>, Vec<String>) = if capturando_teclado {
+            (Vec::new(), Vec::new())
         } else {
             ctx.input(|entrada| {
-                entrada
-                    .events
-                    .iter()
-                    .filter_map(|evento| match evento {
-                        egui::Event::Key {
-                            key,
-                            modifiers,
-                            pressed: true,
-                            ..
-                        } => atajos.comando_de(*key, *modifiers, foco_en_texto),
-                        _ => None,
-                    })
-                    .collect()
+                let mut comandos = Vec::new();
+                let mut hablantes = Vec::new();
+                for evento in &entrada.events {
+                    let egui::Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        ..
+                    } = evento
+                    else {
+                        continue;
+                    };
+                    if let Some(comando) = atajos.comando_de(*key, *modifiers, foco_en_texto) {
+                        comandos.push(comando);
+                    } else if !foco_en_texto
+                        && !modifiers.ctrl
+                        && !modifiers.alt
+                        && !modifiers.command
+                        && let Some(id) = hablante_de_tecla(&teclas_hablante, key.name())
+                    {
+                        hablantes.push(id);
+                    }
+                }
+                (comandos, hablantes)
             })
         };
         for comando in pulsaciones {
             self.aplicar_comando(comando);
+        }
+        for id in hablantes_pulsados {
+            let tarea = match &mut self.pantalla {
+                Pantalla::Editor(editor) => {
+                    editor_app::update(editor, MensajeEditor::AsignarHablante(Some(id)))
+                }
+                Pantalla::Inicio(_) => Tarea::Ninguna,
+            };
+            self.ejecutar_tarea(tarea);
         }
 
         let soltados: Vec<PathBuf> = ctx.input(|entrada| {
@@ -684,6 +720,24 @@ mod tests {
         assert_eq!(decision_cierre(false, true), DecisionCierre::Cerrar);
         assert_eq!(decision_cierre(true, false), DecisionCierre::Interceptar);
         assert_eq!(decision_cierre(false, false), DecisionCierre::Seguir);
+    }
+
+    #[test]
+    fn el_keybind_del_hablante_no_es_solo_numero() {
+        let teclas = vec![
+            ("1".to_owned(), "h1".to_owned()),
+            ("p".to_owned(), "h2".to_owned()),
+        ];
+        assert_eq!(
+            super::hablante_de_tecla(&teclas, "P"),
+            Some("h2".to_owned())
+        );
+        assert_eq!(
+            super::hablante_de_tecla(&teclas, "1"),
+            Some("h1".to_owned())
+        );
+        assert_eq!(super::hablante_de_tecla(&teclas, "g"), None);
+        assert_eq!(super::hablante_de_tecla(&[], "p"), None);
     }
 
     #[test]
