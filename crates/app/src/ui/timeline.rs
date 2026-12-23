@@ -228,7 +228,8 @@ pub fn toolbar(
 
             // Zoom pegado al borde derecho.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let maxima = Vista::ESCALA_MAXIMA.max(state.vista.escala);
+                let maxima =
+                    Vista::escala_maxima(state.duration, state.ancho_timeline).max(state.vista.escala);
                 let mut zoom = slider_desde_zoom(state.vista.escala, maxima);
                 let slider = ui.add_sized(
                     Vec2::new(tema::ANCHO_SLIDER_ZOOM, tema::ALTO_CHIP),
@@ -236,8 +237,8 @@ pub fn toolbar(
                         .show_value(false)
                         .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.5 }),
                 );
-                let nueva = zoom_desde_slider(zoom, maxima);
-                if (nueva - state.vista.escala).abs() > 1e-9 {
+                if slider.changed() {
+                    let nueva = zoom_desde_slider(zoom, maxima);
                     mensajes.push(MensajeEditor::Zoom(state.vista.escala / nueva));
                 }
                 let respuesta = slider.on_hover_ui(|ui| {

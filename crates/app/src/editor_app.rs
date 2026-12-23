@@ -1342,7 +1342,8 @@ fn arrastre_de_clip(state: &EditorApp) -> bool {
 /// Cambia el zoom dejando quieto `ancla` (px) y deja la ventana dentro del
 /// video: al alejarse, un inicio que cabía puede quedar más allá del final.
 fn aplicar_escala(state: &mut EditorApp, escala: f64, ancla: f32) {
-    let vista = state.vista.con_escala(escala, ancla);
+    let maxima = timeline::Vista::escala_maxima(state.duration, state.ancho_timeline);
+    let vista = state.vista.con_escala(escala, ancla, maxima);
     state.vista = vista.acotar(state.duration, state.ancho_timeline);
 }
 

@@ -64,6 +64,18 @@ impl Vista {
     pub const ESCALA_MINIMA: f64 = 0.002;
     pub const ESCALA_MAXIMA: f64 = 0.5;
 
+    /// Tope real de la escala: el manual, salvo que mostrar el vídeo entero en
+    /// el ancho actual necesite más segundos por píxel (vídeos largos en una
+    /// ventana estrecha). Sin medidas fiables queda el tope manual.
+    pub fn escala_maxima(duracion: f64, ancho_px: f32) -> f64 {
+        let ancho = f64::from(ancho_px);
+        if ancho.is_finite() && ancho > 0.0 && duracion.is_finite() && duracion > 0.0 {
+            Self::ESCALA_MAXIMA.max(duracion / ancho)
+        } else {
+            Self::ESCALA_MAXIMA
+        }
+    }
+
     pub fn nueva(escala: f64) -> Self {
         Self {
             inicio: 0.0,
@@ -85,8 +97,10 @@ impl Vista {
 
     /// Cambia la escala dejando quieto el tiempo que hay bajo `ancla` (en px).
     /// El inicio se acota a 0: no existe un segundo negativo que mostrar.
-    pub fn con_escala(&self, escala: f64, ancla: f32) -> Self {
-        let escala = escala.clamp(Self::ESCALA_MINIMA, Self::ESCALA_MAXIMA);
+    /// `maxima` es el tope del llamador: [`Vista::escala_maxima`] para el zoom
+    /// real, porque un vídeo largo no cabe en `ESCALA_MAXIMA`.
+    pub fn con_escala(&self, escala: f64, ancla: f32, maxima: f64) -> Self {
+        let escala = escala.clamp(Self::ESCALA_MINIMA, maxima.max(Self::ESCALA_MINIMA));
         let tiempo_ancla = self.tiempo_de(ancla);
         Self {
             inicio: (tiempo_ancla - f64::from(ancla) * escala).max(0.0),
@@ -182,7 +196,8 @@ pub fn tiempo_bajo_cursor(vista: Vista, x: f32) -> f64 {
 
 /// Cambia la escala dejando quieto el segundo bajo el cursor.
 pub fn escala_anclada(vista: Vista, factor: f64, x: f32, duracion: f64, ancho: f32) -> Vista {
-    let escala = (vista.escala * factor).clamp(Vista::ESCALA_MINIMA, Vista::ESCALA_MAXIMA);
+    let maxima = Vista::escala_maxima(duracion, ancho);
+    let escala = (vista.escala * factor).clamp(Vista::ESCALA_MINIMA, maxima);
     let anclado = tiempo_bajo_cursor(vista, x);
     let max_inicio = (duracion - f64::from(ancho) * escala).max(0.0);
     Vista {
@@ -351,10 +366,10 @@ mod tests {
         let ancla = 300.0;
         let tiempo_ancla = vista.tiempo_de(ancla);
 
-        let acercado = vista.con_escala(0.005, ancla);
+        let acercado = vista.con_escala(0.005, ancla, Vista::ESCALA_MAXIMA);
         assert!((acercado.tiempo_de(ancla) - tiempo_ancla).abs() < 1e-9);
 
-        let alejado = acercado.con_escala(0.02, ancla);
+        let alejado = acercado.con_escala(0.02, ancla, Vista::ESCALA_MAXIMA);
         assert!((alejado.tiempo_de(ancla) - tiempo_ancla).abs() < 1e-9);
     }
 
@@ -364,10 +379,24 @@ mod tests {
         assert_eq!(vista.escala, Vista::ESCALA_MINIMA);
         assert_eq!(Vista::nueva(1e9).escala, Vista::ESCALA_MAXIMA);
         assert_eq!(
-            vista.con_escala(1e9, 0.0).escala,
+            vista.con_escala(1e9, 0.0, Vista::ESCALA_MAXIMA).escala,
             Vista::ESCALA_MAXIMA,
             "el zoom también se acota"
         );
+    }
+
+    #[test]
+    fn el_zoom_manual_respeta_el_maximo_dinamico() {
+        // 20:47 en 900 px necesita 1,39 s/px: alejarse hasta el encaje
+        // completo es válido, no se recorta al tope manual.
+        let maxima = Vista::escala_maxima(1247.0, 900.0);
+        assert!(maxima > Vista::ESCALA_MAXIMA);
+        let vista = Vista::nueva(0.02).con_escala(maxima, 0.0, maxima);
+        assert!((vista.escala - maxima).abs() < 1e-12);
+
+        // Sin medidas fiables, el tope es el manual.
+        assert_eq!(Vista::escala_maxima(1247.0, 0.0), Vista::ESCALA_MAXIMA);
+        assert_eq!(Vista::escala_maxima(f64::NAN, 900.0), Vista::ESCALA_MAXIMA);
     }
 
     #[test]
@@ -377,7 +406,7 @@ mod tests {
             inicio: 0.0,
             escala: 0.005,
         };
-        let alejada = vista.con_escala(0.5, 0.0);
+        let alejada = vista.con_escala(0.5, 0.0, Vista::ESCALA_MAXIMA);
         assert_eq!(alejada.inicio, 0.0);
     }
 
@@ -486,7 +515,7 @@ mod tests {
     fn el_zoom_de_la_rueda_deja_quieto_el_punto_bajo_el_cursor() {
         let vista = Vista::nueva(0.02);
         let bajo_el_cursor = vista.tiempo_de(400.0);
-        let acercada = vista.con_escala(vista.escala / 1.5, 400.0);
+        let acercada = vista.con_escala(vista.escala / 1.5, 400.0, Vista::ESCALA_MAXIMA);
         assert!(acercada.escala < vista.escala);
         assert!(
             (acercada.tiempo_de(400.0) - bajo_el_cursor).abs() < 1e-9,
@@ -540,7 +569,7 @@ mod tests {
         // A 0.04 s/px la ventana mide 32 s: el tope baja a 28. El zoom anclado
         // no lo sabe (solo hace la aritmética del ancla), así que la app tiene
         // que acotar después; si no, quedaría mirando el vacío desde 36.
-        let alejada = vista.con_escala(0.04, ANCHO / 2.0);
+        let alejada = vista.con_escala(0.04, ANCHO / 2.0, Vista::ESCALA_MAXIMA);
         assert!(alejada.inicio > 28.0, "inicio = {}", alejada.inicio);
         let acotada = alejada.acotar(60.0, ANCHO);
         assert!(
