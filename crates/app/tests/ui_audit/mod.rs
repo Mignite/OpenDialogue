@@ -467,7 +467,7 @@ pub fn construir_editor(
     idioma: Idioma,
 ) -> Harness<'static, MarcoEditor> {
     let textos = idioma.textos();
-    let nombre = editor_app::nombre_proyecto(&editor).to_owned();
+    let nombre = editor_app::nombre_proyecto(&editor, textos.proyecto_sin_nombre).to_owned();
     let medidas = ui::editor::MedidasEditor::default();
     let mut tema_aplicado = false;
     let mut harness = Harness::builder()
@@ -520,7 +520,6 @@ pub fn construir_editor(
                 gpu: Arc::new(Mutex::new(None)),
                 formato: wgpu::TextureFormat::Rgba8Unorm,
                 sucio: true,
-                sin_asignar: 0,
                 ancho_eje: None,
             },
         );
@@ -686,7 +685,8 @@ pub fn capturar_toast(
     let editor = editor_de(proyecto, Panel::Subtitulos, 1440.0);
     let mut toasts = ui::toast::Toasts::default();
     toasts.push(texto.to_owned(), true);
-    let nombre_proyecto = editor_app::nombre_proyecto(&editor).to_owned();
+    let nombre_proyecto =
+        editor_app::nombre_proyecto(&editor, textos.proyecto_sin_nombre).to_owned();
     let mut tema_aplicado = false;
     let mut harness = Harness::builder()
         .wgpu()
@@ -740,7 +740,6 @@ pub fn capturar_toast(
                     gpu: Arc::new(Mutex::new(None)),
                     formato: wgpu::TextureFormat::Rgba8Unorm,
                     sucio: true,
-                    sin_asignar: 0,
                     ancho_eje: None,
                 },
                 toasts,
