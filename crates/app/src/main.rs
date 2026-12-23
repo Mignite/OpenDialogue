@@ -9,7 +9,7 @@ use std::time::Duration;
 use rod_app::comandos::Comando;
 use rod_app::dialogos::{self, RespuestaDialogo};
 use rod_app::editor_app::{self, EditorApp, MensajeEditor};
-use rod_app::inicio::{self, EstadoInicio, MensajeInicio, Salida};
+use rod_app::inicio::{self, Aviso, EstadoInicio, MensajeInicio, Salida};
 use rod_app::preferencias::Preferencias;
 use rod_app::project_io::abrir_proyecto;
 use rod_app::tarea::Tarea;
@@ -94,6 +94,86 @@ fn hablante_de_tecla(teclas: &[(String, String)], tecla: &str) -> Option<String>
         .map(|(_, id)| id.clone())
 }
 
+/// Una sola definición de «hay un modal abierto»: si se añade un modal nuevo
+/// se toca aquí, no en cada lista suelta. `hay_modal_egui` cubre los del
+/// editor (confirmación, importación, biblioteca), que se dibujan con
+/// `egui::Modal` y registran su capa; las tres capas propias se preguntan a su
+/// estado.
+fn hay_modal_abierto(hay_modal_egui: bool, ajustes: bool, atajos: bool, acerca_de: bool) -> bool {
+    hay_modal_egui || ajustes || atajos || acerca_de
+}
+
+/// Abre lo que pide «Mostrar en carpeta». En Linux se abre la carpeta: pasar
+/// el `.cdp` a `xdg-open` lo lanzaba con la app asociada en vez de enseñarlo.
+fn ruta_mostrar_en_carpeta(ruta: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        ruta.parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| ruta.to_path_buf())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        ruta.to_path_buf()
+    }
+}
+
+fn mostrar_en_carpeta(ruta: &Path) -> std::io::Result<()> {
+    let objetivo = ruta_mostrar_en_carpeta(ruta);
+    #[cfg(target_os = "windows")]
+    let resultado = std::process::Command::new("explorer").arg(objetivo).spawn();
+    #[cfg(target_os = "linux")]
+    let resultado = std::process::Command::new("xdg-open").arg(objetivo).spawn();
+    #[cfg(target_os = "macos")]
+    let resultado = std::process::Command::new("open")
+        .arg("-R")
+        .arg(objetivo)
+        .spawn();
+    resultado.map(|_| ())
+}
+
+/// Errores que no se pueden contar por la interfaz (guardar preferencias,
+/// lanzar el explorador): en release de Windows no hay consola, así que se
+/// escriben a un log junto a la configuración. En el resto, a stderr.
+fn registrar_error(contexto: &str, error: &dyn std::fmt::Display) {
+    let mensaje = format!("{contexto}: {error}");
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    {
+        use std::io::Write as _;
+        let ruta = rod_app::rutas::archivo_config("errores.log");
+        if let Some(carpeta) = ruta.parent() {
+            let _ = std::fs::create_dir_all(carpeta);
+        }
+        if let Ok(mut archivo) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&ruta)
+        {
+            let _ = writeln!(archivo, "{mensaje}");
+        }
+    }
+    #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
+    eprintln!("{mensaje}");
+}
+
+/// Un pánico en release de Windows (sin consola) deja de ser invisible: se
+/// escribe al log antes de dejar morir el proceso. En el resto de casos el
+/// hook por defecto ya informa y no se toca.
+fn instalar_panic_hook() {
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    {
+        let anterior = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |informacion| {
+            let ubicacion = informacion
+                .location()
+                .map(|lugar| format!("{}:{}", lugar.file(), lugar.line()))
+                .unwrap_or_else(|| "sin ubicación".to_owned());
+            registrar_error("pánico", &format_args!("{informacion} ({ubicacion})"));
+            anterior(informacion);
+        }));
+    }
+}
+
 fn nuevo() -> Pantalla {
     nuevo_con(&recientes::ruta_indice(), &recovery_io::ruta())
 }
@@ -149,17 +229,22 @@ impl RustyDialogue {
         }
     }
 
+    /// Guarda preferencias dejando rastro del error: un archivo de solo
+    /// lectura no debe impedir usar la app, pero tampoco fallar en silencio.
+    fn guardar_preferencias(&self) {
+        if let Err(error) = self.preferencias.guardar() {
+            registrar_error("guardar preferencias", &error);
+        }
+    }
+
     /// Ejecuta los efectos que el front-end solo describe.
     fn ejecutar_tarea(&mut self, tarea: Tarea) {
         let tx = &self.tx_dialogos;
         match tarea {
             Tarea::MostrarEnCarpeta(ruta) => {
-                #[cfg(target_os = "windows")]
-                let _ = std::process::Command::new("explorer").arg(&ruta).spawn();
-                #[cfg(target_os = "linux")]
-                let _ = std::process::Command::new("xdg-open").arg(&ruta).spawn();
-                #[cfg(target_os = "macos")]
-                let _ = std::process::Command::new("open").arg(&ruta).spawn();
+                if let Err(error) = mostrar_en_carpeta(&ruta) {
+                    registrar_error("mostrar en carpeta", &error);
+                }
             }
             Tarea::DialogoVideo => dialogos::pedir_video(tx.clone()),
             Tarea::DialogoProyecto => dialogos::pedir_proyecto(tx.clone()),
@@ -205,7 +290,7 @@ impl RustyDialogue {
             }
             Err(error) => {
                 if let Pantalla::Inicio(estado) = &mut self.pantalla {
-                    estado.mensaje = Some(error);
+                    estado.mensaje = Some(error.into());
                 }
                 false
             }
@@ -343,10 +428,13 @@ impl RustyDialogue {
                     Comando::NuevoProyecto | Comando::AbrirVideo => Some(MensajeInicio::AbrirVideo),
                     Comando::AbrirProyecto => Some(MensajeInicio::AbrirProyecto),
                     Comando::Ayuda => {
-                        estado.mensaje = Some(
-                            "Atajos: Ctrl+S guardar, Ctrl+O abrir, Space reproducir, ←/→ saltar, ? ayuda"
-                                .into(),
-                        );
+                        estado.mensaje = Some(Aviso::Texto(
+                            self.preferencias
+                                .idioma
+                                .textos()
+                                .msg_ayuda_atajos
+                                .to_owned(),
+                        ));
                         None
                     }
                     _ => None,
@@ -375,7 +463,7 @@ impl RustyDialogue {
             && let Pantalla::Editor(editor) = &self.pantalla
         {
             self.preferencias.snap = editor.snap;
-            let _ = self.preferencias.guardar();
+            self.guardar_preferencias();
         }
     }
 }
@@ -450,9 +538,14 @@ impl eframe::App for RustyDialogue {
 
         // Un único registro de atajos para menú y teclado. Con un modal
         // abierto o editando una fila, la tecla va al widget, no al proyecto.
-        let capturando_teclado = self.ajustes.abierto
-            || self.panel_atajos.abierto
-            || matches!(&self.pantalla, Pantalla::Editor(editor) if editor.texto_inline_activo());
+        // La capa modal de egui cubre los modales del editor que se dibujan
+        // después (confirmación, importación, biblioteca).
+        let capturando_teclado = hay_modal_abierto(
+            ctx.memory(|memoria| memoria.top_modal_layer().is_some()),
+            self.ajustes.abierto,
+            self.panel_atajos.abierto,
+            self.acerca_de.abierto,
+        ) || matches!(&self.pantalla, Pantalla::Editor(editor) if editor.texto_inline_activo());
         // Cualquier campo de texto con foco consume las teclas desnudas: el
         // buscador de subtítulos, el nombre de un hablante o el hex de color
         // también reciben S/M/A/dígitos/Espacio si no se mira. El foco en un
@@ -545,6 +638,12 @@ impl eframe::App for RustyDialogue {
             let tarea = editor_app::update(editor, MensajeEditor::Tick);
             self.ejecutar_tarea(tarea);
         }
+        // Una sola lectura de `sucio` por frame: la usan la política de
+        // repintado y la cabecera.
+        let sucio_editor = match &self.pantalla {
+            Pantalla::Editor(editor) => editor_app::sucio(editor),
+            Pantalla::Inicio(_) => false,
+        };
         let repintado = match &self.pantalla {
             // En pausa, mpv puede entregar el frame del seek en un frame
             // posterior: seguimos sondeando hasta que `frame_pendiente` se
@@ -552,10 +651,11 @@ impl eframe::App for RustyDialogue {
             Pantalla::Editor(editor) if editor.frame_pendiente => Some(Duration::from_millis(100)),
             Pantalla::Editor(editor) => ui::repintado::politica(
                 !editor_app::pausado(editor),
-                editor_app::sucio(editor),
+                sucio_editor,
                 editor_app::buscando(editor),
                 editor.scrubbing(),
                 editor.rx_picos.is_some(),
+                editor.rx_registro.is_some(),
             ),
             Pantalla::Inicio(_) => None,
         };
@@ -576,7 +676,7 @@ impl eframe::App for RustyDialogue {
         // Sin `.cdp` no hay nada guardado: la cabecera se pinta como sin
         // guardar aunque el proyecto no tenga cambios.
         let sucio = match &self.pantalla {
-            Pantalla::Editor(editor) => !editor_app::guardado(editor),
+            Pantalla::Editor(editor) => !editor_app::guardado_con(editor, sucio_editor),
             Pantalla::Inicio(_) => false,
         };
         let sin_asignar = match &self.pantalla {
@@ -597,10 +697,8 @@ impl eframe::App for RustyDialogue {
         if let Some(comando) = comando_menu {
             self.aplicar_comando(comando);
         }
-        if ui::ajustes::mostrar(ctx, &mut self.preferencias, &mut self.ajustes)
-            && self.preferencias.guardar().is_err()
-        {
-            // Un archivo de solo lectura no debe impedir usar la app.
+        if ui::ajustes::mostrar(ctx, &mut self.preferencias, &mut self.ajustes) {
+            self.guardar_preferencias();
         }
 
         let mut mensaje_inicio = None;
@@ -638,7 +736,7 @@ impl eframe::App for RustyDialogue {
             self.prefs_pendientes = true;
         }
         if self.prefs_pendientes && !ctx.input(|entrada| entrada.pointer.any_down()) {
-            let _ = self.preferencias.guardar();
+            self.guardar_preferencias();
             self.prefs_pendientes = false;
         }
         if let Pantalla::Editor(editor) = &self.pantalla
@@ -647,7 +745,7 @@ impl eframe::App for RustyDialogue {
         {
             self.preferencias.seguir = editor.seguir;
             self.preferencias.preset_abierto = editor.preset_seleccionado.clone();
-            let _ = self.preferencias.guardar();
+            self.guardar_preferencias();
         }
         if let Some(mensaje) = mensaje_inicio {
             let (tarea, salida) = match &mut self.pantalla {
@@ -707,6 +805,7 @@ impl eframe::App for RustyDialogue {
 }
 
 fn main() -> eframe::Result<()> {
+    instalar_panic_hook();
     eframe::run_native(
         "OpenDialogue",
         rod_app::opciones_ventana(),
@@ -786,6 +885,30 @@ mod tests {
             "soltar no cuenta"
         );
         assert!(!super::alt_f4_pulsado(&[]));
+    }
+
+    #[test]
+    fn cualquier_modal_bloquea_el_teclado() {
+        use super::hay_modal_abierto;
+        assert!(!hay_modal_abierto(false, false, false, false));
+        assert!(hay_modal_abierto(true, false, false, false));
+        assert!(hay_modal_abierto(false, true, false, false));
+        assert!(hay_modal_abierto(false, false, true, false));
+        assert!(hay_modal_abierto(false, false, false, true));
+    }
+
+    #[test]
+    fn mostrar_en_carpeta_senala_el_archivo_salvo_en_linux() {
+        use super::ruta_mostrar_en_carpeta;
+        let ruta = std::path::Path::new("/proyectos/mi.cdp");
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            ruta_mostrar_en_carpeta(ruta),
+            std::path::PathBuf::from("/proyectos"),
+            "xdg-open sobre el .cdp lo abre con la app asociada"
+        );
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(ruta_mostrar_en_carpeta(ruta), ruta.to_path_buf());
     }
 
     #[test]

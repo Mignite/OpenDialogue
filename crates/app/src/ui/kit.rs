@@ -22,6 +22,8 @@ pub enum Icono {
     Cerrar,
     Minimizar,
     Maximizar,
+    /// Ventana maximizada: el mismo botón devuelve el tamaño anterior.
+    Restaurar,
     Ajustes,
     Recientes,
     Inicio2,
@@ -69,6 +71,7 @@ impl Icono {
         Icono::Cerrar,
         Icono::Minimizar,
         Icono::Maximizar,
+        Icono::Restaurar,
         Icono::Ajustes,
         Icono::Recientes,
         Icono::Inicio2,
@@ -116,6 +119,7 @@ pub fn glifo(icono: Icono) -> &'static str {
         Icono::Cerrar => r::X,
         Icono::Minimizar => r::MINUS,
         Icono::Maximizar => r::SQUARE,
+        Icono::Restaurar => r::COPY,
         Icono::Ajustes => r::GEAR,
         Icono::Recientes => r::CLOCK_COUNTER_CLOCKWISE,
         Icono::Inicio2 => r::HOUSE,
@@ -206,24 +210,11 @@ pub fn icon_button(
 /// no puede desbordar el `min_rect` del panel que lo contiene. Hover, active y
 /// foco igual que `icon_button`.
 pub fn icon_button_en(ui: &mut Ui, rect: Rect, icono: Icono, tooltip: &str) -> Response {
-    // El fondo se pinta ANTES del botón: si se pintara después, el rectángulo
-    // taparía el glifo. El estado se lee del puntero sobre el rect explícito.
-    let sobre = ui.rect_contains_pointer(rect);
-    let pulsado = sobre
-        && ui
-            .ctx()
-            .input(|i| i.pointer.button_down(egui::PointerButton::Primary));
-    if sobre {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(tema::RADIO_CONTROL as u8),
-            if pulsado {
-                tema::CONTROL
-            } else {
-                tema::COLOR_HOVER
-            },
-        );
-    }
+    // Hueco reservado para el fondo: se rellena cuando el botón ya existe (su
+    // `hovered()` sí respeta capas modales y popups) y queda debajo del glifo.
+    // Antes se pintaba antes con `rect_contains_pointer`, que no distingue un
+    // modal encima.
+    let fondo = ui.painter().add(egui::Shape::Noop);
     let respuesta = ui.put(
         rect,
         egui::Button::new(
@@ -236,6 +227,20 @@ pub fn icon_button_en(ui: &mut Ui, rect: Rect, icono: Icono, tooltip: &str) -> R
         .corner_radius(CornerRadius::same(tema::RADIO_CONTROL as u8))
         .min_size(rect.size()),
     );
+    if respuesta.hovered() || respuesta.is_pointer_button_down_on() {
+        ui.painter().set(
+            fondo,
+            egui::Shape::rect_filled(
+                rect,
+                CornerRadius::same(tema::RADIO_CONTROL as u8),
+                if respuesta.is_pointer_button_down_on() {
+                    tema::CONTROL
+                } else {
+                    tema::COLOR_HOVER
+                },
+            ),
+        );
+    }
     if respuesta.has_focus() {
         anillo_foco(ui, &respuesta);
     }
@@ -493,12 +498,17 @@ pub fn campo_tiempo(ui: &mut Ui, valor: &mut String, invalido: bool) -> Response
 
 /// Campo de texto que crece con el contenido hasta `alto_max`.
 pub fn campo_texto(ui: &mut Ui, valor: &mut String, alto_max: f32) -> Response {
-    ui.set_max_height(alto_max);
-    ui.add(
-        egui::TextEdit::multiline(valor)
-            .font(tema::fuente(Estilo::Cuerpo))
-            .desired_rows(3),
-    )
+    // El tope es del campo, no del panel: `set_max_height` en el Ui padre
+    // recortaba también todo lo que se dibujara después.
+    ui.scope(|ui| {
+        ui.set_max_height(alto_max);
+        ui.add(
+            egui::TextEdit::multiline(valor)
+                .font(tema::fuente(Estilo::Cuerpo))
+                .desired_rows(3),
+        )
+    })
+    .inner
 }
 
 /// Recuadro punteado para estados vacíos.

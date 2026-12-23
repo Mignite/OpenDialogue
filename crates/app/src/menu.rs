@@ -122,12 +122,10 @@ pub fn mostrar(
                     let fuente_mono = tema::fuente(Estilo::Mono);
                     let ancho_etiqueta = comandos
                         .iter()
+                        // Con el texto completo: `acortar(…, 22)` recortaba
+                        // etiquetas que luego cabían de sobra en el menú.
                         .map(|comando| {
-                            ancho_texto(
-                                ui,
-                                &tema::acortar(textos.comando(*comando), 22),
-                                fuente_base.clone(),
-                            )
+                            ancho_texto(ui, textos.comando(*comando), fuente_base.clone())
                         })
                         .fold(0.0, f32::max)
                         + tema::ESP_20;
@@ -155,9 +153,8 @@ pub fn mostrar(
                                 ui.spacing_mut().item_spacing.x = tema::ESP_12;
                                 let habilitado =
                                     !en_inicio || comandos::disponible_en_inicio(comando);
-                                let etiqueta =
-                                    egui::RichText::new(tema::acortar(textos.comando(comando), 22))
-                                        .font(tema::fuente(Estilo::Base));
+                                let etiqueta = egui::RichText::new(textos.comando(comando))
+                                    .font(tema::fuente(Estilo::Base));
                                 let respuesta = ui.add_enabled(
                                     habilitado,
                                     egui::Button::new(etiqueta)

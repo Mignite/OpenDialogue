@@ -15,6 +15,10 @@ use egui::{Pos2, Rect};
 /// Grosor de la zona sensible, en píxeles físicos; se actualiza cada frame.
 #[cfg(target_os = "windows")]
 static GROSOR_PX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(8);
+/// Ancho de los botones de ventana (minimizar/maximizar/cerrar) en píxeles
+/// físicos: la franja superior les cede el clic.
+#[cfg(target_os = "windows")]
+static ANCHO_BOTONES_PX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 #[cfg(target_os = "windows")]
 static WNDPROC_ANTERIOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -71,6 +75,28 @@ fn borde_en(ventana: Rect, punto: Pos2, grosor: f32) -> Option<Borde> {
     }
 }
 
+/// Hit-test de borde cediendo la franja superior a los botones de ventana.
+/// A alto DPI la franja de redimensionado (8 px lógicos ya escalados) invade
+/// el alto de los botones: ahí el clic debe llegar al botón, no iniciar un
+/// resize.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn borde_fuera_de_botones(
+    ventana: Rect,
+    punto: Pos2,
+    grosor: f32,
+    ancho_botones: f32,
+) -> Option<Borde> {
+    let borde = borde_en(ventana, punto, grosor)?;
+    let en_franja_superior = punto.y - ventana.min.y < grosor;
+    let en_botones = ancho_botones > 0.0 && punto.x > ventana.max.x - ancho_botones;
+    if en_franja_superior && en_botones && matches!(borde, Borde::Superior | Borde::SupDerecho) {
+        // La esquina superior derecha pierde el resize, pero gana el botón:
+        // el borde derecho sigue disponible por debajo de la cabecera.
+        return None;
+    }
+    Some(borde)
+}
+
 /// Instala el subclass una vez. En el resto de plataformas no hace nada:
 /// el marco del sistema ya es redimensionable.
 pub fn mostrar(ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -79,8 +105,11 @@ pub fn mostrar(ctx: &egui::Context, frame: &mut eframe::Frame) {
         use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
         use std::sync::atomic::Ordering;
 
-        GROSOR_PX.store(
-            (8.0 * ctx.pixels_per_point()).round() as i32,
+        let ppp = ctx.pixels_per_point();
+        GROSOR_PX.store((8.0 * ppp).round() as i32, Ordering::Relaxed);
+        ANCHO_BOTONES_PX.store(
+            ((3.0 * crate::ui::tema::ANCHO_BOTON_VENTANA + crate::ui::tema::ESP_12) * ppp).round()
+                as i32,
             Ordering::Relaxed,
         );
         if WNDPROC_ANTERIOR.load(Ordering::Relaxed) == 0
@@ -101,7 +130,7 @@ pub fn mostrar(ctx: &egui::Context, frame: &mut eframe::Frame) {
 
 #[cfg(target_os = "windows")]
 mod win32 {
-    use super::{GROSOR_PX, WNDPROC_ANTERIOR, borde_en};
+    use super::{ANCHO_BOTONES_PX, GROSOR_PX, WNDPROC_ANTERIOR, borde_fuera_de_botones};
     use egui::{Pos2, Rect, Vec2};
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
@@ -129,6 +158,7 @@ mod win32 {
             lparam: isize,
         ) -> Lresult;
         fn GetWindowRect(hwnd: Hwnd, rect: *mut RectWin) -> i32;
+        fn IsZoomed(hwnd: Hwnd) -> i32;
     }
 
     /// Instala el subclass. El cast del puntero de función a `isize` es
@@ -147,7 +177,10 @@ mod win32 {
         lparam: isize,
     ) -> Lresult {
         const WM_NCHITTEST: u32 = 0x0084;
-        if mensaje == WM_NCHITTEST {
+        // Maximizada (o a pantalla completa) no hay borde que arrastrar:
+        // Windows desactiva el resize y devolver HT* dejaría franjas muertas
+        // pegadas a los bordes de la pantalla.
+        if mensaje == WM_NCHITTEST && unsafe { IsZoomed(hwnd) } == 0 {
             let x = (lparam as i32 & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) as i32 & 0xFFFF) as i16 as i32;
             let mut nativa = RectWin::default();
@@ -161,7 +194,8 @@ mod win32 {
                 );
                 let punto = Pos2::new((x - nativa.izquierda) as f32, (y - nativa.arriba) as f32);
                 let grosor = GROSOR_PX.load(Ordering::Relaxed) as f32;
-                if let Some(borde) = borde_en(rect, punto, grosor) {
+                let ancho_botones = ANCHO_BOTONES_PX.load(Ordering::Relaxed) as f32;
+                if let Some(borde) = borde_fuera_de_botones(rect, punto, grosor, ancho_botones) {
                     return borde.codigo_nc();
                 }
             }
@@ -173,7 +207,7 @@ mod win32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Borde, borde_en};
+    use super::{Borde, borde_en, borde_fuera_de_botones};
     use egui::{Rect, pos2, vec2};
 
     fn ventana() -> Rect {
@@ -209,6 +243,32 @@ mod tests {
         assert_eq!(
             borde_en(v, pos2(898.0, 648.0), 8.0),
             Some(Borde::InfDerecho)
+        );
+    }
+
+    #[test]
+    fn la_franja_superior_cede_el_clic_a_los_botones_de_ventana() {
+        let v = ventana();
+        let ancho_botones = 138.0; // 3 botones + margen, en píxeles físicos
+        // Bajo el botón de cerrar: el borde superior ya no intercepta.
+        assert_eq!(
+            borde_fuera_de_botones(v, pos2(880.0, 51.0), 8.0, ancho_botones),
+            None
+        );
+        // A la izquierda de los botones el borde superior sigue vivo.
+        assert_eq!(
+            borde_fuera_de_botones(v, pos2(400.0, 51.0), 8.0, ancho_botones),
+            Some(Borde::Superior)
+        );
+        // Por debajo de la cabecera, el borde derecho no se toca.
+        assert_eq!(
+            borde_fuera_de_botones(v, pos2(898.0, 300.0), 8.0, ancho_botones),
+            Some(Borde::Derecho)
+        );
+        // Sin ancho de botones (aún sin primer frame) todo funciona igual.
+        assert_eq!(
+            borde_fuera_de_botones(v, pos2(880.0, 51.0), 8.0, 0.0),
+            Some(Borde::Superior)
         );
     }
 }

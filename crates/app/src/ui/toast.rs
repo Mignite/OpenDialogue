@@ -39,6 +39,16 @@ impl Toasts {
         if self.avisos.is_empty() {
             return None;
         }
+        // Sin entrada nueva ni animación, egui no repinta solo: sin este
+        // aviso el toast se queda en pantalla para siempre en reposo. Se pide
+        // el repintado que le queda de vida al aviso más viejo.
+        let restante = self
+            .avisos
+            .iter()
+            .map(|(_, _, instante)| vida.saturating_sub(ahora.duration_since(*instante)))
+            .min()
+            .unwrap_or(vida);
+        ctx.request_repaint_after(restante);
         self.deshacer = None;
         let marco = egui::Frame {
             inner_margin: egui::Margin::symmetric(tema::ESP_12 as i8, tema::ESP_8 as i8),
@@ -88,5 +98,22 @@ impl Toasts {
             self.avisos.clear();
         }
         self.deshacer.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Toasts;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn un_aviso_vencido_se_descarta() {
+        let mut toasts = Toasts::default();
+        toasts.push("hola".to_owned(), false);
+        // Envejecer el aviso a mano: el reloj no es inyectable.
+        toasts.avisos[0].2 = Instant::now() - Duration::from_secs(10);
+        let ctx = egui::Context::default();
+        assert!(toasts.mostrar(&ctx, &crate::textos::EN).is_none());
+        assert!(toasts.avisos.is_empty());
     }
 }

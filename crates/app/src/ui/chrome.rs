@@ -43,23 +43,6 @@ pub fn mostrar_acerca_de(ctx: &egui::Context, textos: &Textos, estado: &mut Esta
     if !estado.abierto {
         return;
     }
-    let escape = ctx.input(|entrada| {
-        entrada.events.iter().any(|evento| {
-            matches!(
-                evento,
-                egui::Event::Key {
-                    key: egui::Key::Escape,
-                    pressed: true,
-                    ..
-                }
-            )
-        })
-    });
-    if escape {
-        estado.abierto = false;
-        return;
-    }
-
     let marco = egui::Frame {
         inner_margin: egui::Margin::same(tema::ESP_16 as i8),
         fill: tema::PANEL,
@@ -68,14 +51,10 @@ pub fn mostrar_acerca_de(ctx: &egui::Context, textos: &Textos, estado: &mut Esta
         ..egui::Frame::NONE
     };
     let ancho = (ctx.content_rect().width() * 0.4).clamp(320.0, 440.0);
-    egui::Window::new(textos.about)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(ancho)
-        .max_width(ancho)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+    let modal = egui::Modal::new(egui::Id::new("rod.acerca-de"))
         .frame(marco)
         .show(ctx, |ui| {
+            ui.set_width(ancho);
             ui.horizontal(|ui| {
                 kit::logo(ui, tema::TAMANO_LOGO);
                 ui.add_space(tema::ESP_8);
@@ -113,6 +92,9 @@ pub fn mostrar_acerca_de(ctx: &egui::Context, textos: &Textos, estado: &mut Esta
                     .color(tema::TEXTO_3),
             );
         });
+    if modal.should_close() {
+        estado.abierto = false;
+    }
 }
 
 /// Color del punto de estado delante de «Saved»/«Unsaved».
@@ -162,7 +144,7 @@ pub fn mostrar(
                 // arrastre toma todo el ancho, los botones se salen del rect.
                 let ancho_botones = 3.0 * tema::ANCHO_BOTON_VENTANA + tema::ESP_12;
                 let ancho_arrastre = (ui.available_width() - ancho_botones).max(tema::ESP_4);
-                let (_franja, respuesta) = ui.allocate_exact_size(
+                let (franja, respuesta) = ui.allocate_exact_size(
                     egui::vec2(ancho_arrastre, tema::ALTO_CABECERA - tema::ESP_8),
                     egui::Sense::click_and_drag(),
                 );
@@ -188,10 +170,14 @@ pub fn mostrar(
                     } else {
                         format!("{} · {}", tema::acortar(proyecto, 40), textos.guardado)
                     };
-                    let contador = contador_sin_asignar(estado.sin_asignar, textos);
-                    // Centro real de la ventana, no de la franja de arrastre:
-                    // la franja empieza tras los menús y acababa desplazando
-                    // el título hacia la derecha.
+                    // Solo la franja de arrastre está libre entre los menús y
+                    // los botones: el título se centra en la ventana pero se
+                    // acota a esa franja y se recorta si no cabe, en vez de
+                    // pintarse encima de unos u otros.
+                    let zona = egui::Rect::from_min_max(
+                        egui::pos2(franja.min.x + tema::ESP_12, franja.top()),
+                        egui::pos2(franja.max.x - tema::ESP_8, franja.bottom()),
+                    );
                     let centro = ui.max_rect().center();
                     let fuente_titulo = tema::fuente(Estilo::Pequeno);
                     // `len() * size * 0,5` fallaba con títulos no ASCII: la
@@ -202,12 +188,28 @@ pub fn mostrar(
                             .size()
                             .x
                     };
-                    let ancho_titulo = medir(&texto);
-                    // Contador: hueco + punto de 8 px + hueco + texto.
-                    let ancho_contador = contador.as_deref().map_or(0.0, |contador| {
+                    let ancho_contador = |contador: &str| {
+                        // Hueco + punto de 8 px + hueco + texto.
                         tema::ESP_8 + tema::ESP_8 + tema::ESP_4 + medir(contador)
-                    });
-                    let x0 = centro.x - (ancho_titulo + ancho_contador) * 0.5;
+                    };
+                    let mut texto = texto;
+                    let mut ancho_titulo = medir(&texto);
+                    let mut contador = contador_sin_asignar(estado.sin_asignar, textos);
+                    if let Some(c) = contador.as_deref()
+                        && ancho_titulo + ancho_contador(c) > zona.width()
+                    {
+                        // El contador es secundario: cede antes que el nombre.
+                        contador = None;
+                    }
+                    if ancho_titulo > zona.width() {
+                        texto = acortar_a(&texto, zona.width(), medir);
+                        ancho_titulo = medir(&texto);
+                        contador = None;
+                    }
+                    let ancho_total =
+                        ancho_titulo + contador.as_deref().map_or(0.0, ancho_contador);
+                    let x0 = (centro.x - ancho_total * 0.5)
+                        .clamp(zona.min.x, (zona.max.x - ancho_total).max(zona.min.x));
                     ui.painter().circle_filled(
                         egui::pos2(x0 - tema::ESP_8, centro.y),
                         tema::ESP_4,
@@ -239,15 +241,27 @@ pub fn mostrar(
                     }
                 }
 
+                let maximizado = ctx.input(|entrada| entrada.viewport().maximized.unwrap_or(false));
                 ui.spacing_mut().item_spacing.x = 0.0;
                 boton_ventana(ui, Icono::Minimizar, textos.minimizar, || {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 });
-                boton_ventana(ui, Icono::Maximizar, textos.maximizar, || {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
-                        !ctx.input(|entrada| entrada.viewport().maximized.unwrap_or(false)),
-                    ));
-                });
+                boton_ventana(
+                    ui,
+                    if maximizado {
+                        Icono::Restaurar
+                    } else {
+                        Icono::Maximizar
+                    },
+                    if maximizado {
+                        textos.restore
+                    } else {
+                        textos.maximizar
+                    },
+                    || {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximizado));
+                    },
+                );
                 boton_ventana(ui, Icono::Cerrar, textos.cerrar_ventana, || {
                     // Siempre por el comando: con cambios pide confirmación
                     // en el editor; limpio, sale sin preguntar.
@@ -256,6 +270,22 @@ pub fn mostrar(
             });
         });
     elegido
+}
+
+/// Recorta `texto` con elipsis hasta que `medir` no supere `max_ancho`.
+/// La cabecera cambia de ancho con la ventana: se mide, no se estima.
+fn acortar_a(texto: &str, max_ancho: f32, medir: impl Fn(&str) -> f32) -> String {
+    if medir(texto) <= max_ancho {
+        return texto.to_owned();
+    }
+    let mut corto = texto.to_owned();
+    while corto.pop().is_some() {
+        let con_puntos = format!("{corto}…");
+        if medir(&con_puntos) <= max_ancho {
+            return con_puntos;
+        }
+    }
+    String::new()
 }
 
 /// Botón de ventana sin caja en reposo: solo el glifo. El realce es un chip
@@ -304,4 +334,27 @@ fn boton_ventana(ui: &mut egui::Ui, icono: Icono, tooltip: &str, accion: impl Fn
     let _ = respuesta.on_hover_ui(|ui| {
         ui.label(egui::RichText::new(tooltip).font(tema::fuente(Estilo::Base)));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::acortar_a;
+
+    /// Medidor de mentira: cada carácter mide 10 px.
+    fn medir(texto: &str) -> f32 {
+        texto.chars().count() as f32 * 10.0
+    }
+
+    #[test]
+    fn el_titulo_cabe_y_no_se_toca() {
+        assert_eq!(acortar_a("hola", 100.0, medir), "hola");
+    }
+
+    #[test]
+    fn el_titulo_largo_se_recorta_con_elipsis_al_ancho_libre() {
+        let recortado = acortar_a("hola mundo largo", 50.0, medir);
+        assert!(recortado.ends_with('…'), "{recortado:?}");
+        assert!(medir(&recortado) <= 50.0, "{recortado:?}");
+        assert_eq!(acortar_a("hola", 0.0, medir), "");
+    }
 }

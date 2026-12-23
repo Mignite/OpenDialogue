@@ -1,6 +1,6 @@
 //! Capa modal de Ajustes: idioma y atajos reasignables.
 
-use egui::{Event, Key, RichText, Vec2};
+use egui::{Event, Key, RichText};
 
 use crate::comandos::{Atajo, Comando, Conflicto};
 use crate::preferencias::Preferencias;
@@ -70,15 +70,11 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
     let textos = idioma_inicial.textos();
     let mut cambiado = false;
 
-    // Velo oscuro: la capa no es una pantalla, el proyecto sigue ahí detrás.
-    ctx.layer_painter(egui::LayerId::background()).rect_filled(
-        ctx.content_rect(),
-        0.0,
-        egui::Color32::from_black_alpha(115),
-    );
-
     // Captura de teclado antes de pintar: una pulsación async no se pierde.
     let eventos: Vec<Event> = ctx.input(|entrada| entrada.events.clone());
+    // El Escape que cancela la captura no debe además cerrar la capa: se
+    // recuerda el estado de antes, porque el bucle de captura lo limpia.
+    let estaba_capturando = estado.capturando.is_some();
     if let Some(comando) = estado.capturando {
         for evento in &eventos {
             if let Event::Key {
@@ -125,7 +121,7 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
                 ..
             }
         )
-    }) && estado.capturando.is_none()
+    }) && !estaba_capturando
     {
         cerrar(estado);
     }
@@ -145,14 +141,33 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
         fill: tema::PANEL,
         stroke: egui::Stroke::new(tema::GROSOR_BORDE, tema::BORDE_CONTROL),
     };
-    let respuesta = egui::Window::new(textos.ajustes)
-        .collapsible(false)
-        .resizable(false)
-        .movable(false)
-        .fixed_size(Vec2::new(ancho, alto))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+    let modal = egui::Modal::new(egui::Id::new("rod.ajustes"))
+        // Mismo velo que pintaba la capa a mano, ahora como fondo real del
+        // modal: bloquea el clic, no solo lo oscurece.
+        .backdrop_color(egui::Color32::from_black_alpha(115))
         .frame(marco)
         .show(ctx, |ui| {
+            ui.set_width(ancho);
+            ui.set_height(alto);
+            ui.horizontal(|ui| {
+                // Solo el tamaño: las familias con nombre (Medium/SemiBold)
+                // no están registradas en los tests que no aplican el tema.
+                ui.label(
+                    RichText::new(textos.ajustes)
+                        .font(egui::FontId::proportional(
+                            tema::fuente(Estilo::Subtitulo).size,
+                        ))
+                        .color(tema::TEXTO),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::icon_button(ui, Icono::Cerrar, false, textos.cerrar_ventana, None)
+                        .clicked()
+                    {
+                        cerrar(estado);
+                    }
+                });
+            });
+            ui.add_space(tema::ESP_8);
             ui.horizontal(|ui| {
                 for (pestana, etiqueta) in [
                     (Pestana::Atajos, textos.pestana_atajos),
@@ -177,17 +192,14 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
                     if r.has_focus() {
                         kit::anillo_foco(ui, &r);
                     }
-                    if r.clicked() {
+                    if r.clicked() && estado.pestana != pestana {
+                        // Cambiar de pestaña abandona la captura: la tecla
+                        // siguiente sería para una lista que ya no se ve.
+                        estado.capturando = None;
+                        estado.conflicto = None;
                         estado.pestana = pestana;
                     }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if kit::icon_button(ui, Icono::Cerrar, false, textos.cerrar_ventana, None)
-                        .clicked()
-                    {
-                        cerrar(estado);
-                    }
-                });
             });
             ui.separator();
 
@@ -245,10 +257,17 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
                         );
                     });
                     if let Some((otro, atajo)) = estado.conflicto {
+                        // El nombre visible del comando, no su variante de
+                        // depuración (`{otro:?}` mostraba `Deshacer` entre
+                        // comillas de Rust, ilegible y sin traducir).
                         ui.label(
-                            RichText::new(format!("{} {otro:?} · {atajo}", textos.intercambiar))
-                                .font(tema::fuente(Estilo::Pequeno))
-                                .color(tema::ERROR_TEXTO),
+                            RichText::new(format!(
+                                "{} {} · {atajo}",
+                                textos.intercambiar,
+                                textos.comando(otro)
+                            ))
+                            .font(tema::fuente(Estilo::Pequeno))
+                            .color(tema::ERROR_TEXTO),
                         );
                         let r = ui.add(
                             egui::Button::new(
@@ -400,25 +419,67 @@ pub fn mostrar(ctx: &egui::Context, prefs: &mut Preferencias, estado: &mut Estad
             }
         });
 
-    // Clic fuera para cerrar. Se descarta mientras siga en curso el clic que
-    // abrió la capa: si no, abrir desde el menú con el ratón la cerraba al
-    // soltar el botón.
+    // Clic en el fondo para cerrar. Se descarta mientras siga en curso el
+    // clic que abrió la capa: si no, abrir desde el menú con el ratón la
+    // cerraba al soltar el botón.
     if estado.ignorar_clic {
         estado.ignorar_clic =
             ctx.input(|entrada| entrada.pointer.any_down() || entrada.pointer.any_click());
     }
-    if let Some(respuesta) = respuesta {
-        let clic_fuera = !estado.ignorar_clic
-            && ctx.input(|entrada| {
-                entrada.pointer.button_clicked(egui::PointerButton::Primary)
-                    && entrada
-                        .pointer
-                        .latest_pos()
-                        .is_some_and(|pos| !respuesta.response.rect.contains(pos))
-            });
-        if clic_fuera {
-            cerrar(estado);
-        }
+    if !estado.ignorar_clic && modal.backdrop_response.clicked() {
+        cerrar(estado);
     }
     cambiado
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EstadoAjustes, Pestana};
+    use crate::comandos::Comando;
+    use crate::preferencias::Preferencias;
+    use egui_kittest::kittest::Queryable;
+
+    /// Capa abierta en la pestaña de atajos con el buscador en «Undo»: una
+    /// sola fila, para que «Change» sea único.
+    fn harness() -> egui_kittest::Harness<'static, (Preferencias, EstadoAjustes)> {
+        let mut estado = EstadoAjustes::default();
+        estado.abrir();
+        estado.pestana = Pestana::Atajos;
+        estado.busqueda = "Undo".into();
+        egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1440.0, 900.0))
+            .build_state(
+                |ctx, (prefs, estado): &mut (Preferencias, EstadoAjustes)| {
+                    let _ = super::mostrar(ctx, prefs, estado);
+                },
+                (Preferencias::default(), estado),
+            )
+    }
+
+    #[test]
+    fn escape_cancela_la_captura_sin_cerrar_la_capa() {
+        let mut h = harness();
+        h.get_by_label("Change").click();
+        h.run();
+        assert_eq!(h.state().1.capturando, Some(Comando::Deshacer));
+        h.key_press(egui::Key::Escape);
+        h.run();
+        assert!(h.state().1.capturando.is_none());
+        assert!(
+            h.state().1.abierto,
+            "el Escape que cancela la captura cerró la capa entera"
+        );
+    }
+
+    #[test]
+    fn cambiar_de_pestana_abandona_la_captura() {
+        let mut h = harness();
+        h.get_by_label("Change").click();
+        h.run();
+        assert!(h.state().1.capturando.is_some());
+        h.get_by_label("Language").click();
+        h.run();
+        assert_eq!(h.state().1.pestana, Pestana::Idioma);
+        assert!(h.state().1.capturando.is_none());
+    }
 }

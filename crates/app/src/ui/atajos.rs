@@ -1,6 +1,6 @@
 //! Panel de atajos de teclado (`?` / F1).
 
-use egui::{Event, Key, RichText};
+use egui::RichText;
 
 use crate::comandos::{Comando, MapaAtajos, Seccion};
 use crate::textos::Textos;
@@ -31,20 +31,6 @@ pub fn mostrar(
     if !estado.abierto {
         return;
     }
-    let eventos: Vec<Event> = ctx.input(|entrada| entrada.events.clone());
-    if eventos.iter().any(|evento| {
-        matches!(
-            evento,
-            Event::Key {
-                key: Key::Escape,
-                pressed: true,
-                ..
-            }
-        )
-    }) {
-        estado.abierto = false;
-        return;
-    }
 
     // Tamaño derivado de la ventana, con topes del tema para que no se coma
     // la pantalla ni quede ilegible en las medidas pequeñas.
@@ -59,14 +45,21 @@ pub fn mostrar(
         corner_radius: egui::CornerRadius::same(tema::RADIO_SUPERFICIE as u8),
         ..egui::Frame::NONE
     };
-    egui::Window::new(textos.comando(Comando::Ayuda))
-        .collapsible(false)
-        .resizable(false)
-        .fixed_size(egui::vec2(ancho, alto))
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+    let modal = egui::Modal::new(egui::Id::new("rod.atajos"))
         .frame(marco)
         .show(ctx, |ui| {
+            ui.set_width(ancho);
+            ui.set_height(alto);
             ui.horizontal(|ui| {
+                // Solo el tamaño: las familias con nombre (Medium/SemiBold)
+                // no están registradas en los tests que no aplican el tema.
+                ui.label(
+                    RichText::new(textos.comando(Comando::Ayuda))
+                        .font(egui::FontId::proportional(
+                            tema::fuente(Estilo::Subtitulo).size,
+                        ))
+                        .color(tema::TEXTO),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if kit::icon_button(ui, Icono::Cerrar, false, textos.cerrar_ventana, None)
                         .clicked()
@@ -75,6 +68,7 @@ pub fn mostrar(
                     }
                 });
             });
+            ui.add_space(tema::ESP_8);
             let fuente_base = tema::fuente(Estilo::Base);
             let ancho_etiqueta = Comando::todas()
                 .iter()
@@ -117,13 +111,6 @@ pub fn mostrar(
                                         .atajo(*comando)
                                         .map(|atajo| atajo.to_string())
                                         .unwrap_or_else(|| textos.sin_atajo.to_owned());
-                                    // `?` es ambiguo en la fuente mono: se explicita
-                                    // con la clave «None»/«Sin atajo».
-                                    let atajo: &str = if atajo == "?" {
-                                        textos.sin_atajo
-                                    } else {
-                                        atajo.as_str()
-                                    };
                                     ui.label(
                                         RichText::new(atajo)
                                             .font(tema::fuente(Estilo::Mono))
@@ -142,6 +129,11 @@ pub fn mostrar(
                 estado.abierto = false;
             }
         });
+    // Escape o clic en el velo cierran el panel. `should_close` solo consume
+    // el Escape si este es el modal de arriba.
+    if modal.should_close() {
+        estado.abierto = false;
+    }
 }
 
 fn nombre_seccion(seccion: Seccion, textos: &Textos) -> &'static str {

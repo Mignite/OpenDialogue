@@ -133,25 +133,25 @@ pub fn fuentes_del_sistema() -> Vec<String> {
     nombres
 }
 
+/// Id del conjunto de familias ya registradas en un `egui::Context`.
+const ID_REGISTRADAS: &str = "rod.fuentes-registradas";
+
 /// Registra en egui las familias visibles del panel, una sola vez por lote.
+///
+/// El registro vive en los datos del `Context`, no en un estático global:
+/// un segundo contexto (tests, otra ventana) empieza vacío en vez de creer
+/// que ya tiene fuentes que nunca recibió. Una familia que no se pudo cargar
+/// no se marca: el siguiente intento la vuelve a probar.
 pub fn registrar_fuentes(ctx: &egui::Context, nombres: &[String]) {
-    static REGISTRADAS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-        std::sync::OnceLock::new();
-    let registradas =
-        REGISTRADAS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
-    let nuevas: Vec<String> = {
-        let mut vistas = registradas.lock().unwrap();
-        nombres
-            .iter()
-            .filter(|nombre| !nombre.is_empty() && vistas.insert((*nombre).clone()))
-            .cloned()
-            .collect()
-    };
-    if nuevas.is_empty() {
-        return;
-    }
+    let registradas: std::collections::HashSet<String> = ctx
+        .data(|datos| datos.get_temp(egui::Id::new(ID_REGISTRADAS)))
+        .unwrap_or_default();
     let mut defs = ctx.fonts(|fuentes| fuentes.definitions().clone());
-    for nombre in &nuevas {
+    let mut nuevas = Vec::new();
+    for nombre in nombres {
+        if nombre.is_empty() || registradas.contains(nombre) || nuevas.contains(nombre) {
+            continue;
+        }
         let Some(id) = base_del_sistema().query(&fontdb::Query {
             families: &[fontdb::Family::Name(nombre)],
             ..Default::default()
@@ -174,8 +174,21 @@ pub fn registrar_fuentes(ctx: &egui::Context, nombres: &[String]) {
             egui::FontFamily::Name(nombre.clone().into()),
             vec![clave, "inter-regular".into(), "phosphor".into()],
         );
+        nuevas.push(nombre.clone());
+    }
+    if nuevas.is_empty() {
+        return;
     }
     ctx.set_fonts(defs);
+    // Se marca después del `set_fonts`: lo que falló antes no queda como
+    // hecho y se reintenta en la siguiente llamada.
+    ctx.data_mut(|datos| {
+        let mut vistas: std::collections::HashSet<String> = datos
+            .get_temp(egui::Id::new(ID_REGISTRADAS))
+            .unwrap_or_default();
+        vistas.extend(nuevas);
+        datos.insert_temp(egui::Id::new(ID_REGISTRADAS), vistas);
+    });
 }
 
 #[cfg(test)]
@@ -211,5 +224,29 @@ mod tests {
             "la mono no se cargó"
         );
         let _ = medir(Peso::SemiBold);
+    }
+
+    #[test]
+    fn una_familia_que_no_carga_no_se_marca_y_se_puede_reintentar() {
+        let ctx = egui::Context::default();
+        instalar(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+        let fantasma = "FamiliaQueNoExiste-1234".to_owned();
+        registrar_fuentes(&ctx, std::slice::from_ref(&fantasma));
+        let registradas: std::collections::HashSet<String> = ctx
+            .data(|datos| datos.get_temp(egui::Id::new(ID_REGISTRADAS)))
+            .unwrap_or_default();
+        assert!(
+            !registradas.contains(&fantasma),
+            "una familia que no se cargó quedó marcada y no se reintenta"
+        );
+        // El registro es por contexto: otro contexto no hereda nada.
+        let otro = egui::Context::default();
+        instalar(&otro);
+        let _ = otro.run(Default::default(), |_| {});
+        let en_otro: std::collections::HashSet<String> = otro
+            .data(|datos| datos.get_temp(egui::Id::new(ID_REGISTRADAS)))
+            .unwrap_or_default();
+        assert!(en_otro.is_empty());
     }
 }

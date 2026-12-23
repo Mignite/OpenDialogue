@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use crate::recientes::Reciente;
 use crate::recovery_io::AvisoRecovery;
@@ -22,19 +23,61 @@ pub enum OrdenRecientes {
     Lineas,
 }
 
+/// Aviso de la pantalla de inicio. Lo que necesita traducción se guarda como
+/// dato (la ruta) y la vista lo compone con `Textos`: el modelo no conoce el
+/// idioma.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Aviso {
+    /// Mensaje ya compuesto (errores de apertura que vienen del sistema).
+    Texto(String),
+    /// Se intentó abrir un archivo que no es un video soportado.
+    ArchivoInvalido(PathBuf),
+}
+
+impl From<String> for Aviso {
+    fn from(texto: String) -> Self {
+        Self::Texto(texto)
+    }
+}
+
+/// Resultado de la decodificación que deja el hilo de la miniatura.
+#[derive(Default)]
+pub enum CargaMiniatura {
+    /// El hilo todavía no terminó.
+    #[default]
+    Pendiente,
+    /// Imagen decodificada, lista para subir a la GPU.
+    Lista(egui::ColorImage),
+    /// No se pudo decodificar: la tarjeta pasa a `Ausente` y no reintenta.
+    Fallo,
+}
+
+/// Miniatura de una tarjeta reciente. El PNG se decodifica en un hilo y la
+/// textura se sube cuando llega: `image::open` en el hilo de la UI congelaba
+/// el frame con muchos recientes.
+#[derive(Clone)]
+pub enum Miniatura {
+    /// Se comprobó el disco y no hay PNG: no se vuelve a mirar cada frame.
+    Ausente,
+    /// Decodificación en curso; el hilo deja aquí el resultado y pide repintado.
+    Cargando(Arc<Mutex<CargaMiniatura>>),
+    /// Ya subida a la GPU.
+    Lista(egui::TextureHandle),
+}
+
 #[derive(Clone)]
 pub struct EstadoInicio {
     pub recientes: Vec<Reciente>,
     pub expandido: bool,
     pub aviso: Option<AvisoRecovery>,
-    pub mensaje: Option<String>,
+    pub mensaje: Option<Aviso>,
     pub orden: OrdenRecientes,
     /// Índice de la tarjeta con el foco del teclado.
     pub destacado: Option<usize>,
     /// Incluir proyectos con cero líneas en la lista.
     pub mostrar_vacios: bool,
-    /// Miniaturas ya subidas a la GPU, una por proyecto.
-    pub miniaturas: HashMap<PathBuf, egui::TextureHandle>,
+    /// Miniatura de cada proyecto (textura, carga en curso o ausencia).
+    pub miniaturas: HashMap<PathBuf, Miniatura>,
 }
 
 impl EstadoInicio {
@@ -96,21 +139,18 @@ pub fn mostrar_ver_todos(recientes: &[Reciente]) -> bool {
     recientes.len() > 3
 }
 
-pub const MENSAJE_ARCHIVO_INVALIDO: &str =
-    "No se pudo abrir notas.txt. Usa un video MP4, MKV, MOV o WebM.";
-
 /// Solo tres recientes hasta que el usuario pide `Ver todos`.
 pub fn cantidad_visible(total: usize, expandido: bool) -> usize {
     if expandido { total } else { total.min(3) }
 }
 
-/// Extensiones que el menú acepta. Es un filtro de interfaz: mpv decide si el
-/// archivo abre de verdad.
+/// Extensiones que el menú acepta (las mismas del diálogo, `.avi` incluido).
+/// Es un filtro de interfaz: mpv decide si el archivo abre de verdad.
 fn es_video(ruta: &Path) -> bool {
     ruta.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            ["mp4", "mkv", "mov", "webm"]
+            ["mp4", "mkv", "mov", "webm", "avi"]
                 .iter()
                 .any(|valida| extension.eq_ignore_ascii_case(valida))
         })
@@ -123,7 +163,7 @@ pub fn update(estado: &mut EstadoInicio, mensaje: MensajeInicio) -> (Tarea, Opti
                 estado.mensaje = None;
                 (Tarea::Ninguna, Some(Salida::Video(ruta)))
             } else {
-                estado.mensaje = Some(MENSAJE_ARCHIVO_INVALIDO.into());
+                estado.mensaje = Some(Aviso::ArchivoInvalido(ruta));
                 (Tarea::Ninguna, None)
             }
         }
@@ -133,7 +173,7 @@ pub fn update(estado: &mut EstadoInicio, mensaje: MensajeInicio) -> (Tarea, Opti
             if es_video(&ruta) {
                 (Tarea::Ninguna, Some(Salida::Video(ruta)))
             } else {
-                estado.mensaje = Some(MENSAJE_ARCHIVO_INVALIDO.into());
+                estado.mensaje = Some(Aviso::ArchivoInvalido(ruta));
                 (Tarea::Ninguna, None)
             }
         }
@@ -214,17 +254,29 @@ mod tests {
     }
 
     #[test]
-    fn soltar_extension_no_valida_usa_el_copy_de_la_spec() {
+    fn soltar_extension_no_valida_avisa_con_la_ruta_real() {
         let mut estado = super::nuevo(Vec::new(), None);
         let (_tarea, salida) = super::update(
             &mut estado,
             super::MensajeInicio::ArchivoSoltado(PathBuf::from("notas.txt")),
         );
         assert!(salida.is_none());
+        // El nombre sale del archivo soltado, no de un literal fijo, y el
+        // texto lo compone la vista con `Textos` (el modelo no sabe idioma).
         assert_eq!(
-            estado.mensaje.as_deref(),
-            Some("No se pudo abrir notas.txt. Usa un video MP4, MKV, MOV o WebM.")
+            estado.mensaje,
+            Some(super::Aviso::ArchivoInvalido(PathBuf::from("notas.txt")))
         );
+    }
+
+    #[test]
+    fn soltar_avi_abre_el_editor_igual_que_el_dialogo() {
+        let mut estado = super::nuevo(Vec::new(), None);
+        let (_tarea, salida) = super::update(
+            &mut estado,
+            super::MensajeInicio::ArchivoSoltado(PathBuf::from("clip.AVI")),
+        );
+        assert!(matches!(salida, Some(super::Salida::Video(_))));
     }
 
     #[test]

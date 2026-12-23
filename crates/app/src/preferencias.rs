@@ -86,6 +86,16 @@ impl Default for Preferencias {
     }
 }
 
+/// Acota el límite de CPS leído del disco. Un valor no finito (JSON corrupto)
+/// no se deja pasar: `NaN.clamp` devuelve NaN y rompería el slider y el marcado.
+fn limite_cps(valor: f32) -> f32 {
+    if valor.is_finite() {
+        valor.clamp(5.0, 60.0)
+    } else {
+        crate::ui::tema::CPS_MAXIMO
+    }
+}
+
 impl Preferencias {
     /// Ruta canónica. No se cambia: moverla huérfanaría recientes y presets.
     pub fn ruta() -> PathBuf {
@@ -118,7 +128,7 @@ impl Preferencias {
             atajos: MapaAtajos::desde_guardadas(&datos.atajos),
             cps_avisos: datos.cps_avisos,
             // Un valor corrupto no debe romper el marcado: se acota.
-            cps_limite: datos.cps_limite.clamp(5.0, 60.0),
+            cps_limite: limite_cps(datos.cps_limite),
         }
     }
 
@@ -196,5 +206,25 @@ mod tests {
         std::fs::write(&roto, "{\"cps_limite\": -3.0}").expect("json roto");
         assert!(Preferencias::cargar_en(&roto).cps_limite >= 5.0);
         let _ = std::fs::remove_file(&roto);
+    }
+
+    #[test]
+    fn un_limite_no_finito_cae_al_maximo_en_vez_de_propagarse() {
+        // `NaN.clamp(5, 60)` devuelve NaN: dejarlo pasar rompe el slider.
+        assert_eq!(
+            super::limite_cps(f32::NAN),
+            super::super::ui::tema::CPS_MAXIMO
+        );
+        assert_eq!(
+            super::limite_cps(f32::INFINITY),
+            super::super::ui::tema::CPS_MAXIMO
+        );
+        assert_eq!(
+            super::limite_cps(f32::NEG_INFINITY),
+            super::super::ui::tema::CPS_MAXIMO
+        );
+        assert_eq!(super::limite_cps(0.0), 5.0);
+        assert_eq!(super::limite_cps(100.0), 60.0);
+        assert_eq!(super::limite_cps(25.0), 25.0);
     }
 }

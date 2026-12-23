@@ -28,8 +28,10 @@ pub enum RespuestaDialogo {
 
 pub fn pedir_video(tx: Sender<RespuestaDialogo>) {
     std::thread::spawn(move || {
+        // Las mismas extensiones que acepta `inicio::es_video` (y que mpv
+        // puede abrir): si el diálogo las ofrece, soltarlas también vale.
         let ruta = rfd::FileDialog::new()
-            .add_filter("Video", &["mp4", "mkv", "mov", "webm"])
+            .add_filter("Video", &["mp4", "mkv", "mov", "webm", "avi"])
             .pick_file();
         let _ = tx.send(RespuestaDialogo::Video(ruta));
     });
