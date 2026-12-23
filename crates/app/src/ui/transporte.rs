@@ -24,6 +24,35 @@ pub fn ancho_grupo_derecho() -> f32 {
         + tema::ESP_8
 }
 
+/// Pares de captions que se solapan, incluyendo los anidados (una línea corta
+/// dentro de otra larga) y sin depender del orden del proyecto: se ordenan por
+/// inicio y se llevan los finales vivos ordenados. `windows(2)` solo veía
+/// vecinos consecutivos y se perdía justo esos casos.
+fn contar_solapes(captions: &[rod_core::Caption]) -> usize {
+    let mut por_inicio: Vec<(f64, f64)> = captions.iter().map(|c| (c.inicio, c.fin)).collect();
+    por_inicio.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut finales: Vec<f64> = Vec::new();
+    let mut solapes = 0;
+    for (inicio, fin) in por_inicio {
+        let cerrados = finales.partition_point(|&final_| final_ <= inicio);
+        finales.drain(..cerrados);
+        solapes += finales.len();
+        let pos = finales.partition_point(|&final_| final_ < fin);
+        finales.insert(pos, fin);
+    }
+    solapes
+}
+
+/// Paso de un cuadro. `fps` sale del reproductor; sin dato fiable se mantiene
+/// el 0.04 s de siempre (25 fps).
+pub fn paso_de_cuadro(fps: f64) -> f64 {
+    if fps.is_finite() && fps > 0.0 {
+        1.0 / fps
+    } else {
+        0.04
+    }
+}
+
 pub fn mostrar(
     ui: &mut egui::Ui,
     state: &mut EditorApp,
@@ -40,13 +69,15 @@ pub fn mostrar(
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = tema::ESP_4;
 
-        let inicio = atajo(Comando::NudgeIzquierda);
+        let paso = paso_de_cuadro(state.fps);
+        // Inicio/Fin no tienen comando registrado: mostrar el de Nudge
+        // prometía un atajo que no hace esto.
         if kit::icon_button(
             ui,
             Icono::Inicio,
             false,
             textos.inicio_transporte,
-            Some(&inicio),
+            Some(textos.sin_atajo),
         )
         .clicked()
         {
@@ -62,7 +93,7 @@ pub fn mostrar(
         )
         .clicked()
         {
-            mensajes.push(MensajeEditor::Step(-0.04));
+            mensajes.push(MensajeEditor::Step(-paso));
         }
 
         let reproducir = atajo(Comando::ReproducirPausa);
@@ -112,10 +143,17 @@ pub fn mostrar(
         )
         .clicked()
         {
-            mensajes.push(MensajeEditor::Step(0.04));
+            mensajes.push(MensajeEditor::Step(paso));
         }
-        let fin = atajo(Comando::NudgeDerecha);
-        if kit::icon_button(ui, Icono::Fin, false, textos.fin_transporte, Some(&fin)).clicked() {
+        if kit::icon_button(
+            ui,
+            Icono::Fin,
+            false,
+            textos.fin_transporte,
+            Some(textos.sin_atajo),
+        )
+        .clicked()
+        {
             mensajes.push(MensajeEditor::Step(state.duration));
         }
 
@@ -265,11 +303,7 @@ pub fn barra_estado(ui: &mut egui::Ui, state: &EditorApp, textos: &Textos) {
                 textos.lineas(state.editor.proyecto().captions.len()),
                 textos.hablantes(state.editor.proyecto().hablantes.len()),
                 {
-                    let captions = &state.editor.proyecto().captions;
-                    let solapes = captions
-                        .windows(2)
-                        .filter(|par| par[1].inicio < par[0].fin)
-                        .count();
+                    let solapes = contar_solapes(&state.editor.proyecto().captions);
                     textos.solapes(solapes)
                 }
             ))
@@ -293,4 +327,50 @@ pub fn barra_estado(ui: &mut egui::Ui, state: &EditorApp, textos: &Textos) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{contar_solapes, paso_de_cuadro};
+    use rod_core::Caption;
+
+    fn caption(id: &str, inicio: f64, fin: f64) -> Caption {
+        Caption {
+            id: id.into(),
+            inicio,
+            fin,
+            texto: String::new(),
+            hablante_id: None,
+        }
+    }
+
+    #[test]
+    fn contar_solapes_ve_los_pares_anidados_y_no_depende_del_orden() {
+        let captions = vec![
+            caption("a", 3.0, 4.0),
+            caption("b", 0.0, 10.0),
+            caption("c", 1.0, 2.0),
+            caption("d", 4.0, 5.0),
+        ];
+        // b solapa con a, c y d (anidados incluidos); a y c no se tocan y a
+        // termina justo donde empieza d.
+        assert_eq!(contar_solapes(&captions), 3);
+    }
+
+    #[test]
+    fn sin_solapes_cuenta_cero_y_los_contiguos_no_cuentan() {
+        let captions = vec![
+            caption("a", 0.0, 1.0),
+            caption("b", 1.0, 2.0),
+            caption("c", 2.0, 3.0),
+        ];
+        assert_eq!(contar_solapes(&captions), 0);
+    }
+
+    #[test]
+    fn el_paso_de_cuadro_usa_el_fps_real_con_fallback() {
+        assert!((paso_de_cuadro(30.0) - 1.0 / 30.0).abs() < 1e-12);
+        assert_eq!(paso_de_cuadro(0.0), 0.04);
+        assert_eq!(paso_de_cuadro(f64::NAN), 0.04);
+    }
 }

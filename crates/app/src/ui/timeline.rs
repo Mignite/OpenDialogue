@@ -228,8 +228,8 @@ pub fn toolbar(
 
             // Zoom pegado al borde derecho.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let maxima =
-                    Vista::escala_maxima(state.duration, state.ancho_timeline).max(state.vista.escala);
+                let maxima = Vista::escala_maxima(state.duration, state.ancho_timeline)
+                    .max(state.vista.escala);
                 let mut zoom = slider_desde_zoom(state.vista.escala, maxima);
                 let slider = ui.add_sized(
                     Vec2::new(tema::ANCHO_SLIDER_ZOOM, tema::ALTO_CHIP),
@@ -424,14 +424,19 @@ pub fn color_borde_clip(
     })
 }
 
-/// Paso de regla redondo: 0,5 / 1 / 2 / 5 / 10 s según el zoom.
+/// Paso de regla redondo: 0,5 / 1 / 2 / 5 / 10 s… hasta días según el zoom. La
+/// escalera no se queda en un minuto: en vídeos largos alejados al encaje, un
+/// paso fijo de 60 s deja las etiquetas pegadas unas a otras.
 fn paso_de_regla(escala: f64) -> f64 {
-    for paso in [0.5, 1.0, 2.0, 5.0, 10.0, 30.0] {
+    for paso in [
+        0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0, 7200.0, 14400.0,
+        28800.0, 86400.0,
+    ] {
         if paso / escala >= 70.0 {
             return paso;
         }
     }
-    60.0
+    86400.0
 }
 
 /// Un carril tal como se ve: el índice `modelo` es el que entiende `pulsar`.
@@ -479,11 +484,18 @@ fn rect_marquesina(
     if filas.is_empty() {
         return egui::Rect::NOTHING;
     }
-    let fila_modelo =
-        (((origen.y - ALTO_REGLA) / ALTO_CARRIL).floor() as usize).min(filas.len() - 1);
+    // `origen.y` guarda la fila del modelo (la que entiende `pulsar`), pero
+    // `filas` solo trae las visibles: con «ocultar vacíos» el índice del modelo
+    // ya no coincide con el de la lista. Se busca la visible que lo representa.
+    let fila_modelo = ((origen.y - ALTO_REGLA) / ALTO_CARRIL).floor().max(0.0) as usize;
+    let indice = filas
+        .iter()
+        .position(|fila| fila.modelo == fila_modelo)
+        .or_else(|| filas.iter().rposition(|fila| fila.modelo < fila_modelo))
+        .unwrap_or(0);
     let inicio = egui::pos2(
         area_min_x + origen.x,
-        y_de_fila(filas, fila_modelo, y_filas, scroll) + filas[fila_modelo].alto / 2.0,
+        y_de_fila(filas, indice, y_filas, scroll) + filas[indice].alto / 2.0,
     );
     egui::Rect::from_two_pos(inicio, actual).intersect(rect)
 }
@@ -529,6 +541,41 @@ fn se_pisan(a: egui::Rect, b: egui::Rect) -> bool {
 /// rect del clip.
 fn posicion_etiqueta(clip: egui::Rect, tamano: egui::Vec2) -> egui::Pos2 {
     egui::pos2(clip.min.x + tema::ESP_4, clip.center().y - tamano.y / 2.0)
+}
+
+/// Máximo global de la onda, cacheado por identidad de los picos: el fold
+/// recorre una entrada por cada 10 ms de audio y los picos solo cambian cuando
+/// el análisis publica una instantánea nueva. La clave suma longitud y
+/// extremos a la dirección del `Vec`: el asignador puede reutilizarla, y un
+/// máximo viejo solo descuadraría la escala de la onda.
+fn pico_global(ctx: &egui::Context, picos: &rod_player::waveform::Picos) -> f32 {
+    let Some(&primero) = picos.max.first() else {
+        return 0.001;
+    };
+    let ultimo = picos.max.last().copied().unwrap_or(primero);
+    let id = egui::Id::new((
+        "rod.timeline.pico-global",
+        picos.max.as_ptr() as usize,
+        picos.max.len(),
+    ));
+    let cache = ctx.data(|memoria| memoria.get_temp::<(u32, f32, f32, f32)>(id));
+    let maximo = match cache {
+        Some((por_segundo, extremo_izq, extremo_der, maximo))
+            if por_segundo == picos.por_segundo
+                && extremo_izq == primero
+                && extremo_der == ultimo =>
+        {
+            maximo
+        }
+        _ => {
+            let maximo = picos.max.iter().copied().fold(0.0_f32, f32::max);
+            ctx.data_mut(|memoria| {
+                memoria.insert_temp(id, (picos.por_segundo, primero, ultimo, maximo));
+            });
+            maximo
+        }
+    };
+    maximo.max(0.001)
 }
 
 pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<MensajeEditor> {
@@ -794,7 +841,21 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                     .borradores_tecla
                     .entry(fila.id.clone())
                     .or_insert_with(|| fila.tecla.clone());
-                let campo = kit::campo_linea(ui, borrador, textos.tecla, tema::ANCHO_BOTON_28);
+                // Dentro del chip: `ui.add` lo colocaba al final del layout
+                // del timeline, lejos de la fila que se está editando.
+                let campo = ui.put(
+                    chip,
+                    egui::TextEdit::singleline(borrador)
+                        .hint_text(textos.tecla)
+                        .font(tema::fuente(Estilo::Base))
+                        .desired_width(chip.width()),
+                );
+                if campo.has_focus() {
+                    kit::anillo_foco(ui, &campo);
+                }
+                campo.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, textos.tecla)
+                });
                 if ui.input(|entrada| entrada.key_pressed(egui::Key::Escape)) {
                     state.editando_hablante = None;
                 } else if campo.lost_focus() {
@@ -887,12 +948,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
         let alto_pistas = (y_fin_pistas - y_scroll).max(0.0);
         let centro = y_scroll + alto_pistas / 2.0;
         let altura = alto_pistas * 0.45;
-        let pico = picos
-            .max
-            .iter()
-            .copied()
-            .fold(0.0_f32, |a, b| a.max(b))
-            .max(0.001);
+        let pico = pico_global(ui.ctx(), picos);
         // Baja opacidad: es contexto, no contenido.
         let color = tema::COLOR_WAVEFORM.gamma_multiply(0.4);
         for xpx in (0..area.width() as i32).step_by(3) {
@@ -930,8 +986,10 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // Las etiquetas se pintan después de todos los clips y solo si no pisan a
     // otra: dos captions solapados en el mismo carril comparten rect y sus
     // textos se dibujaban uno encima de otro. El rect del clip viaja con la
-    // etiqueta para recortarla a él.
-    let mut etiquetas: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, egui::Rect)> = Vec::new();
+    // etiqueta para recortarla a él; la fila, para acotar el chequeo de
+    // solapes a las etiquetas que pueden pisarse (dos carriles nunca se pisan).
+    let mut etiquetas: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, egui::Rect, usize)> =
+        Vec::new();
     for caption in proyecto.captions.iter() {
         let indice = match caption.hablante_id.as_deref() {
             Some(id) => filas.iter().position(|fila| fila.id == id),
@@ -1005,7 +1063,12 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             );
             let galley = painter.layout_no_wrap(texto, tema::fuente(Estilo::Pequeno), tema::TEXTO);
             let pos = posicion_etiqueta(clip, galley.size());
-            etiquetas.push((egui::Rect::from_min_size(pos, galley.size()), galley, clip));
+            etiquetas.push((
+                egui::Rect::from_min_size(pos, galley.size()),
+                galley,
+                clip,
+                indice,
+            ));
         }
         let clip_visible = clip.intersect(region_scroll);
         if puntero.is_some_and(|punto| clip_visible.contains(punto)) {
@@ -1027,19 +1090,23 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 caption.texto
             ));
             if let Some(punto) = puntero
-                && ((punto.x - x0).abs() <= tema::ESP_8 || (punto.x - x1).abs() <= tema::ESP_8)
+                && ((punto.x - x0).abs() <= crate::timeline::AGARRE_BORDE
+                    || (punto.x - x1).abs() <= crate::timeline::AGARRE_BORDE)
             {
                 cursor_borde = true;
             }
         }
     }
 
-    // De la última a la primera: el clip pintado encima gana la etiqueta.
-    let mut ocupadas: Vec<egui::Rect> = Vec::new();
+    // De la última a la primera: el clip pintado encima gana la etiqueta. El
+    // chequeo de solapes se acota por fila: comparar contra todas era O(L²) y
+    // dos etiquetas de carriles distintos no pueden pisarse.
+    let mut ocupadas: Vec<Vec<egui::Rect>> = vec![Vec::new(); filas.len()];
     let mut visibles: Vec<(egui::Rect, std::sync::Arc<egui::Galley>, egui::Rect)> = Vec::new();
-    for (rect, galley, clip) in etiquetas.into_iter().rev() {
-        if !ocupadas.iter().any(|otra| se_pisan(*otra, rect)) {
-            ocupadas.push(rect);
+    for (rect, galley, clip, fila) in etiquetas.into_iter().rev() {
+        let en_fila = &mut ocupadas[fila];
+        if !en_fila.iter().any(|otra| se_pisan(*otra, rect)) {
+            en_fila.push(rect);
             visibles.push((rect, galley, clip));
         }
     }
@@ -1120,7 +1187,9 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
                 );
             }
             if ocultas_abajo {
-                let y = rect.max.y - (banda + 1) as f32 * paso;
+                // El degradado termina donde empieza el minimapa: pintarlo
+                // hasta el borde inferior lo dejaba debajo de su franja.
+                let y = y_fin_pistas - (banda + 1) as f32 * paso;
                 painter.rect_filled(
                     egui::Rect::from_min_max(
                         egui::pos2(rect.min.x, y),
@@ -1197,6 +1266,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             tema::BORDE_CONTROL,
         );
         if (respuesta_barra.clicked() || respuesta_barra.dragged())
+            && barra.height() > 0.0
             && let Some(pos) = respuesta_barra.interact_pointer_pos()
         {
             mensajes.push(MensajeEditor::ScrollPistas(
@@ -1253,6 +1323,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
             egui::Sense::click_and_drag(),
         );
         if (respuesta_mini.clicked() || respuesta_mini.dragged())
+            && mini.width() > 0.0
             && let Some(pos) = respuesta_mini.interact_pointer_pos()
         {
             let centro =
@@ -1297,10 +1368,39 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // `Arrastrar` van antes que el scrub para que, al aplicar los mensajes,
     // el scrub vea el arrastre de clip ya registrado y no mueva el playhead.
     // Con Shift es la marquesina de selección múltiple y no toca el playhead.
-    let con_shift = ui.input(|entrada| entrada.modifiers.shift);
+    // Shift se fija al empezar el gesto: leerlo por frame dejaba que soltar o
+    // pulsar el modificador a mitad de arrastre cambiara su significado.
+    let id_shift = egui::Id::new("rod.timeline.shift-arrastre");
+    let con_shift = if respuesta.drag_started() {
+        let shift = ui.input(|entrada| entrada.modifiers.shift);
+        ui.ctx()
+            .data_mut(|memoria| memoria.insert_temp(id_shift, shift));
+        shift
+    } else {
+        ui.ctx()
+            .data(|memoria| memoria.get_temp::<bool>(id_shift))
+            .unwrap_or(false)
+    };
+    // Soltar fuera de la ventana deja `interact_pointer_pos` en None (y
+    // `press_origin` ya se limpió al soltar): sin una última posición conocida
+    // no se enviaban `Soltar`/`ScrubFin` y el gesto quedaba colgado.
+    let id_ultimo = egui::Id::new("rod.timeline.ultimo-puntero");
+    let puntero = respuesta
+        .interact_pointer_pos()
+        .or_else(|| ui.input(|entrada| entrada.pointer.latest_pos()));
+    if respuesta.dragged()
+        && let Some(pos) = puntero
+    {
+        ui.ctx()
+            .data_mut(|memoria| memoria.insert_temp(id_ultimo, pos));
+    }
+    let puntero = puntero.or_else(|| {
+        ui.ctx()
+            .data(|memoria| memoria.get_temp::<egui::Pos2>(id_ultimo))
+    });
     if respuesta.drag_started()
         && !divisor_gutter.dragged()
-        && let Some(pos) = respuesta.interact_pointer_pos()
+        && let Some(pos) = puntero
     {
         let origen = pos_origen.unwrap_or(pos);
         mensajes.push(MensajeEditor::Timeline(Mensaje::Pulsar(punto_en(origen))));
@@ -1311,7 +1411,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     }
     if respuesta.dragged()
         && !divisor_gutter.dragged()
-        && let Some(pos) = respuesta.interact_pointer_pos()
+        && let Some(pos) = puntero
     {
         mensajes.push(MensajeEditor::Timeline(Mensaje::Arrastrar(punto_en(pos))));
         if !con_shift {
@@ -1323,7 +1423,7 @@ pub fn mostrar(ui: &mut Ui, state: &mut EditorApp, textos: &Textos) -> Vec<Mensa
     // arrastre de clip aún está registrado y el fin de scrub lo ignora.
     if respuesta.drag_stopped()
         && !divisor_gutter.dragged()
-        && let Some(pos) = respuesta.interact_pointer_pos()
+        && let Some(pos) = puntero.or(pos_origen)
     {
         if !con_shift {
             let tiempo = vista.tiempo_de(punto_en(pos).x).max(0.0);
@@ -1480,6 +1580,82 @@ mod tests {
         // x: 128 + 100; y: fila 0 (40) + centro de la fila 1 (36/2) desde y_audio=26.
         assert_eq!(rect.min, egui::pos2(228.0, 26.0 + 40.0 + 18.0));
         assert_eq!(rect.max, egui::pos2(428.0, 146.0));
+    }
+
+    #[test]
+    fn rect_marquesina_respeta_las_filas_ocultas() {
+        // Con «ocultar vacíos» la lista visible no empieza en el modelo 0: el
+        // origen guarda el modelo del hablante (1), no su índice en pantalla.
+        let filas = vec![
+            super::Fila {
+                id: "sp2".into(),
+                nombre: "Beto".into(),
+                tecla: String::new(),
+                color: egui::Color32::WHITE,
+                alto: 40.0,
+                modelo: 1,
+                tipo: super::TipoFila::Hablante,
+            },
+            super::Fila {
+                id: "sp3".into(),
+                nombre: "Carla".into(),
+                tecla: String::new(),
+                color: egui::Color32::WHITE,
+                alto: 36.0,
+                modelo: 2,
+                tipo: super::TipoFila::Hablante,
+            },
+        ];
+        let origen = punto_en_fila(100.0, 1);
+        let rect = rect_marquesina(
+            origen,
+            egui::pos2(300.0, 200.0),
+            0.0,
+            &filas,
+            26.0,
+            0.0,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0)),
+        );
+        // Primera visible: centro a 26 + 40/2. Indexar filas[1] daría 26+40+18.
+        assert_eq!(rect.min.y, 26.0 + 20.0);
+    }
+
+    #[test]
+    fn la_regla_separa_las_marcas_al_menos_70_px_en_cualquier_zoom() {
+        for escala in [0.002, 0.02, 0.1, 0.5, 8.0, 400.0] {
+            let paso = super::paso_de_regla(escala);
+            assert!(paso / escala >= 70.0, "escala {escala}: paso {paso}");
+        }
+        // El encaje de un vídeo largo (8 s/px) ya no se queda en un minuto.
+        assert!(super::paso_de_regla(8.0) >= 600.0);
+    }
+
+    #[test]
+    fn el_maximo_de_la_onda_se_cachea_y_se_recalcula_si_los_picos_cambian() {
+        let ctx = egui::Context::default();
+        let mut picos = rod_player::waveform::Picos {
+            por_segundo: 100,
+            max: vec![0.2, 0.8, 0.1],
+            rms: Vec::new(),
+        };
+        assert_eq!(super::pico_global(&ctx, &picos), 0.8);
+        assert_eq!(
+            super::pico_global(&ctx, &picos),
+            0.8,
+            "la segunda lectura sale de la caché"
+        );
+        picos.max.push(0.9);
+        assert_eq!(
+            super::pico_global(&ctx, &picos),
+            0.9,
+            "una instantánea nueva se recalcula"
+        );
+        let vacio = rod_player::waveform::Picos {
+            por_segundo: 100,
+            max: Vec::new(),
+            rms: Vec::new(),
+        };
+        assert_eq!(super::pico_global(&ctx, &vacio), 0.001);
     }
 
     #[test]

@@ -159,7 +159,6 @@ pub fn show(
     atajos: &MapaAtajos,
     medidas: &mut MedidasEditor,
 ) -> Vec<MensajeEditor> {
-    let _ = atajos;
     let mut mensajes = Vec::new();
     *medidas = medidas_en_ctx(ctx, medidas);
     // La vista del timeline vive en el proyecto: manda el estado de la app
@@ -331,7 +330,7 @@ pub fn show(
         .show(ctx, |ui| {
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, tema::COLOR_FONDO_VIDEO);
-            mensajes.extend(mostrar(ui, state, formato, gpu, textos));
+            mensajes.extend(mostrar(ui, state, formato, gpu, textos, atajos));
         });
 
     modal_importacion(ctx, state, textos, &mut mensajes);
@@ -457,6 +456,7 @@ pub fn mostrar(
     formato: wgpu::TextureFormat,
     gpu: Arc<Mutex<Option<Gpu>>>,
     textos: &Textos,
+    atajos: &MapaAtajos,
 ) -> Vec<MensajeEditor> {
     let mut mensajes = Vec::new();
 
@@ -476,17 +476,22 @@ pub fn mostrar(
         // se copiaban 8,3 MB en cada repintado de la UI aunque no hubiera frame.
         #[derive(Clone)]
         struct CachePixeles {
-            capas: usize,
+            // Clon del Arc, no su dirección: mientras la caché viva, la
+            // asignación vieja no se libera y el asignador no puede reutilizar
+            // su dirección para otra capa (el riesgo ABA de `as_ptr`).
+            capas: Arc<Vec<crate::video::Capa>>,
             longitud: usize,
             pixeles: Arc<Vec<u8>>,
         }
         let id = egui::Id::new("rod.pixeles-preview");
-        let marca = Arc::as_ptr(&state.layers) as usize;
         let cache = ui
             .ctx()
             .data(|memoria| memoria.get_temp::<CachePixeles>(id));
         let pixeles = match cache {
-            Some(cache) if cache.capas == marca && cache.longitud == state.pixels.len() => {
+            Some(cache)
+                if Arc::ptr_eq(&cache.capas, &state.layers)
+                    && cache.longitud == state.pixels.len() =>
+            {
                 cache.pixeles
             }
             _ => {
@@ -495,7 +500,7 @@ pub fn mostrar(
                     memoria.insert_temp(
                         id,
                         CachePixeles {
-                            capas: marca,
+                            capas: Arc::clone(&state.layers),
                             longitud: state.pixels.len(),
                             pixeles: Arc::clone(&pixeles),
                         },
@@ -513,12 +518,7 @@ pub fn mostrar(
         crate::ui::video::pintar(ui, rect, frame, formato, gpu);
     }
 
-    mensajes.extend(transporte::mostrar(
-        ui,
-        state,
-        textos,
-        &crate::comandos::MapaAtajos::por_defecto(),
-    ));
+    mensajes.extend(transporte::mostrar(ui, state, textos, atajos));
 
     transporte::barra_estado(ui, state, textos);
     mensajes

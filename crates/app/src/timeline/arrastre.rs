@@ -371,7 +371,16 @@ fn aplicar_bloque(
     } else {
         0.0
     };
-    let delta = a_milisegundos(delta + ajuste);
+    // El imán elige el borde más cercano sin conocer los topes: puede pegar el
+    // bloque a un vecino que quede fuera de [0, duración]. Se reacota después
+    // del ajuste, con los mismos límites que el delta manual.
+    let mut delta = delta + ajuste;
+    delta = delta.max(-inicio_min);
+    if marco.duracion > 0.0 {
+        let max_delta = (marco.duracion - fin_max).max(0.0);
+        delta = delta.min(max_delta);
+    }
+    let delta = a_milisegundos(delta);
 
     let shift = fila_de_carril(marco.punto.y, proyecto.hablantes.len()) - fila_origen;
     let filas: BTreeMap<String, i32> = originales
@@ -718,6 +727,28 @@ mod tests {
             editado.fin
         );
         assert!((editado.inicio - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn el_snap_no_saca_el_bloque_de_la_duracion() {
+        let mut proyecto = proyecto();
+        proyecto.captions[0].inicio = 0.5;
+        proyecto.captions[0].fin = 1.5;
+        // Vecino a 3.04 s, más allá de los 3 s de vídeo del marco de abajo.
+        proyecto.captions[1].inicio = 3.04;
+        proyecto.captions[1].fin = 3.5;
+        let (arrastre, _) = empezar(&proyecto, Punto::new(50.0, y_de(2)), &[]);
+
+        // +1.49 s deja el bloque en 1.99..2.99: a 0.05 del vecino, el imán lo
+        // pegaría a 3.04 y el fin saldría del vídeo.
+        let marco = Marco::nuevo(vista(), Punto::new(124.5, y_de(2)), 3.0, 9.0);
+        assert!(arrastre.aplicar(&mut proyecto, marco));
+        let editado = caption(&proyecto, "cap-1");
+        assert!(
+            editado.fin <= 3.0 + 1e-9,
+            "fin = {} (el snap no puede pasar de la duración)",
+            editado.fin
+        );
     }
 
     #[test]

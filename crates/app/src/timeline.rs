@@ -13,7 +13,9 @@
 
 mod arrastre;
 
-pub use arrastre::{Arrastre, Asa, Marco, Modo, Original, Respuesta, UMBRAL_CLIC, pulsar};
+pub use arrastre::{
+    AGARRE_BORDE, Arrastre, Asa, Marco, Modo, Original, Respuesta, UMBRAL_CLIC, pulsar,
+};
 
 use rod_core::Caption;
 
@@ -164,6 +166,8 @@ impl Vista {
 }
 
 /// Paso de la regla en segundos para una densidad dada de píxeles por segundo.
+/// La escalera sigue hasta horas y días: en un vídeo largo alejado al encaje,
+/// quedarse en 60 s apila las etiquetas una sobre otra.
 pub fn paso_de_regla(px_por_segundo: f64) -> f64 {
     if px_por_segundo >= 500.0 {
         0.5
@@ -171,8 +175,14 @@ pub fn paso_de_regla(px_por_segundo: f64) -> f64 {
         1.0
     } else if px_por_segundo >= 5.0 {
         10.0
-    } else {
+    } else if px_por_segundo >= 0.5 {
         60.0
+    } else if px_por_segundo >= 0.05 {
+        600.0
+    } else if px_por_segundo >= 0.005 {
+        7200.0
+    } else {
+        86400.0
     }
 }
 
@@ -448,8 +458,8 @@ mod tests {
         let vista = Vista::nueva(0.02);
         let agrupacion = agrupar_captions_por_carril(&proyecto.captions, &proyecto.hablantes);
         let del_hablante = &agrupacion.por_hablante["sp-1"];
-        // cap-1: x 50..150. El cursor promete redimensionar hasta 8 px fuera
-        // del borde; el agarre acepta 6 a cada lado y más allá es hueco.
+        // cap-1: x 50..150. El cursor y el agarre comparten AGARRE_BORDE:
+        // hasta 6 px fuera del borde todavía se agarra, más allá es hueco.
         assert_eq!(
             clip_en(del_hablante, vista, 46.0).map(|c| c.id.as_str()),
             Some("cap-1")
