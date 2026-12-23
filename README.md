@@ -4,125 +4,166 @@
 ![egui](https://img.shields.io/badge/egui-0.33-2D8C6A)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey)
 ![License MIT](https://img.shields.io/badge/License-MIT-green)
+[![Latest release](https://img.shields.io/github/v/release/Mignite/OpenDialogue)](https://github.com/Mignite/OpenDialogue/releases)
 
-Editor visual de subtítulos multihablante\. Importa su SRT + TXT, asigna
-a cada hablante un color en su carril de la timeline y exporta SRT limpio, ASS
-estilizado o JSON.
+**A visual subtitle editor for multi-speaker videos.** Import subtitles, give every speaker a color and a lane on the timeline, then export clean SRT, styled ASS or JSON.
 
-**OpenDialogue 2.0 es una reescritura nativa en Rust.** No hay WebView, React ni Tauri: la
-interfaz es egui/eframe nativa, el video se decodifica con libmpv y los
-subtítulos se rasterizan con libass. El nombre `RustyDialogue` se usó durante el
-desarrollo de la reescritura; el nombre oficial del producto es **OpenDialogue**.
+![OpenDialogue editor: video preview, subtitle list and multi-speaker timeline](docs/readme/editor.png)
 
-## Características
+OpenDialogue is a native desktop app for Windows and Linux: no web view and no browser engine underneath. The interface is egui/eframe, video is decoded with libmpv and subtitles are rasterized with libass, so the preview is the same ASS you export.
 
-- **Timeline por hablante** con clips reales, solapes apilados, selección
-  múltiple, arrastre con snap y recorte de bordes.
-- **Waveform** a partir del RMS del audio del video, con zoom y rejilla de tiempo.
-- **Reproductor** con libmpv: play/pausa, salto, velocidad 0.5×–2×, bucle,
-  selector de pista de audio y volumen con silencio.
-- **Edición** de texto en la barra bajo el video, división en el playhead,
-  deshacer/rehacer y búsqueda/filtro en la lista.
-- **Estilos ASS** por preset con preview real: lo que ves es el mismo `.ass` que
-  se exporta. Fuente, tamaño, color, contorno, sombra, negrita y cursiva.
-- **Colores de identidad** del hablante como tinte de UI (barra y chip); nunca
-  se mezclan con el render ni con el export.
-- **Interfaz en inglés y español**, con atajos configurables y diálogo de
-  preferencias.
-- **Persistencia** del proyecto `.cdp`, del layout y de los atajos.
+## Features
 
-## Stack
+- **Speaker timeline**: real clips per speaker, stacked overlaps, multi-selection, drag with snapping and edge trimming.
+- **Waveform** from the video's audio RMS, with zoom and a time ruler.
+- **Built-in player** (libmpv): play/pause, seek, 0.5x–2x speed, loop, audio track selection, volume and mute.
+- **Editing**: text bar under the video, split at the playhead, undo/redo, and search/filter in the subtitle list.
+- **ASS styles per preset with a real preview**: font, size, color, outline, shadow, bold and italic. What you see is what gets exported.
+- **Speaker identity colors** for the UI only (lane and chip); they never leak into the render or the export.
+- **English and Spanish UI**, configurable shortcuts and a preferences dialog.
+- **Persistence**: project file (`.cdp`), layout and shortcuts, plus a recovery copy of unsaved work.
 
-| Capa | Tecnología |
-|---|---|
-| UI | egui 0.33 + eframe 0.33 (wgpu) |
-| Video | libmpv vía `libmpv2`, frame compuesto en GPU |
-| Subtítulos | libass por FFI propio (`rod-subs`) |
-| Audio | `symphonia` para el análisis de waveform |
-| Modelo | `rod-core` (proyecto, hablantes, captions, ASS, recovery) |
+![Style presets with live preview](docs/readme/estilos.png)
 
-Los crates del workspace son `rod-core`, `rod-subs`, `rod-player` y `rod-app`.
-Lo general (decodificar, sincronizar, rasterizar ASS) vive en crates reutilizables;
-la semántica propia del editor (solapes, islas de audio, modelo de edición) se
-implementa aquí.
+## Install
 
-## Requisitos
+Download the latest build from [Releases](https://github.com/Mignite/OpenDialogue/releases).
 
 ### Windows
 
-- Rust 1.88+ con toolchain MSVC y *Visual Studio Build Tools* (carga de C++).
-- libass de vcpkg: `vcpkg install libass:x64-windows` y añadir
-  `%VCPKG_ROOT%\installed\x64-windows\bin` al `PATH`.
-- `third_party/mpv/mpv.lib` y `mpv.def` están versionados. La DLL
-  (`libmpv-2.dll`, ~116 MB) **no** está en el repo: el CI la descarga del
-  release de [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases).
-  Para trabajar en local, coloca `libmpv-2.dll` en `third_party/mpv/`
-  (paquete `mpv-dev-x86_64-*.7z` del mismo release).
+- **Installer**: `OpenDialogue-<version>-win-x64-setup.exe`
+- **Portable**: `OpenDialogue-<version>-win-x64.zip`
 
-### Linux (probado en CI Ubuntu)
+### Linux
+
+- **Flatpak**: `OpenDialogue-<version>-linux-x86_64.flatpak`
+
+```bash
+flatpak install --user OpenDialogue-<version>-linux-x86_64.flatpak
+flatpak run com.migue.opendialogue
+```
+
+## Quick start
+
+1. **Open a video** with *Open video* or drag it onto the window.
+2. **Import subtitles**: SRT, ASS, a diarized SRT (`[Speaker N]` tags) or auto-subs (SRT plus a speaker-turns TXT). Speakers are created from the file.
+3. **Edit on the timeline**: assign speakers, fix timings, split or merge lines, and style each speaker.
+4. **Export** from the Export menu: SRT (clean text), ASS (styled) or JSON.
+
+Press `?` inside the app for the full shortcut list.
+
+## Supported formats
+
+| | Import | Export |
+|---|---|---|
+| Subtitles | SRT, ASS, diarized SRT, auto-subs (SRT + TXT) | SRT, ASS, JSON |
+| Video | Anything libmpv can play (MP4, MKV, MOV, AVI, WebM, …) | — |
+| Project | `.cdp` | `.cdp` |
+
+## Getting help
+
+- **Inside the app**: press `?` for shortcuts; the status bar explains most actions and errors.
+- **Bugs, questions and feature ideas**: [open an issue](https://github.com/Mignite/OpenDialogue/issues).
+
+When reporting a bug, please include:
+
+- the OpenDialogue version (Help → About) and your OS;
+- what you did, what you expected and what happened;
+- a screenshot if the problem is visual;
+- the project file (`.cdp`) or a short clip, if you can share it.
+
+On Windows release builds the app writes errors and panics to
+`%APPDATA%\RustyOpenDialogue\errores.log`; attaching it helps a lot.
+
+## Build from source
+
+### Requirements
+
+**Windows**
+
+- Rust 1.88+ with the MSVC toolchain and *Visual Studio Build Tools* (C++ workload).
+- libass from vcpkg: `vcpkg install libass:x64-windows`, then add
+  `%VCPKG_ROOT%\installed\x64-windows\bin` to `PATH`.
+- `third_party/mpv/` ships `mpv.lib` and `mpv.def`. The DLL (`libmpv-2.dll`, ~116 MB)
+  is **not** in the repo: the CI downloads it from the
+  [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases)
+  release. Locally, put `libmpv-2.dll` in `third_party/mpv/` (from the
+  `mpv-dev-x86_64-*.7z` package of the same release).
+
+**Linux (tested on Ubuntu in CI)**
 
 ```bash
 sudo apt-get install libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev \
   libxrandr-dev libxi-dev libxcursor-dev libmpv-dev ffmpeg
 ```
 
-## Compilación y uso
+On Arch-based distros (CachyOS, Arch): `sudo pacman -S mpv ffmpeg libxkbcommon wayland libx11 libxcb libxrandr libxi libxcursor`.
+
+### Build and run
 
 ```bash
 cargo build --release
 cargo run -p rod-app
 ```
 
-Abre un video (o arrástralo a la ventana), importa el SRT de auto-subs, edita
-en la timeline y guarda el proyecto. `?` muestra la tabla de atajos dentro de
-la app.
-
-## Tests
+### Tests
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --workspace
-# Gate de rendimiento con 543 líneas (objetivo 8 ms/frame):
+# Performance gate with 543 lines (8 ms/frame target):
 cargo test --release -p rod-app --test rendimiento
 ```
 
-El gate de 8 ms mide tiempo de pared: en un portátil con el gobernador en
-`powersave` (1 GHz) da 9–11 ms y falla aunque el código no haya cambiado. Para
-medirlo, pon el CPU a frecuencia alta (`powerprofilesctl set performance`). El
-test en debug es solo una cordura (500 ms) y no mide 60 fps.
+The 8 ms gate measures wall time: on a laptop with the CPU governor on
+`powersave` (1 GHz) it reports 9–11 ms and fails even if the code did not change.
+Set the CPU to a high frequency first (`powerprofilesctl set performance`). The
+debug run is only a sanity check (500 ms), not a 60 fps measurement.
 
-La mayoría de los tests no necesita archivos externos. Los que ejercitan el
-reproductor usan el clip sintético de `testdata/`; en Linux el CI lo genera con
-`ffmpeg` antes de correr. Los tests abren mpv con salida nula (`ao=null`); la
-app abre con la salida del sistema, así que en Linux hace falta PipeWire/ALSA
-para oír el video.
+Most tests need no external files. The ones that exercise the player use the
+synthetic clip in `testdata/`; on Linux the CI generates it with `ffmpeg` first.
+Tests open mpv with null audio output (`ao=null`), while the app uses the system
+output, so on Linux you need PipeWire/ALSA to hear the video.
 
-## Auditoría visual
+## Architecture
 
-`ui-audit/` contiene el arnés de capturas (`egui_kittest` + wgpu), el plan de
-68 hallazgos y el informe final:
+| Layer | Technology |
+|---|---|
+| UI | egui 0.33 + eframe 0.33 (wgpu) |
+| Video | libmpv via `libmpv2`, frame composited on the GPU |
+| Subtitles | libass through a small FFI crate (`rod-subs`) |
+| Audio | `symphonia` for the waveform analysis |
+| Model | `rod-core` (project, speakers, captions, ASS, recovery) |
 
-- `ui-audit/HARNESS.md` — cómo regenerar capturas y la desviación de mpv.
-- `ui-audit/PLAN.md` — hallazgos, propiedad de archivos y criterios.
-- `ui-audit/before/` y `ui-audit/after/` — 91 capturas por fase en cuatro
-  resoluciones, con `index.png`.
-- `ui-audit/REPORT.md` — punto → arreglado / pendiente / descartado.
+The workspace ships four crates: `rod-core`, `rod-subs`, `rod-player` and
+`rod-app`. General concerns (decoding, syncing, rasterizing ASS) live in
+reusable crates; the editor's own semantics (overlaps, audio islands, editing
+model) are implemented here.
+
+OpenDialogue 2.0 is a native Rust rewrite of the original Tauri app. There is no
+WebView, React or Tauri left: the interface is native egui/eframe, video is
+decoded by libmpv and subtitles are rasterized by libass. `RustyDialogue` was the
+working name during the rewrite; the product name is **OpenDialogue**.
+
+## Contributing
+
+Issues and pull requests are welcome. Before sending a PR, run:
 
 ```bash
-cargo run -p rod-app --features test-video --example ui_audit -- before
-cargo run -p rod-app --features test-video --example ui_audit -- after
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-## Transparencia
+## About this project
 
-Proyecto construido con asistencia intensiva de LLM para arquitectura,
-implementación y depuración. El autor (estudiante de primer semestre de
-Ingeniería de Sistemas e Informática) entiende el flujo general, pero todavía
-está estudiando buena parte del código línea por línea. Se publica con honestidad
-como proyecto de aprendizaje. Issues y PRs que señalen código confuso o
-mejorable son bienvenidos.
+OpenDialogue is built with intensive LLM assistance for architecture,
+implementation and debugging. The author, a first-semester Systems Engineering
+student, understands the overall design but is still studying much of the code
+line by line. It is published honestly as a learning project; issues and PRs
+that point out confusing or improvable code are especially welcome.
 
-## Licencia
+## License
 
-MIT — ver [LICENSE](LICENSE). Copyright (c) 2026 Migue Echeverri.
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Migue Echeverri.
