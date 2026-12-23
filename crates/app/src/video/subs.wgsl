@@ -34,9 +34,10 @@ const ESQUINAS = array<vec2<f32>, 6>(
     vec2<f32>(1.0, 1.0),
 );
 
-// sRGB -> lineal. El color del `.ass` es sRGB y el target es sRGB: el hardware
-// ya lo trata en lineal, así que hay que convertir aquí o los colores a medio
-// tono salen oscurecidos (los puros, como el rojo, no se notan).
+// sRGB -> lineal. El color del `.ass` es sRGB y un target sRGB decodifica al
+// mezclar y codifica al escribir: hay que convertir aquí o los colores a medio
+// tono salen oscurecidos (los puros, como el rojo, no se notan). Con un target
+// sin sRGB no hay decodificación: el valor llega tal cual a pantalla.
 fn a_lineal(c: vec3<f32>) -> vec3<f32> {
     let bajo = c / 12.92;
     let alto = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
@@ -59,13 +60,23 @@ fn vs_main(@builtin(vertex_index) indice: u32, capa: Capa) -> Salida {
     return salida;
 }
 
-@fragment
-fn fs_main(entrada: Salida) -> @location(0) vec4<f32> {
+// Blending por alfa normal (SrcAlpha / OneMinusSrcAlpha): la GPU multiplica el
+// color por este alfa, así que aquí se devuelve el color sin premultiplicar.
+fn alfa_de(entrada: Salida) -> f32 {
     // La máscara es cobertura: 0 no pinta, 1 pinta entero.
     let cobertura = textureSample(atlas, muestreo, entrada.uv).r;
-    let alfa = cobertura * entrada.color.a;
+    return cobertura * entrada.color.a;
+}
 
-    // Blending por alfa normal (SrcAlpha / OneMinusSrcAlpha): la GPU multiplica
-    // el color por este alfa, así que aquí se devuelve el color sin premultiplicar.
-    return vec4<f32>(a_lineal(entrada.color.rgb), alfa);
+// Target sRGB: el hardware espera valores lineales.
+@fragment
+fn fs_srgb(entrada: Salida) -> @location(0) vec4<f32> {
+    return vec4<f32>(a_lineal(entrada.color.rgb), alfa_de(entrada));
+}
+
+// Target sin sRGB: el valor que devuelve el shader es el que se ve, así que va
+// el color sRGB del `.ass` tal cual.
+@fragment
+fn fs_directo(entrada: Salida) -> @location(0) vec4<f32> {
+    return vec4<f32>(entrada.color.rgb, alfa_de(entrada));
 }

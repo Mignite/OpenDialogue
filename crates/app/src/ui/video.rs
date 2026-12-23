@@ -31,10 +31,11 @@ impl CallbackTrait for Dibujo {
             (self.frame.width, self.frame.height),
             (self.rect.width(), self.rect.height()),
         );
-        let mut gpu = self
-            .gpu
-            .lock()
-            .expect("el mutex del pipeline no está envenenado");
+        // Un mutex envenenado (panic previo con el lock tomado) no debe tumbar
+        // el render: se deja pasar el frame y la UI sigue.
+        let Ok(mut gpu) = self.gpu.lock() else {
+            return Vec::new();
+        };
         let formato = self.formato;
         let pipeline = gpu.get_or_insert_with(|| Gpu::nuevo(device, formato));
         let _ = pantalla;
@@ -57,12 +58,10 @@ impl CallbackTrait for Dibujo {
             0.0,
             1.0,
         );
-        if let Some(gpu) = self
-            .gpu
-            .lock()
-            .expect("el mutex del pipeline no está envenenado")
-            .as_ref()
-        {
+        let Ok(gpu) = self.gpu.lock() else {
+            return;
+        };
+        if let Some(gpu) = gpu.as_ref() {
             gpu.dibujar(render_pass);
         }
     }
