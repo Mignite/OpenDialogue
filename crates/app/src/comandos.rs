@@ -68,6 +68,17 @@ pub enum Comando {
 }
 
 impl Comando {
+    /// ¿Sigue funcionando con el foco en un campo de texto? Solo las globales
+    /// que no compiten con lo que el campo ya hace al teclear: guardar,
+    /// buscar y ajustes. Copiar/pegar, deshacer, nudge o cambio de línea son
+    /// del campo mientras lo tenga (egui los consume ahí).
+    pub fn permitido_en_texto(self) -> bool {
+        matches!(
+            self,
+            Comando::Guardar | Comando::GuardarComo | Comando::Buscar | Comando::Ajustes
+        )
+    }
+
     /// Todos los comandos, para alimentar el panel de atajos y los textos.
     pub fn todas() -> &'static [Comando] {
         &[
@@ -388,13 +399,17 @@ impl MapaAtajos {
 
     pub fn comando_de(&self, tecla: Key, modif: Modifiers, foco_en_texto: bool) -> Option<Comando> {
         let atajo = Atajo::desde(tecla, modif);
-        if foco_en_texto && !atajo.ctrl && !atajo.alt {
-            return None;
-        }
-        self.filas
+        let comando = self
+            .filas
             .iter()
             .find(|(_, candidato)| *candidato == atajo)
-            .map(|(comando, _)| *comando)
+            .map(|(comando, _)| *comando)?;
+        // Con foco en texto manda la lista blanca: Ctrl+C/Z/Shift+← o Alt+←
+        // son del campo (copiar, deshacer, mover el cursor), no de la app.
+        if foco_en_texto && !comando.permitido_en_texto() {
+            return None;
+        }
+        Some(comando)
     }
 
     /// Atajo principal de un comando, para menús y panel de atajos.
@@ -533,6 +548,45 @@ mod tests {
             desde_input(key("f"), mods(true, false, false)),
             Some(Comando::Buscar)
         );
+    }
+
+    #[test]
+    fn en_un_campo_de_texto_solo_pasan_los_comandos_globales() {
+        let mapa = MapaAtajos::por_defecto();
+        // Del campo: copiar/pegar, deshacer, nudge y cambio de línea.
+        for (tecla, modificadores) in [
+            (Key::C, mods(true, false, false)),
+            (Key::V, mods(true, false, false)),
+            (Key::Z, mods(true, false, false)),
+            (Key::ArrowLeft, mods(true, true, false)),
+            (Key::ArrowRight, mods(false, false, true)),
+        ] {
+            assert_eq!(
+                mapa.comando_de(tecla, modificadores, true),
+                None,
+                "{tecla:?} con {modificadores:?} debe quedarse en el campo"
+            );
+            // Sin foco en texto el mismo atajo sí es de la app.
+            assert!(
+                mapa.comando_de(tecla, modificadores, false).is_some(),
+                "{tecla:?} sin foco debe seguir funcionando"
+            );
+        }
+        // Globales: guardar, buscar y ajustes siguen pasando.
+        assert_eq!(
+            mapa.comando_de(Key::S, mods(true, false, false), true),
+            Some(Comando::Guardar)
+        );
+        assert_eq!(
+            mapa.comando_de(Key::F, mods(true, false, false), true),
+            Some(Comando::Buscar)
+        );
+        assert_eq!(
+            mapa.comando_de(Key::Comma, mods(true, false, false), true),
+            Some(Comando::Ajustes)
+        );
+        assert!(Comando::Guardar.permitido_en_texto());
+        assert!(!Comando::Pegar.permitido_en_texto());
     }
 
     #[test]
