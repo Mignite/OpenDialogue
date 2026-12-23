@@ -397,20 +397,22 @@ fn dibujar_lista(
                                         );
                                     });
                                 let id = caption.id.clone();
-                                if ui.rect_contains_pointer(tiempos.rect) {
-                                    tiempos.context_menu(|ui| {
-                                        if ui.button(textos.comando(Comando::Entrada)).clicked() {
-                                            mensajes.push(MensajeEditor::Seleccionar(id.clone()));
-                                            mensajes.push(MensajeEditor::Comando(Comando::Entrada));
-                                            ui.close();
-                                        }
-                                        if ui.button(textos.comando(Comando::Salida)).clicked() {
-                                            mensajes.push(MensajeEditor::Seleccionar(id.clone()));
-                                            mensajes.push(MensajeEditor::Comando(Comando::Salida));
-                                            ui.close();
-                                        }
-                                    });
-                                }
+                                // `context_menu` ya abre solo con el clic derecho
+                                // sobre su respuesta: envolverlo en
+                                // `rect_contains_pointer` lo cerraba en cuanto el
+                                // ratón salía del rect para elegir una opción.
+                                tiempos.context_menu(|ui| {
+                                    if ui.button(textos.comando(Comando::Entrada)).clicked() {
+                                        mensajes.push(MensajeEditor::Seleccionar(id.clone()));
+                                        mensajes.push(MensajeEditor::Comando(Comando::Entrada));
+                                        ui.close();
+                                    }
+                                    if ui.button(textos.comando(Comando::Salida)).clicked() {
+                                        mensajes.push(MensajeEditor::Seleccionar(id.clone()));
+                                        mensajes.push(MensajeEditor::Comando(Comando::Salida));
+                                        ui.close();
+                                    }
+                                });
                                 // CPS junto a la duración: la misma métrica
                                 // que resalta la barra de texto, para cazar
                                 // líneas ilegibles desde la lista.
@@ -467,13 +469,70 @@ fn dibujar_lista(
                         mensajes.push(MensajeEditor::Comando(Comando::EditarTexto));
                     }
                     let id = caption.id.clone();
-                    if ui.rect_contains_pointer(fila) {
-                        respuesta.context_menu(|ui| {
-                            crate::ui::timeline::menu_contexto(ui, &id, mensajes, textos);
-                        });
-                    }
+                    // Sin el guard de puntero: el menú se cerraba al mover el
+                    // ratón fuera de la fila para pulsar una opción.
+                    respuesta.context_menu(|ui| {
+                        crate::ui::timeline::menu_contexto(ui, &id, mensajes, textos);
+                    });
                 }
             });
         state.scroll_lista_y = salida_scroll.state.offset.y;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::textos::ES;
+
+    fn editor() -> EditorApp {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut app = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el clip de prueba");
+        app.editor.proyecto_mut().captions.push(rod_core::Caption {
+            id: "c1".into(),
+            inicio: 0.0,
+            fin: 2.0,
+            texto: "hola".into(),
+            hablante_id: None,
+        });
+        app
+    }
+
+    #[test]
+    fn el_menu_contextual_sigue_abierto_al_mover_el_raton() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut estado = editor();
+        let pintar = std::cell::Cell::new(false);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(420.0, 600.0))
+            .build_ui(|ui| {
+                if pintar.get() {
+                    let _ = mostrar(ui, &mut estado, &ES);
+                }
+            });
+        crate::ui::tipografia::instalar(&harness.ctx);
+        harness.run();
+        pintar.set(true);
+        harness.run();
+        // Clic derecho sobre la fila: abre su menú.
+        harness.get_by_label("hola").click_secondary();
+        harness.run();
+        let etiqueta = ES.comando(Comando::Eliminar);
+        harness.get_by_label(etiqueta);
+        // Mover el ratón hasta la opción (fuera del rect de la fila) no debe
+        // cerrarlo: era el bug del guard con `rect_contains_pointer`.
+        harness.get_by_label(etiqueta).hover();
+        harness.run();
+        harness.get_by_label(etiqueta);
+    }
 }

@@ -194,48 +194,56 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                             kit::anillo_foco(ui, &respuesta_color);
                         }
 
+                        let texto_conteo = format!(
+                            "{} · {:02}:{:02}",
+                            textos.lineas(conteo.lineas),
+                            minutos,
+                            resto
+                        );
+                        let ancho_conteo = ui.fonts_mut(|fuentes| {
+                            fuentes
+                                .layout_no_wrap(
+                                    texto_conteo.clone(),
+                                    tema::fuente(Estilo::Pequeno),
+                                    tema::TEXTO_3,
+                                )
+                                .size()
+                                .x
+                        });
+                        // El nombre se queda con lo que sobra: el 28 % fijo
+                        // desbordaba la tarjeta a 280 px. Se reserva de más
+                        // para el menú (su ancho real se conoce al crearlo) y
+                        // para el margen propio del TextEdit.
+                        let fijo = respuesta_color.rect.width()
+                            + tema::ESP_8 * 3.0
+                            + tema::ESP_8
+                            + ancho_conteo
+                            + tema::ANCHO_BOTON_28
+                            + tema::ESP_8;
+                        let ancho_nombre = (interior.width() - fijo).max(48.0);
                         let borrador = state
                             .borradores_hablante
                             .entry(hablante.id.clone())
                             .or_insert_with(|| hablante.nombre.clone());
                         let nombre_editado =
-                            kit::campo_linea(ui, borrador, textos.nombre, interior.width() * 0.28);
+                            kit::campo_linea(ui, borrador, textos.nombre, ancho_nombre);
                         if nombre_editado.lost_focus() {
                             mensajes.push(MensajeEditor::EditarHablante(
                                 hablante.id.clone(),
                                 CampoHablante::Nombre,
                                 borrador.clone(),
                             ));
+                        } else if !nombre_editado.has_focus() && *borrador != hablante.nombre {
+                            // Undo/redo restaura el proyecto sin tocar el
+                            // borrador: sin foco, manda el proyecto.
+                            *borrador = hablante.nombre.clone();
                         }
 
                         ui.label(
-                            RichText::new(format!(
-                                "{} · {:02}:{:02}",
-                                textos.lineas(conteo.lineas),
-                                minutos,
-                                resto
-                            ))
-                            .font(tema::fuente(Estilo::Pequeno))
-                            .color(tema::TEXTO_3),
+                            RichText::new(&texto_conteo)
+                                .font(tema::fuente(Estilo::Pequeno))
+                                .color(tema::TEXTO_3),
                         );
-
-                        let borrador_tecla = state
-                            .borradores_tecla
-                            .entry(hablante.id.clone())
-                            .or_insert_with(|| hablante.tecla.clone());
-                        let tecla_editada = kit::campo_linea(
-                            ui,
-                            borrador_tecla,
-                            textos.tecla,
-                            tema::ANCHO_BOTON_28,
-                        );
-                        if tecla_editada.lost_focus() {
-                            mensajes.push(MensajeEditor::EditarHablante(
-                                hablante.id.clone(),
-                                CampoHablante::Tecla,
-                                borrador_tecla.clone(),
-                            ));
-                        }
 
                         let es_mudo = state.mute_hablantes.contains(&hablante.id);
                         let es_solo = state.solo_hablantes.contains(&hablante.id);
@@ -305,6 +313,28 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                                 hablante.id.clone(),
                             ));
                         }
+                        // La tecla vive aquí: en la primera fila no dejaba
+                        // sitio al nombre a 280 px.
+                        let borrador_tecla = state
+                            .borradores_tecla
+                            .entry(hablante.id.clone())
+                            .or_insert_with(|| hablante.tecla.clone());
+                        let tecla_editada = kit::campo_linea(
+                            ui,
+                            borrador_tecla,
+                            textos.tecla,
+                            tema::ANCHO_BOTON_28,
+                        );
+                        if tecla_editada.lost_focus() {
+                            mensajes.push(MensajeEditor::EditarHablante(
+                                hablante.id.clone(),
+                                CampoHablante::Tecla,
+                                borrador_tecla.clone(),
+                            ));
+                        } else if !tecla_editada.has_focus() && *borrador_tecla != hablante.tecla {
+                            // Igual que el nombre: undo/redo no toca el borrador.
+                            *borrador_tecla = hablante.tecla.clone();
+                        }
                         let nombre_preset = state
                             .editor
                             .proyecto()
@@ -352,4 +382,133 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         }
     });
     mensajes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::textos::ES;
+
+    fn editor() -> EditorApp {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el clip de prueba")
+    }
+
+    #[test]
+    fn la_tarjeta_cabe_en_el_ancho_minimo_del_panel() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut estado = editor();
+        estado
+            .editor
+            .proyecto_mut()
+            .hablantes
+            .push(rod_core::Hablante {
+                id: "sp-1".into(),
+                nombre: "Ana Torres".into(),
+                tecla: "1".into(),
+                color: String::new(),
+                preset_id: None,
+            });
+        let pintar = std::cell::Cell::new(false);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(tema::ANCHO_PANEL_MIN, 400.0))
+            .build_ui(|ui| {
+                if pintar.get() {
+                    let _ = mostrar(ui, &mut estado, &ES);
+                }
+            });
+        // `set_fonts` se activa en el frame siguiente: primero se registra y
+        // luego se pinta, igual que en el resto de pruebas de UI.
+        crate::ui::tipografia::instalar(&harness.ctx);
+        harness.run();
+        pintar.set(true);
+        harness.run();
+        // La tarjeta se dibuja dentro del panel y su contenido dentro de un
+        // interior con ESP_12 de margen: medir contra el ancho del panel dejaba
+        // pasar 12 px de desborde.
+        let tope = tema::ANCHO_PANEL_MIN - tema::ESP_12;
+        let derecha = harness.get_by_label(ES.mas_acciones).rect().max.x;
+        assert!(
+            derecha <= tope,
+            "la tarjeta desborda el interior del panel mínimo: llega a {derecha} (tope {tope})"
+        );
+        // La segunda fila (Guardar + tecla + estilo) es la que puede desbordar
+        // ahora que la tecla se movió ahí.
+        let tecla = harness.get_by_label(ES.tecla).rect().max.x;
+        assert!(
+            tecla <= tope,
+            "el campo de tecla desborda: llega a {tecla} (tope {tope})"
+        );
+    }
+
+    #[test]
+    fn los_borradores_de_hablante_y_tecla_siguen_al_proyecto_tras_undo() {
+        let estado = std::cell::RefCell::new(editor());
+        estado
+            .borrow_mut()
+            .editor
+            .proyecto_mut()
+            .hablantes
+            .push(rod_core::Hablante {
+                id: "sp-1".into(),
+                nombre: "Ana".into(),
+                tecla: "1".into(),
+                color: String::new(),
+                preset_id: None,
+            });
+        let pintar = std::cell::Cell::new(false);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(tema::ANCHO_PANEL_MIN, 400.0))
+            .build_ui(|ui| {
+                if pintar.get() {
+                    let _ = mostrar(ui, &mut estado.borrow_mut(), &ES);
+                }
+            });
+        crate::ui::tipografia::instalar(&harness.ctx);
+        harness.run();
+        pintar.set(true);
+        harness.run();
+        assert_eq!(
+            estado
+                .borrow()
+                .borradores_hablante
+                .get("sp-1")
+                .map(String::as_str),
+            Some("Ana")
+        );
+        // Undo/redo restaura hablantes sin tocar los borradores de la vista.
+        {
+            let mut estado = estado.borrow_mut();
+            let hablante = &mut estado.editor.proyecto_mut().hablantes[0];
+            hablante.nombre = "Otra".into();
+            hablante.tecla = "2".into();
+        }
+        harness.step();
+        assert_eq!(
+            estado
+                .borrow()
+                .borradores_hablante
+                .get("sp-1")
+                .map(String::as_str),
+            Some("Otra")
+        );
+        assert_eq!(
+            estado
+                .borrow()
+                .borradores_tecla
+                .get("sp-1")
+                .map(String::as_str),
+            Some("2")
+        );
+    }
 }

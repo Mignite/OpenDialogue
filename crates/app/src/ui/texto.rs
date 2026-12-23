@@ -66,7 +66,11 @@ pub fn sesion_vencida(ultimo: Option<std::time::Instant>, ahora: std::time::Inst
 /// no hay línea, limpia el campo en vez de conservar el texto de la anterior.
 pub fn sincronizar_objetivo(state: &mut EditorApp) {
     let objetivo = EstadoTexto::objetivo(state);
-    if state.texto.objetivo == objetivo {
+    let mismo = state.texto.objetivo == objetivo;
+    // Con el mismo objetivo no hay nada que mirar salvo undo/redo: con foco
+    // manda lo que el usuario escribe y sin objetivo se conserva el borrador
+    // de una línea nueva.
+    if mismo && (state.texto.foco || objetivo.is_none()) {
         return;
     }
     let texto = objetivo
@@ -81,6 +85,16 @@ pub fn sincronizar_objetivo(state: &mut EditorApp) {
         })
         .map(|caption| caption.texto.clone())
         .unwrap_or_default();
+    if mismo {
+        // Undo/redo (o la edición inline) cambia el caption sin mover el
+        // objetivo: sin foco, el borrador sigue al proyecto.
+        if state.texto.borrador != texto {
+            state.texto.borrador = texto.clone();
+            state.texto.original = texto;
+            state.texto.lineas = 1;
+        }
+        return;
+    }
     state.texto.objetivo = objetivo;
     state.texto.borrador = texto.clone();
     state.texto.original = texto;
@@ -270,10 +284,22 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         // Con una sola línea usamos el TextEdit simple (más barato); si el
         // usuario pide salto, cambiamos a multicampo en este mismo frame para
         // que egui inserte el '\n' en la posición correcta del cursor.
-        if ui.input(|entrada| entrada.key_pressed(Key::Enter) && entrada.modifiers.shift) {
+        //
+        // Todo se decide con el foco real del frame anterior: con el foco en
+        // otro panel, Shift+Enter y Enter son de ese panel, no de esta barra.
+        let id_campo = ui.id().with("barra-texto");
+        let foco_previo = ui.memory(|memoria| memoria.focused()) == Some(id_campo);
+        if foco_previo
+            && ui.input(|entrada| entrada.key_pressed(Key::Enter) && entrada.modifiers.shift)
+        {
             state.texto.lineas = state.texto.lineas.saturating_add(1).min(3);
         }
         let lineas = state.texto.lineas.clamp(1, 3) as usize;
+        // Enter confirma: se consume ANTES del TextEdit para que no inserte el
+        // '\n' a mitad de texto (multilínea) y luego se cierre dejándolo.
+        let enter_confirmar = foco_previo
+            && ui.input(|entrada| entrada.modifiers == egui::Modifiers::NONE)
+            && ui.input_mut(|entrada| entrada.consume_key(egui::Modifiers::NONE, Key::Enter));
         let pista = if objetivo.is_some() {
             ""
         } else {
@@ -282,6 +308,7 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         let respuesta = if lineas == 1 {
             ui.add(
                 TextEdit::singleline(&mut state.texto.borrador)
+                    .id(id_campo)
                     .hint_text(pista)
                     .font(tema::fuente(Estilo::Cuerpo))
                     .desired_width(ancho)
@@ -290,6 +317,7 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
         } else {
             ui.add(
                 TextEdit::multiline(&mut state.texto.borrador)
+                    .id(id_campo)
                     .hint_text(pista)
                     .font(tema::fuente(Estilo::Cuerpo))
                     .desired_rows(lineas)
@@ -339,9 +367,9 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
             } else if state.texto.ultimo_tipeo.is_some() {
                 ui.ctx().request_repaint_after(Duration::from_millis(200));
             }
-            if !cerrada
-                && ui.input(|entrada| entrada.key_pressed(Key::Enter) && !entrada.modifiers.shift)
-            {
+            if !cerrada && enter_confirmar {
+                // Enter no llegó al TextEdit (se consumió antes): no queda un
+                // '\n' suelto a mitad de texto. Se recorta el final igual.
                 if state.texto.borrador.ends_with('\n') {
                     state.texto.borrador.pop();
                 }
@@ -352,10 +380,16 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                 EstadoTexto::revertir(state);
                 respuesta.surrender_focus();
                 cerrada = true;
-            } else if !cerrada && ui.input(|entrada| entrada.key_pressed(Key::ArrowUp)) {
+            } else if !cerrada
+                && lineas == 1
+                && ui.input(|entrada| entrada.key_pressed(Key::ArrowUp))
+            {
                 crate::editor_app::ciclar_bajo_playhead(state, -1);
                 sincronizar_objetivo(state);
-            } else if !cerrada && ui.input(|entrada| entrada.key_pressed(Key::ArrowDown)) {
+            } else if !cerrada
+                && lineas == 1
+                && ui.input(|entrada| entrada.key_pressed(Key::ArrowDown))
+            {
                 crate::editor_app::ciclar_bajo_playhead(state, 1);
                 sincronizar_objetivo(state);
             } else {
@@ -405,6 +439,102 @@ fn update_texto(state: &mut EditorApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::textos::ES;
+
+    fn editor() -> EditorApp {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        let mut app = EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el clip de prueba");
+        app.editor.proyecto_mut().captions.push(rod_core::Caption {
+            id: "c1".into(),
+            inicio: 0.0,
+            fin: 2.0,
+            texto: "hola".into(),
+            hablante_id: None,
+        });
+        app.editor.seleccionar_uno("c1");
+        app
+    }
+
+    #[test]
+    fn el_borrador_sigue_al_proyecto_tras_undo_sin_foco() {
+        let mut estado = editor();
+        // Estado tras cerrar una sesión sobre «hola».
+        estado.texto.objetivo = Some("c1".into());
+        estado.texto.borrador = "hola".into();
+        estado.texto.original = "hola".into();
+        estado.texto.foco = false;
+        // Undo/redo restaura otro texto en el caption sin mover el objetivo.
+        if let Some(caption) = estado
+            .editor
+            .proyecto_mut()
+            .captions
+            .iter_mut()
+            .find(|caption| caption.id == "c1")
+        {
+            caption.texto = "adios".into();
+        }
+        sincronizar_objetivo(&mut estado);
+        assert_eq!(estado.texto.borrador, "adios");
+        assert_eq!(estado.texto.original, "adios");
+        // Con foco manda lo que el usuario escribe: no se pisa.
+        estado.texto.foco = true;
+        estado.texto.borrador = "escribiendo".into();
+        sincronizar_objetivo(&mut estado);
+        assert_eq!(estado.texto.borrador, "escribiendo");
+    }
+
+    #[test]
+    fn shift_enter_solo_expande_la_barra_con_su_foco() {
+        let estado = std::cell::RefCell::new(editor());
+        let mut otro_texto = String::new();
+        let pintar = std::cell::Cell::new(false);
+        // Fase 0: el foco está en otro campo. Fase 1: se deja a la barra.
+        let fase = std::cell::Cell::new(0u8);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1000.0, 300.0))
+            .build_ui(|ui| {
+                if pintar.get() {
+                    let _ = mostrar(ui, &mut estado.borrow_mut(), &ES);
+                    if fase.get() == 0 {
+                        let otro = ui.add(egui::TextEdit::singleline(&mut otro_texto));
+                        otro.request_focus();
+                    }
+                }
+            });
+        crate::ui::tipografia::instalar(&harness.ctx);
+        harness.run();
+        pintar.set(true);
+        harness.run();
+        // Con el foco fuera, Shift+Enter no toca las líneas de la barra.
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+        harness.step();
+        assert_eq!(
+            estado.borrow().texto.lineas,
+            1,
+            "el salto era de otro panel"
+        );
+        // Con el foco dentro, sí expande.
+        fase.set(1);
+        estado.borrow_mut().texto.foco = true;
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+        // Un paso basta: la barra pide repintado mientras hay tipeo reciente.
+        harness.step();
+        assert_eq!(
+            estado.borrow().texto.lineas,
+            2,
+            "Shift+Enter debe añadir una línea"
+        );
+    }
 
     #[test]
     fn el_cps_es_caracteres_por_segundo() {

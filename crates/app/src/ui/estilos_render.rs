@@ -35,7 +35,11 @@ pub fn componer(ancho: u32, alto: u32, bitmaps: &[Bitmap]) -> RgbaImage {
         ];
         for y in y0..y1 {
             for x in x0..x1 {
-                let indice = (y - y0) as usize * bitmap.stride + (x - x0) as usize;
+                // El desfase contra el origen del bitmap, no contra el
+                // recorte: si el bitmap empieza en x/y negativos, la columna
+                // 0 de la máscara no cae en el píxel 0 del frame.
+                let indice =
+                    (y as i32 - bitmap.y) as usize * bitmap.stride + (x as i32 - bitmap.x) as usize;
                 let Some(&cobertura) = mascara.get(indice) else {
                     continue;
                 };
@@ -63,6 +67,17 @@ pub fn componer(ancho: u32, alto: u32, bitmaps: &[Bitmap]) -> RgbaImage {
     imagen
 }
 
+/// Factor de escala de las medidas del preset contra el tamaño base. Sin
+/// tamaño base (fontsize 0, escribible a mano) no se escala nada: dividir por
+/// cero daría `inf` y márgenes imposibles.
+fn factor_escala(fontsize: f64, fuente: f64) -> f64 {
+    if fontsize > 0.0 {
+        fuente / fontsize
+    } else {
+        1.0
+    }
+}
+
 /// Rasteriza una muestra del preset con el mismo pipeline del `.ass` exportado.
 ///
 /// `escala = 1.0` no toca ningún valor: la imagen es byte-idéntica a la del
@@ -78,7 +93,9 @@ pub fn render_subtitle(preset: &PresetAss, texto: &str, escala: f32) -> RgbaImag
     } else {
         f64::from(escala_de_preview(preset.fontsize as f32, alto as f32))
     };
-    let factor = fuente / preset.fontsize.max(f64::MIN_POSITIVE);
+    // Un preset con fontsize 0 (se puede escribir a mano) daría factor = inf
+    // y márgenes imposibles: sin tamaño base no se escala el resto.
+    let factor = factor_escala(preset.fontsize, fuente);
     let mut escalado = preset.clone();
     escalado.fontsize = fuente;
     escalado.outline = preset.outline * factor;
@@ -105,4 +122,30 @@ pub fn render_subtitle(preset: &PresetAss, texto: &str, escala: f32) -> RgbaImag
     let mut subs = Subtitulos::nuevo(ancho, alto, &ass);
     let bitmaps = subs.render(100);
     componer(ancho, alto, bitmaps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn factor_escala_es_finito_con_fontsize_cero() {
+        assert_eq!(factor_escala(0.0, 20.0), 1.0);
+        assert!(factor_escala(0.0, 20.0).is_finite());
+        assert!((factor_escala(48.0, 20.0) - 20.0 / 48.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn fontsize_cero_no_produce_medidas_infinitas() {
+        // Sin el guardia, factor = 20/0 = inf, los márgenes se saturaban a
+        // i32::MAX y el texto desaparecía del frame.
+        let mut preset = rod_core::preset_por_defecto();
+        preset.fontsize = 0.0;
+        let imagen = render_subtitle(&preset, "Aa", 0.25);
+        assert!(imagen.width() > 0 && imagen.height() > 0);
+        assert!(
+            imagen.pixels().any(|pixel| pixel.0[3] > 0),
+            "con fontsize 0 el texto debe seguir viéndose"
+        );
+    }
 }

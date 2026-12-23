@@ -11,14 +11,31 @@ use crate::ui::tema::{self, Estilo};
 pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec<MensajeEditor> {
     let mut mensajes = Vec::new();
 
-    state.texturas_preset.retain(|id, _| {
-        state
-            .editor
-            .proyecto()
-            .presets
-            .iter()
-            .any(|preset| &preset.id == id)
-    });
+    // La caché de previews se comparte con el selector de biblioteca: la clave
+    // lleva el ámbito delante para que un preset del proyecto y una plantilla
+    // con el mismo id no se pisen (se re-rasterizaban el uno al otro).
+    {
+        let proyecto = state.editor.proyecto();
+        let biblioteca = &state.biblioteca;
+        state.texturas_preset.retain(|clave, _| {
+            let Some((ambito, id)) = clave.split_once('/') else {
+                let id = clave.as_str();
+                return proyecto.presets.iter().any(|preset| preset.id == id);
+            };
+            match ambito {
+                "panel" => proyecto.presets.iter().any(|preset| preset.id == id),
+                "bib-estilo" => biblioteca
+                    .plantillas_estilo
+                    .iter()
+                    .any(|entrada| entrada.preset.id == id),
+                "bib-hablante" => biblioteca
+                    .plantillas_hablante
+                    .iter()
+                    .any(|entrada| entrada.id == id),
+                _ => false,
+            }
+        });
+    }
 
     if ui
         .add_sized(
@@ -84,7 +101,7 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.set_width(rect.width());
                 ui.vertical(|ui| {
-                    vista_previa(ui, state, preset, textos);
+                    vista_previa(ui, state, preset, textos, &format!("panel/{}", preset.id));
                     ui.horizontal(|ui| {
                         ui.set_height(tema::ALTO_CABECERA_PRESET);
                         ui.add_space(tema::ESP_8);
@@ -98,6 +115,15 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                                 egui::TextEdit::singleline(borrador)
                                     .font(tema::fuente_segura(Estilo::CuerpoFuerte)),
                             );
+                            // El campo nace al doble clic: sin pedir foco, el
+                            // primer Enter o clic fuera no llega a él.
+                            let id_foco = egui::Id::new(("preset-renombrar-foco", &preset.id));
+                            if ui.data(|datos| datos.get_temp::<bool>(id_foco).unwrap_or(false)) {
+                                respuesta.request_focus();
+                                ui.data_mut(|datos| {
+                                    let _ = datos.remove_temp::<bool>(id_foco);
+                                });
+                            }
                             if respuesta.lost_focus()
                                 || ui.input(|entrada| entrada.key_pressed(egui::Key::Enter))
                             {
@@ -119,6 +145,12 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
                             );
                             if nombre.double_clicked() {
                                 state.preset_renombrando = Some(preset.id.clone());
+                                ui.data_mut(|datos| {
+                                    datos.insert_temp(
+                                        egui::Id::new(("preset-renombrar-foco", &preset.id)),
+                                        true,
+                                    );
+                                });
                             }
                         }
                         if !crate::ui::tipografia::fuente_disponible(&preset.fontname) {
@@ -197,11 +229,16 @@ pub fn mostrar(ui: &mut egui::Ui, state: &mut EditorApp, textos: &Textos) -> Vec
 
 /// Muestra el mismo raster libass que usa el overlay, en miniatura centrada.
 /// La reutiliza el selector de biblioteca para previsualizar plantillas.
+///
+/// `clave_cache` identifica la entrada en `texturas_preset`: el panel y la
+/// biblioteca comparten mapa, así que el llamador antepone su ámbito para que
+/// dos presets con el mismo id no alternen en la misma ranura.
 pub(crate) fn vista_previa(
     ui: &mut egui::Ui,
     state: &mut EditorApp,
     preset: &rod_core::PresetAss,
     textos: &Textos,
+    clave_cache: &str,
 ) {
     let (rect, _) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), tema::ALTO_PREVIEW_STYLES),
@@ -239,7 +276,7 @@ pub(crate) fn vista_previa(
     );
     let textura = state
         .texturas_preset
-        .entry(preset.id.clone())
+        .entry(clave_cache.to_owned())
         .or_insert_with(|| {
             let escala = tema::ALTO_PREVIEW_STYLES / crate::preview::CANVAS.1 as f32;
             let imagen =
@@ -588,7 +625,9 @@ fn editor_preset(
     etiqueta(ui, &textos.contorno.to_uppercase());
     ui.horizontal(|ui| {
         ui.horizontal(|ui| {
-            let mut grosor = preset.outline;
+            let mut grosor = valor_campo(preset, CampoPreset::Outline, &state.borradores_preset)
+                .parse::<f64>()
+                .unwrap_or(preset.outline);
             let respuesta = kit::drag_value_con_sufijo(ui, &mut grosor, " px", 0.0..=20.0);
             aplicar_campo(
                 preset,
@@ -613,7 +652,9 @@ fn editor_preset(
     separador(ui);
     etiqueta(ui, &textos.sombra.to_uppercase());
     ui.horizontal(|ui| {
-        let mut sombra = preset.shadow;
+        let mut sombra = valor_campo(preset, CampoPreset::Shadow, &state.borradores_preset)
+            .parse::<f64>()
+            .unwrap_or(preset.shadow);
         let respuesta = kit::drag_value_con_sufijo(ui, &mut sombra, " px", 0.0..=20.0);
         aplicar_campo(
             preset,
@@ -628,7 +669,9 @@ fn editor_preset(
     separador(ui);
     etiqueta(ui, &etiqueta_margen(textos).to_uppercase());
     ui.horizontal(|ui| {
-        let mut margen = preset.margin_v as f64;
+        let mut margen = valor_campo(preset, CampoPreset::MarginV, &state.borradores_preset)
+            .parse::<f64>()
+            .unwrap_or(f64::from(preset.margin_v));
         let respuesta = kit::drag_value_con_sufijo(ui, &mut margen, " px", 0.0..=200.0);
         aplicar_campo(
             preset,
@@ -722,17 +765,99 @@ fn campo_color(
             respuesta
         })
         .inner;
-    let valor = borrador.clone();
-    state.borradores_preset.insert(clave, borrador);
+    // Solo se guarda el borrador cuando el campo cambió: reinsertarlo en cada
+    // frame dejaba pegado un texto viejo que tapaba cualquier valor nuevo del
+    // preset (undo/redo, aplicar plantilla, actualizar desde la biblioteca).
+    if respuesta.changed() {
+        state.borradores_preset.insert(clave, borrador.clone());
+    }
     // Un hex a medias se conserva como borrador pero no toca el preset.
-    if es_hex_valido(&valor) {
+    if es_hex_valido(&borrador) {
         aplicar_campo(
             preset,
             campo,
-            valor,
+            borrador,
             respuesta,
             &mut state.borradores_preset,
             mensajes,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::textos::ES;
+
+    fn editor() -> EditorApp {
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/clip-15s-2audio.mp4"
+        );
+        EditorApp::desde_proyecto_en(
+            rod_core::Proyecto::nuevo(video),
+            None,
+            0.0,
+            &std::env::temp_dir(),
+        )
+        .expect("abre el clip de prueba")
+    }
+
+    #[test]
+    fn el_panel_y_la_biblioteca_no_comparten_ranura_de_preview() {
+        let estado = std::cell::RefCell::new(editor());
+        let pintar = std::cell::Cell::new(false);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 300.0))
+            .build_ui(|ui| {
+                if pintar.get() {
+                    let mut estado = estado.borrow_mut();
+                    // Mismo id en los dos ámbitos, contenido distinto: antes
+                    // alternaban en una sola ranura y se re-rasterizaban.
+                    let mut preset = rod_core::preset_por_defecto();
+                    preset.id = "p-compartido".into();
+                    let otro = rod_core::PresetAss {
+                        color: "#FF0000".into(),
+                        ..preset.clone()
+                    };
+                    vista_previa(ui, &mut estado, &preset, &ES, "panel/p-compartido");
+                    vista_previa(ui, &mut estado, &otro, &ES, "bib-estilo/p-compartido");
+                }
+            });
+        crate::ui::tipografia::instalar(&harness.ctx);
+        harness.run();
+        pintar.set(true);
+        harness.run();
+        assert_eq!(
+            estado.borrow().texturas_preset.len(),
+            2,
+            "cada ámbito necesita su propia ranura de textura"
+        );
+    }
+
+    #[test]
+    fn el_campo_color_no_reinserta_su_borrador_cada_frame() {
+        let estado = std::cell::RefCell::new(editor());
+        let id = estado.borrow().editor.proyecto().presets[0].id.clone();
+        estado.borrow_mut().preset_seleccionado = Some(id);
+        let pintar = std::cell::Cell::new(false);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(420.0, 800.0))
+            .build_ui(|ui| {
+                if pintar.get() {
+                    let _ = mostrar(ui, &mut estado.borrow_mut(), &ES);
+                }
+            });
+        crate::ui::tipografia::instalar(&harness.ctx);
+        harness.run();
+        pintar.set(true);
+        harness.run();
+        // Sin interacción no hay borrador: reinsertarlo cada frame dejaba
+        // texto viejo pegado al preset para siempre.
+        assert!(
+            estado.borrow().borradores_preset.is_empty(),
+            "el campo de color no debe sembrar borradores sin cambios: {:?}",
+            estado.borrow().borradores_preset
         );
     }
 }
